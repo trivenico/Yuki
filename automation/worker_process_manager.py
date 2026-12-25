@@ -206,7 +206,10 @@ class WorkerProcessManager:
             if managed is None:
                 raise KeyError("worker_not_managed")
             handle, stop_event = managed
-            stop_event.set()
+
+        # Stop-event implementations are host supplied and may perform IPC.
+        # Never call them while holding the manager-wide lock.
+        stop_event.set()
 
         # A join may wait for the full shutdown grace period. Keep the
         # manager-wide lock free so unrelated workers and health snapshots
