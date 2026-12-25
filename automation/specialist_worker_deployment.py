@@ -98,3 +98,81 @@ def build_specialist_worker_deployment(
         readiness_poll_seconds=readiness_poll_seconds,
     )
     return SpecialistWorkerDeployment(worker, supervisor, manager)
+
+
+class WorkerFleetStartupError(RuntimeError):
+    """Fleet startup failed; records workers left after cooperative cleanup."""
+
+    def __init__(self, failed_worker_id, started_worker_ids, stopped_worker_ids, unresolved_worker_ids):
+        super().__init__("worker_fleet_start_failed:" + failed_worker_id)
+        self.failed_worker_id = failed_worker_id
+        self.started_worker_ids = started_worker_ids
+        self.stopped_worker_ids = stopped_worker_ids
+        self.unresolved_worker_ids = unresolved_worker_ids
+
+
+@dataclass(frozen=True)
+class SpecialistWorkerFleet:
+    """Explicit lifecycle for precomposed specialist deployments."""
+
+    deployments: tuple[SpecialistWorkerDeployment, ...]
+
+    def __post_init__(self):
+        if not isinstance(self.deployments, tuple) or not self.deployments:
+            raise ValueError("worker_fleet_empty")
+        if any(not isinstance(item, SpecialistWorkerDeployment) for item in self.deployments):
+            raise TypeError("worker_fleet_deployment_invalid")
+        ids = [item.worker.worker_id for item in self.deployments]
+        if len(set(ids)) != len(ids):
+            raise ValueError("worker_fleet_duplicate_id")
+
+    def validate(self):
+        """Preflight every member before the first process is started."""
+        for deployment in self.deployments:
+            deployment.process_manager.validate_supervisor(deployment.supervisor)
+            if deployment.health().get("status") != "not_managed":
+                raise ValueError("worker_fleet_member_not_stopped:" + deployment.worker.worker_id)
+
+    def health(self):
+        return tuple(item.health() for item in self.deployments)
+
+    def start_all(self):
+        """Start in declared order; cooperatively roll back in reverse on failure."""
+        self.validate()
+        started, snapshots = [], []
+        for deployment in self.deployments:
+            try:
+                snapshots.append(deployment.start())
+                started.append(deployment)
+            except Exception as exc:
+                stopped, unresolved = [], []
+                cleanup = list(started)
+                if deployment.health().get("status") != "not_managed":
+                    cleanup.append(deployment)
+                for active in reversed(cleanup):
+                    worker_id = active.worker.worker_id
+                    try:
+                        outcome = active.stop()
+                        target = stopped if outcome.get("status") == "stopped" else unresolved
+                        target.append(worker_id)
+                    except Exception:
+                        unresolved.append(worker_id)
+                raise WorkerFleetStartupError(
+                    deployment.worker.worker_id,
+                    tuple(item.worker.worker_id for item in started),
+                    tuple(stopped),
+                    tuple(unresolved),
+                ) from exc
+        return tuple(snapshots)
+
+    def stop_all(self):
+        """Attempt every stop in reverse order and report unresolved outcomes."""
+        results = []
+        for deployment in reversed(self.deployments):
+            try:
+                results.append(deployment.stop())
+            except KeyError:
+                results.append({"worker_id": deployment.worker.worker_id, "status": "not_managed", "graceful": True})
+            except Exception:
+                results.append({"worker_id": deployment.worker.worker_id, "status": "stop_failed", "graceful": False})
+        return tuple(results)

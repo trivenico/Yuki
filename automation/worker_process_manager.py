@@ -70,7 +70,7 @@ class WorkerProcessManager:
         self._startup_failed: set[str] = set()
         self._lock = RLock()
 
-    def _validate_supervisor(self, supervisor: WorkerSupervisor) -> None:
+    def validate_supervisor(self, supervisor: WorkerSupervisor) -> None:
         if not isinstance(supervisor, WorkerSupervisor):
             raise TypeError("worker_supervisor_invalid")
         worker = supervisor.worker
@@ -85,7 +85,7 @@ class WorkerProcessManager:
     def start(self, *, worker_id: str, supervisor: WorkerSupervisor) -> dict:
         if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
             raise ValueError("worker_id_invalid")
-        self._validate_supervisor(supervisor)
+        self.validate_supervisor(supervisor)
         if supervisor.worker.worker_id != worker_id:
             raise ValueError("worker_id_mismatch")
 
