@@ -12,6 +12,7 @@ from companion.secure_memory import EncryptedMemoryStore
 from companion.memory import MemoryStore
 from companion.memory_consent import CompanionMemory
 from core.profile_identity import load_or_create_profile_id, account_memory_keyring_account, account_memory_filename
+from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
 
 
 class FakeBackend:
@@ -292,6 +293,29 @@ class DesktopMemoryTests(unittest.TestCase):
                 create_desktop_memory(keyring, actor_id="alice")
             self.assertEqual(path.read_bytes(), original)
             self.assertNotIn(("yuki-companion-memory", account), keyring.values)
+
+    def test_desktop_memory_uses_shared_owner_erasure_fence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "profile"
+            fence = OwnerErasureFence(Path(directory) / "workspace" / "owner-erasure.sqlite3")
+            with patch("ui.desktop.memory.desktop_data_root", return_value=root):
+                memory = create_desktop_memory(
+                    FakeKeyring(), actor_id="alice", erasure_fence=fence,
+                )
+                memory.enable()
+                memory.remember("desktop private note")
+                memory.enable_context()
+                self.assertEqual(len(memory.context_entries(query="private")), 1)
+                fence.create_tombstone(owner_id="alice", request_id="desktop-erasure")
+                with self.assertRaises(OwnerErasureTombstoned):
+                    memory.list_memories()
+                with self.assertRaises(OwnerErasureTombstoned):
+                    memory.context_entries(query="private")
+                with self.assertRaises(OwnerErasureTombstoned):
+                    memory.remember("must not persist")
+                with self.assertRaises(OwnerErasureTombstoned):
+                    memory.enable()
+                self.assertEqual(memory.clear(), 1)
 
     def test_desktop_memory_requires_a_keyring_module(self):
         with self.assertRaises(TypeError):

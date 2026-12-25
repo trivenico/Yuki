@@ -11,7 +11,7 @@ from core.profile_identity import load_or_create_profile_id, account_memory_keyr
 from ui.desktop.storage import prepare_private_desktop_root
 
 
-def create_desktop_memory(keyring_module: Any, *, actor_id: str) -> CompanionMemory:
+def create_desktop_memory(keyring_module: Any, *, actor_id: str, erasure_fence=None) -> CompanionMemory:
     """Create session-consent memory encrypted with a key held in the OS keyring.
 
     Desktop memory must never inherit the process working directory or silently
@@ -31,4 +31,4 @@ def create_desktop_memory(keyring_module: Any, *, actor_id: str) -> CompanionMem
     # Validate existing ciphertext and its authentication tag before exposing
     # the memory facade; never defer corruption discovery until a chat request.
     store.list()
-    return CompanionMemory(store)
+    return CompanionMemory(store, owner_id=actor_id, erasure_fence=erasure_fence)

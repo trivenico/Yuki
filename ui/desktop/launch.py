@@ -1309,7 +1309,16 @@ MIGRATION COMPLETE — verified manifest written to destination."
             self.voice_status.setText("Microphone off. Spoken replies off. No background listening.")
             self.logout_button.setText("Sign out")
             config = load_config()
-            memory = create_desktop_memory(self.sessions.keyring, actor_id=identity.actor_id)
+            # Share the durable owner-erasure fence with conversation persistence.
+            from core.owner_erasure_fence import OwnerErasureFence
+            memory_erasure_fence = OwnerErasureFence(
+                Path(config["workspace"]).expanduser() / "owner-erasure.sqlite3"
+            )
+            memory = create_desktop_memory(
+                self.sessions.keyring,
+                actor_id=identity.actor_id,
+                erasure_fence=memory_erasure_fence,
+            )
             context = build_desktop_context(
                 authenticate=self.sessions.current_identity,
                 provider=self.provider,
