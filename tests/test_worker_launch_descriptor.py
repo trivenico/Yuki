@@ -70,6 +70,9 @@ class WorkerLaunchDescriptorTests(unittest.TestCase):
             WorkerLaunchDescriptor.from_json(" " * 16_385)
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_encoding_invalid"):
             WorkerLaunchDescriptor.from_json(b"\xff\xfe")
+        unpaired_surrogate = '{"field":"' + chr(0xD800) + '"}'
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_encoding_invalid"):
+            WorkerLaunchDescriptor.from_json(unpaired_surrogate)
 
     def test_rejects_unsupported_protocol_version(self):
         value = self.descriptor.to_dict()

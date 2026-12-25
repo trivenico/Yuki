@@ -105,7 +105,11 @@ class WorkerLaunchDescriptor:
             raw = payload
         else:
             raise WorkerLaunchDescriptorError("descriptor_type_invalid")
-        if len(raw.encode("utf-8")) > _MAX_DESCRIPTOR_BYTES:
+        try:
+            encoded_size = len(raw.encode("utf-8", errors="strict"))
+        except UnicodeEncodeError:
+            raise WorkerLaunchDescriptorError("descriptor_encoding_invalid") from None
+        if encoded_size > _MAX_DESCRIPTOR_BYTES:
             raise WorkerLaunchDescriptorError("descriptor_too_large")
 
         def reject_constant(_value: str) -> None:
