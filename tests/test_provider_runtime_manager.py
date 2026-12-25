@@ -252,5 +252,55 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertEqual([item.close_count for item in providers], [1, 2])
 
 
+    def test_provider_switch_waits_for_inflight_generation(self):
+        from threading import Event, Thread
+
+        entered = Event()
+        release = Event()
+        switched = Event()
+
+        class BlockingProvider:
+            def generate(self, prompt):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test generation timed out")
+                return "completed:" + prompt
+
+        class NextProvider:
+            def generate(self, prompt):
+                return "next:" + prompt
+
+        with tempfile.TemporaryDirectory() as directory:
+            initial = BlockingProvider()
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"}, SimpleNamespace(provider=initial),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: NextProvider(),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+            results = []
+            generation = Thread(target=lambda: results.append(selected.generate("hello")))
+            generation.start()
+            self.assertTrue(entered.wait(timeout=2))
+
+            def switch():
+                manager.select("ollama")
+                switched.set()
+
+            switching = Thread(target=switch)
+            switching.start()
+            self.assertFalse(switched.wait(timeout=0.1))
+            release.set()
+            generation.join(timeout=2)
+            switching.join(timeout=2)
+            self.assertFalse(generation.is_alive())
+            self.assertFalse(switching.is_alive())
+            self.assertEqual(results, ["completed:hello"])
+            self.assertTrue(switched.is_set())
+            self.assertEqual(selected.generate("again"), "next:again")
+
+
 if __name__ == "__main__":
     unittest.main()
