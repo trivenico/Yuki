@@ -11,6 +11,21 @@ from core.account_erasure_ledger import (
 )
 
 
+class _TestStageEvidenceVerifier:
+    """Test-only receipt consumer; never use this implementation in production."""
+
+    def __init__(self):
+        self.consumed = set()
+        self.claims = []
+
+    def verify_and_consume(self, evidence_ref, claims):
+        self.claims.append((evidence_ref, dict(claims)))
+        if not evidence_ref.startswith("test-receipt:") or evidence_ref in self.consumed:
+            return False
+        self.consumed.add(evidence_ref)
+        return True
+
+
 class AccountErasureLedgerTests(unittest.TestCase):
     def test_erasure_stage_order_places_provider_revocation_before_key_destruction(self):
         self.assertEqual(ERASURE_STAGES[5:10], (
@@ -18,7 +33,11 @@ class AccountErasureLedgerTests(unittest.TestCase):
         ))
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
-        self.ledger = AccountErasureLedger(Path(self.tempdir.name) / "erasure.sqlite3")
+        self.evidence_verifier = _TestStageEvidenceVerifier()
+        self.ledger = AccountErasureLedger(
+            Path(self.tempdir.name) / "erasure.sqlite3",
+            stage_evidence_verifier=self.evidence_verifier,
+        )
         self.owner = "owner-a"
         self.other = "owner-b"
         self.request = self.ledger.create_request(
@@ -162,15 +181,23 @@ class AccountErasureLedgerTests(unittest.TestCase):
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[0], worker_id="worker-a",
             lease_token=claim["lease_token"], adapter_version="sessions-v1",
-            evidence_ref="audit://erasure/session-revocation/1",
+            evidence_ref="test-receipt:session-revocation-1",
         )
         self.assertEqual(result["status"], "completed")
         status = self.ledger.get_request(
             owner_id=self.owner, request_id=self.request["request_id"],
         )
         self.assertEqual(status["stages"][0]["evidence_ref"],
-                         "audit://erasure/session-revocation/1")
+                         "test-receipt:session-revocation-1")
         self.assertEqual(status["status"], "in_progress")
+        receipt_claims = self.evidence_verifier.claims[-1][1]
+        self.assertEqual(receipt_claims["owner_id"], self.owner)
+        self.assertEqual(receipt_claims["request_id"], self.request["request_id"])
+        self.assertEqual(receipt_claims["stage_name"], ERASURE_STAGES[0])
+        self.assertEqual(receipt_claims["worker_id"], "worker-a")
+        self.assertEqual(receipt_claims["adapter_version"], "sessions-v1")
+        self.assertEqual(receipt_claims["attempt"], 1)
+        self.assertEqual(len(receipt_claims["lease_token_sha256"]), 64)
 
     def test_expired_lease_is_not_stolen_without_worker_fence(self):
         claim = self.ledger.claim_stage(
