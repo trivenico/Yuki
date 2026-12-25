@@ -7,6 +7,7 @@ not a second source of truth.
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 import json
 import re
 from typing import Any
@@ -307,19 +308,8 @@ class AuthenticatedAgentRegistryAPI:
         return permission in getattr(user, "permissions", frozenset())
 
     async def _user(self, scope):
-        values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-        ]
-        if len(values) != 1 or not isinstance(values[0], bytes):
-            return None
-        raw = values[0].decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if (
-            not separator or scheme.lower() != "bearer" or not token
-            or len(token) > 256 or token != token.strip()
-            or any(character.isspace() for character in token)
-        ):
+        token = bearer_token_from_scope(scope)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
