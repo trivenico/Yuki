@@ -886,5 +886,82 @@ class YukiCliTests(unittest.TestCase):
                     )
                     local_owner.assert_called_once_with(Path("."))
 
+
+    def test_learning_proposal_commands_require_consent_and_do_not_initialize_provider(self):
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            output = []
+            code = run_cli(
+                ["learning", "proposals", "list"],
+                config_loader=lambda: {"workspace": str(workspace)},
+                provider_factory=lambda _config: self.fail("provider must not initialize"),
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 3)
+            self.assertIn("Enable local learning consent", output[0])
+
+    def test_learning_proposal_cli_generate_list_and_confirmed_dismissal(self):
+        from automation.local_worker_runtime import LOCAL_OPERATOR_ACTOR
+        from learning.service import OwnerLearningService
+
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            service = OwnerLearningService(workspace / "learning")
+            service.set_consent(
+                LOCAL_OPERATOR_ACTOR, local_learning=True,
+                model_training=False, confirm=True,
+            )
+            for index in range(5):
+                service.record_task_outcome(
+                    LOCAL_OPERATOR_ACTOR, "failure",
+                    source_event_id=f"cli-proposal-{index}",
+                )
+            config_loader = lambda: {"workspace": str(workspace)}
+            provider_factory = lambda _config: self.fail("provider must not initialize")
+
+            output = []
+            code = run_cli(
+                ["learning", "proposals", "generate"],
+                config_loader=config_loader, provider_factory=provider_factory,
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            generated = json.loads(output[0])
+            self.assertEqual(generated["count"], 1)
+            self.assertTrue(generated["recommendation_only"])
+            self.assertFalse(generated["auto_applied"])
+            proposal_id = generated["proposals"][0]["proposal_id"]
+
+            output = []
+            code = run_cli(
+                ["learning", "proposals", "list"],
+                config_loader=config_loader, provider_factory=provider_factory,
+                output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(output[0])["count"], 1)
+
+            output = []
+            code = run_cli(
+                ["learning", "proposals", "dismiss", proposal_id],
+                config_loader=config_loader, provider_factory=provider_factory,
+                input_fn=lambda _prompt: "yes", output_fn=output.append,
+            )
+            self.assertEqual(code, 0)
+            dismissed = json.loads(output[0])
+            self.assertEqual(dismissed["proposal"]["status"], "dismissed")
+            self.assertFalse(dismissed["auto_applied"])
+
+    def test_learning_proposal_cli_parser_is_exposed(self):
+        args = build_parser().parse_args([
+            "learning", "proposals", "generate",
+            "--min-samples", "7", "--failure-threshold", "0.5",
+        ])
+        self.assertEqual(args.command, "learning")
+        self.assertEqual(args.learning_command, "proposals")
+        self.assertEqual(args.proposal_command, "generate")
+        self.assertEqual(args.min_samples, 7)
+        self.assertEqual(args.failure_threshold, 0.5)
+
 if __name__ == "__main__":
     unittest.main()
