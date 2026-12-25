@@ -87,3 +87,11 @@ does not invent or automatically enable trusted handler bindings, and a
 manifest cannot provide Python import paths or executable source. Production
 deployment still requires an explicit host handler inventory, worker lifecycle,
 resource limits, end-to-end approval tests and operational recovery evidence.
+
+## Local Brain activation and provider-health composition — 25 December 2026
+
+The local Brain now builds its worker from the hosted specialist control-plane composition rather than creating a second, local-only activation registry. The activation registry's exact trusted handler objects are passed to the worker; the worker does not substitute separately constructed handlers. The same AgentHealthStore is supplied to WorkerSupervisor, and the activation-bound handlers are wrapped with ProviderHealthStore probes and outcome recording.
+
+No profile is activated by this composition. Manifest approval and digest-pinned activation remain separate explicit administrator actions. The local worker still starts no task cycle automatically.
+
+This integration is scoped to the workspace passed to build_local_brain_application_runtime. Cross-process web/desktop approval sharing requires both hosts to use the same protected specialist-state directory and the same underlying manifest/activation SQLite files; a separate workspace means a separate governance ledger. This change does not introduce a multi-host coordination service or production OS process adapter.
