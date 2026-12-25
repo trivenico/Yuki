@@ -150,6 +150,22 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                         self.provider, "is_available", deadline_seconds=deadline
                     )
 
+    def test_parent_accepts_only_exact_child_error_envelope(self):
+        from providers.isolated_ollama import _validate_provider_envelope
+
+        with self.assertRaisesRegex(ProviderProcessError, "operation_failed"):
+            _validate_provider_envelope(
+                {"ok": False, "error": "provider_operation_failed"},
+                "is_available",
+                1024,
+            )
+        with self.assertRaisesRegex(ProviderProcessError, "invalid_envelope"):
+            _validate_provider_envelope(
+                {"ok": False, "error": "provider_operation_failed", "extra": 1},
+                "is_available",
+                1024,
+            )
+
     def test_parent_rejects_extra_or_malformed_child_envelope_fields(self):
         from providers.isolated_ollama import _validate_provider_envelope
 
