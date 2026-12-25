@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -211,39 +212,78 @@ class MemoryContextAdapter:
             raise ValueError("memory retrieval query must be a string up to 4000 characters.")
         if not self.enabled:
             return []
-        tokens = {token.casefold() for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)}
+        query_terms = [
+            token.casefold()
+            for token in re.findall(r"[^\\W_]{2,}", query, flags=re.UNICODE)
+        ]
+        query_frequency = Counter(query_terms)
         # Without an embedding provider, an empty lexical query cannot be
         # ranked meaningfully. Semantic mode can still answer punctuation,
         # short-token and non-lexical queries from their embedding.
-        if not tokens and self.embed is None:
+        if not query_terms and self.embed is None:
             return []
         entries = self.store.list(limit=200)
         if not entries:
             return []
+
+        # Build a bounded owner-local BM25 index in memory. No text or
+        # embeddings are persisted by this retrieval adapter.
+        documents = []
+        document_frequency: Counter[str] = Counter()
+        for index, entry in enumerate(entries):
+            content = entry.get("text", "")
+            terms = [
+                token.casefold()
+                for token in re.findall(r"[^\\W_]{2,}", content, flags=re.UNICODE)
+            ]
+            documents.append((index, entry, terms))
+            document_frequency.update(set(terms))
+        average_length = (
+            sum(len(terms) for _, _, terms in documents) / len(documents)
+            if documents else 0.0
+        )
+        k1, b = 1.2, 0.75
+        lexical_scores: dict[int, float] = {}
+        for index, _entry, terms in documents:
+            frequencies = Counter(terms)
+            score = 0.0
+            for term, query_count in query_frequency.items():
+                frequency = frequencies.get(term, 0)
+                if not frequency:
+                    continue
+                doc_frequency = document_frequency[term]
+                inverse_frequency = math.log(
+                    1.0 + (len(documents) - doc_frequency + 0.5)
+                    / (doc_frequency + 0.5)
+                )
+                denominator = frequency + k1 * (
+                    1.0 - b + b * len(terms) / max(average_length, 1.0)
+                )
+                score += (
+                    inverse_frequency
+                    * (frequency * (k1 + 1.0) / denominator)
+                    * (1.0 + math.log(query_count))
+                )
+            lexical_scores[index] = score
+
         ranked = []
         if self.embed is None:
-            for index, entry in enumerate(entries):
-                text_tokens = {token.casefold() for token in re.findall(
-                    r"[^\W_]{2,}", entry.get("text", ""), flags=re.UNICODE
-                )}
-                overlap = len(tokens.intersection(text_tokens))
-                if overlap:
-                    ranked.append((overlap, index, entry))
+            ranked = [
+                (score, index, entry)
+                for index, entry, _terms in documents
+                if (score := lexical_scores[index]) > 0.0
+            ]
             ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
         else:
             # The caller injects a local or explicitly approved embedding
             # provider. Embeddings are computed only after consent and owner
             # isolation have been checked, and are never persisted here.
             query_vector = self._embedding(self.embed(query))
-            for index, entry in enumerate(entries):
+            for index, entry, _terms in documents:
                 content = entry.get("text", "")
                 content_vector = self._embedding(self.embed(content))
                 semantic = self._cosine(query_vector, content_vector)
-                text_tokens = {token.casefold() for token in re.findall(
-                    r"[^\W_]{2,}", content, flags=re.UNICODE
-                )}
-                overlap = len(tokens.intersection(text_tokens))
-                lexical = overlap / max(1, len(tokens | text_tokens))
+                lexical = lexical_scores[index] / (lexical_scores[index] + 1.0)
                 score = (
                     self.lexical_weight * lexical
                     + (1.0 - self.lexical_weight) * ((semantic + 1.0) / 2.0)
