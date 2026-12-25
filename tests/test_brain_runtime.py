@@ -79,3 +79,34 @@ class BrainRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_create_plan_rejects_unbounded_planner_output_before_dispatch(self):
+        def endless_tasks():
+            index = 0
+            while True:
+                yield SimpleNamespace(
+                    task_id=f"task-{index}",
+                    description="bounded task",
+                    required_capabilities=("research",),
+                    depends_on=(),
+                    requires_approval=True,
+                )
+                index += 1
+
+        self.planner.decompose.return_value = endless_tasks()
+        with self.assertRaisesRegex(ValueError, "between 1 and 10 tasks"):
+            self.brain.create_plan("valid goal")
+        self.coordinator.submit.assert_not_called()
+
+    def test_create_plan_rejects_empty_planner_output_before_dispatch(self):
+        self.planner.decompose.return_value = ()
+        with self.assertRaisesRegex(ValueError, "between 1 and 10 tasks"):
+            self.brain.create_plan("valid goal")
+        self.coordinator.submit.assert_not_called()
+
+    def test_create_plan_rejects_non_iterable_planner_output_before_dispatch(self):
+        self.planner.decompose.return_value = None
+        with self.assertRaisesRegex(ValueError, "planner must return an iterable"):
+            self.brain.create_plan("valid goal")
+        self.coordinator.submit.assert_not_called()
