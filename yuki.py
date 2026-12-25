@@ -405,7 +405,7 @@ def handle_command(message, memory, tasks, agent, providers, policy=None):
         return "Usage: /task add DESCRIPTION | list | done ID | delete ID"
     if command == "/memory":
         memory = load_memory()
-        return "\\n".join(f"{i + 1}. {note}" for i, note in enumerate(memory)) or "No saved memory yet."
+        return "\n".join(f"{i + 1}. {note}" for i, note in enumerate(memory)) or "No saved memory yet."
     if command.startswith("/memory add "):
         note = sanitize_text(command[len("/memory add "):].strip(), MAX_MEMORY_TEXT)
         if not note:
