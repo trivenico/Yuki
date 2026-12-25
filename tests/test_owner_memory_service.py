@@ -49,6 +49,30 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.service.set_enabled(self.owner, False)
         self.assertFalse(adapter.context_enabled)
 
+
+    def test_context_guard_serializes_consent_revocation_until_turn_finishes(self):
+        import threading
+        adapter = self.service.context_for_owner(self.owner.user_id)
+        self.service.set_enabled(self.owner, True)
+        entered = threading.Event()
+        revoked = threading.Event()
+
+        def revoke():
+            entered.set()
+            self.service.set_enabled(self.owner, False)
+            revoked.set()
+
+        with adapter.context_guard() as enabled:
+            self.assertTrue(enabled)
+            thread = threading.Thread(target=revoke)
+            thread.start()
+            self.assertTrue(entered.wait(1))
+            self.assertFalse(revoked.wait(0.05))
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(revoked.is_set())
+        self.assertFalse(adapter.context_enabled)
+
     def test_empty_search_query_does_not_return_unrelated_saved_memory(self):
         self.service.set_enabled(self.owner, True)
         self.service.remember(self.owner, "tea is my preferred morning drink")

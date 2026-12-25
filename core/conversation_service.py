@@ -273,14 +273,12 @@ class ConversationService:
 
             # Resolve consented memory only after owner, version, replay and model checks.
             # Rejected requests and idempotent replays never touch the memory backend.
+            memory = None
+            memory_text = None
+            base_system_text = system_text
             if self.memory_for_owner is not None:
                 memory = self.memory_for_owner(owner_id)
                 memory_text = build_memory_context_system_text(memory, user_text)
-                if memory_text is not None:
-                    system_text = (
-                        (system_text + "\n\n" if system_text else "")
-                        + memory_text
-                    )
 
             user_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
@@ -304,9 +302,23 @@ class ConversationService:
             )
             try:
                 kwargs = {"tools": list(tools), "history": history}
-                if system_text is not None:
-                    kwargs["system_text"] = system_text
-                result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, **kwargs)
+                # Hold the owner memory lifecycle read guard through model
+                # execution. This linearizes consent revocation and erasure
+                # against dispatch: an in-flight consented turn may finish,
+                # but no later turn can dispatch stale memory after revocation.
+                from contextlib import nullcontext
+                guard_factory = getattr(memory, "context_guard", None)
+                guard = guard_factory() if callable(guard_factory) else nullcontext(True)
+                with guard as memory_enabled:
+                    request_system_text = base_system_text
+                    if memory_enabled and memory_text is not None:
+                        request_system_text = (
+                            (request_system_text + "\n\n" if request_system_text else "")
+                            + memory_text
+                        )
+                    if request_system_text is not None:
+                        kwargs["system_text"] = request_system_text
+                    result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, **kwargs)
                 if lease_lost is not None and lease_lost.is_set():
                     raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
                 status = result.status

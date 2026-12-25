@@ -9,7 +9,7 @@ import hashlib
 import os
 import stat
 from pathlib import Path
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import Any, Callable, Sequence
 
 from companion.memory import MemoryConsentStore, MemoryStore
@@ -189,6 +189,19 @@ class OwnerMemoryService:
                 """Expose live consent state to the shared conversation context builder."""
                 with service._owner_guard(owner_id, "read"):
                     return service.consent.is_enabled(owner_id)
+
+            @contextmanager
+            def context_guard(self):
+                """Serialize one model turn against consent revocation and owner erasure.
+
+                The guard establishes a clear boundary: a turn that has acquired
+                consent may finish, while revocation/erasure waits; subsequent
+                turns observe the disabled state before dispatch.
+                """
+                namespace = service.root / hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+                with file_lock(namespace / ".lifecycle"):
+                    with service._owner_guard(owner_id, "read"):
+                        yield service.consent.is_enabled(owner_id)
 
             def context_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
                 if not service.consent.is_enabled(owner_id):
