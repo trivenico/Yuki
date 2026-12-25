@@ -41,6 +41,14 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "memory_consent_required"):
             self.service.remember(self.owner, "must not be recreated")
 
+    def test_lazy_context_exposes_live_consent_state_to_conversations(self):
+        adapter = self.service.context_for_owner(self.owner.user_id)
+        self.assertFalse(adapter.context_enabled)
+        self.service.set_enabled(self.owner, True)
+        self.assertTrue(adapter.context_enabled)
+        self.service.set_enabled(self.owner, False)
+        self.assertFalse(adapter.context_enabled)
+
     def test_empty_search_query_does_not_return_unrelated_saved_memory(self):
         self.service.set_enabled(self.owner, True)
         self.service.remember(self.owner, "tea is my preferred morning drink")
