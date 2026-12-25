@@ -78,7 +78,11 @@ class OwnerLearningService:
             raise ValueError("learning_owner_invalid")
         return value.strip()
 
+    @_erasure_fenced("read")
     def consent_for_owner(self, owner_id: str) -> tuple[bool, bool]:
+        return self._consent_for_owner_unfenced(owner_id)
+
+    def _consent_for_owner_unfenced(self, owner_id: str) -> tuple[bool, bool]:
         return self.consent_store.get(self._owner_id(owner_id))
 
     @_erasure_fenced("read")
@@ -93,7 +97,7 @@ class OwnerLearningService:
 
     @_erasure_fenced("read")
     def get_consent(self, owner: Any) -> dict[str, bool]:
-        local, training = self.consent_for_owner(self._owner_id(owner))
+        local, training = self._consent_for_owner_unfenced(self._owner_id(owner))
         return {"local_learning": local, "model_training": training}
 
     @_erasure_fenced("write")
