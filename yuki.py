@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from core.json_file_store import atomic_write_json, file_lock
+
 from yuki_agent import YukiAgent
 from yuki_learning import record_outcome, suggest_lessons, load_history, clear_history
 from yuki_providers import ProviderManager
@@ -23,30 +25,77 @@ MAX_MEMORY_ITEMS = 200
 MAX_MEMORY_TEXT = 1000
 
 
-def load_memory():
+def _load_memory_unlocked():
     try:
-        data = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        raw = MEMORY_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
-    if not isinstance(data, list):
-        return []
-    return [sanitize_text(item, MAX_MEMORY_TEXT) for item in data[-MAX_MEMORY_ITEMS:]
-            if isinstance(item, str) and item.strip()]
+    except OSError as exc:
+        raise RuntimeError(
+            "Memory store is unreadable; existing data was not changed."
+        ) from exc
+
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise RuntimeError(
+            "Memory store is malformed; existing data was not changed."
+        ) from exc
+    if not isinstance(data, list) or any(
+        not isinstance(item, str) for item in data
+    ):
+        raise RuntimeError(
+            "Memory store has an invalid structure; existing data was not changed."
+        )
+    return [
+        sanitize_text(item, MAX_MEMORY_TEXT)
+        for item in data[-MAX_MEMORY_ITEMS:]
+        if item.strip()
+    ]
+
+
+def load_memory():
+    with file_lock(MEMORY_FILE):
+        return _load_memory_unlocked()
 
 
 def save_memory(memory):
-    safe_memory = [sanitize_text(item, MAX_MEMORY_TEXT) for item in memory[-MAX_MEMORY_ITEMS:]
-                   if isinstance(item, str) and item.strip()]
-    temp = MEMORY_FILE.with_suffix(".tmp")
     try:
-        temp.write_text(json.dumps(safe_memory, indent=2, ensure_ascii=False), encoding="utf-8")
-        temp.replace(MEMORY_FILE)
+        safe_memory = [
+            sanitize_text(item, MAX_MEMORY_TEXT)
+            for item in list(memory)[-MAX_MEMORY_ITEMS:]
+            if isinstance(item, str) and item.strip()
+        ]
+        with file_lock(MEMORY_FILE):
+            _load_memory_unlocked()
+            atomic_write_json(MEMORY_FILE, safe_memory)
         return True
-    except OSError:
-        try:
-            temp.unlink(missing_ok=True)
-        except OSError:
-            pass
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+
+
+def add_memory_note(note):
+    safe_note = sanitize_text(note, MAX_MEMORY_TEXT)
+    if not safe_note:
+        return False, []
+    try:
+        with file_lock(MEMORY_FILE):
+            memory = _load_memory_unlocked()
+            memory.append(safe_note)
+            memory = memory[-MAX_MEMORY_ITEMS:]
+            atomic_write_json(MEMORY_FILE, memory)
+        return True, memory
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False, []
+
+
+def clear_memory_store():
+    try:
+        with file_lock(MEMORY_FILE):
+            _load_memory_unlocked()
+            atomic_write_json(MEMORY_FILE, [])
+        return True
+    except (OSError, RuntimeError, TypeError, ValueError):
         return False
 
 
@@ -355,27 +404,26 @@ def handle_command(message, memory, tasks, agent, providers, policy=None):
             return result
         return "Usage: /task add DESCRIPTION | list | done ID | delete ID"
     if command == "/memory":
-        return "\n".join(f"{i + 1}. {note}" for i, note in enumerate(memory)) or "No saved memory yet."
+        memory = load_memory()
+        return "\\n".join(f"{i + 1}. {note}" for i, note in enumerate(memory)) or "No saved memory yet."
     if command.startswith("/memory add "):
         note = sanitize_text(command[len("/memory add "):].strip(), MAX_MEMORY_TEXT)
         if not note:
             return "Please provide a note."
-        memory.append(note[:MAX_MEMORY_TEXT])
-        if len(memory) > MAX_MEMORY_ITEMS:
-            del memory[:-MAX_MEMORY_ITEMS]
-        if save_memory(memory):
+        saved, updated_memory = add_memory_note(note)
+        if saved:
+            memory[:] = updated_memory
             write_audit_event("memory:add", "completed")
             return "Memory saved locally. Avoid storing secrets or sensitive personal data."
-        memory.pop()
-        return "Could not save memory."
+        write_audit_event("memory:add", "failed")
+        return "Could not save memory; existing memory was preserved."
     if command == "/memory clear":
-        old = memory[:]
-        memory.clear()
-        if save_memory(memory):
+        if clear_memory_store():
+            memory.clear()
             write_audit_event("memory:clear", "completed")
             return "Saved memory cleared."
-        memory.extend(old)
-        return "Could not clear memory."
+        write_audit_event("memory:clear", "failed")
+        return "Could not clear memory; existing memory was preserved."
     if command.startswith("/learn "):
         parts = command[len("/learn "):].split("|", 2)
         if len(parts) < 2:
