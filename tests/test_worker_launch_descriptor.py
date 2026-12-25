@@ -74,6 +74,11 @@ class WorkerLaunchDescriptorTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_encoding_invalid"):
             WorkerLaunchDescriptor.from_json(unpaired_surrogate)
 
+    def test_rejects_excessively_nested_json_without_leaking_recursion_error(self):
+        payload = "[" * 2_000 + "0" + "]" * 2_000
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_json_invalid"):
+            WorkerLaunchDescriptor.from_json(payload)
+
     def test_rejects_unsupported_protocol_version(self):
         value = self.descriptor.to_dict()
         value["protocol_version"] = 2
