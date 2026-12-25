@@ -28,14 +28,10 @@ class _SelectedProviderAdapter:
         return self._manager.current_provider()
 
     def is_available(self) -> bool:
-        """Check availability without racing provider replacement or shutdown."""
+        """Probe a pinned provider without serializing unrelated generations."""
         manager = self._manager
-        with manager._lock:
-            if manager._closing or manager._closed:
-                raise RuntimeError("provider_runtime_closed")
-            provider = getattr(manager.adapter, "provider", None)
-            if provider is None:
-                raise RuntimeError("selected_provider_unavailable")
+        provider = manager._acquire_provider_call()
+        try:
             check = getattr(provider, "is_available", None)
             if not callable(check):
                 raise RuntimeError("selected_provider_availability_unsupported")
@@ -43,16 +39,14 @@ class _SelectedProviderAdapter:
             if type(available) is not bool:
                 raise RuntimeError("selected_provider_availability_result_invalid")
             return available
+        finally:
+            manager._release_provider_call(provider)
 
     def generate(self, prompt: str) -> str:
-        """Hold provider ownership stable until the in-flight request completes."""
+        """Pin the provider for this request while allowing concurrent calls."""
         manager = self._manager
-        with manager._lock:
-            if manager._closing or manager._closed:
-                raise RuntimeError("provider_runtime_closed")
-            provider = getattr(manager.adapter, "provider", None)
-            if provider is None:
-                raise RuntimeError("selected_provider_unavailable")
+        provider = manager._acquire_provider_call()
+        try:
             generate = getattr(provider, "generate", None)
             if not callable(generate):
                 raise RuntimeError("selected_provider_text_generation_unsupported")
@@ -60,6 +54,8 @@ class _SelectedProviderAdapter:
             if not isinstance(result, str):
                 raise RuntimeError("selected_provider_generation_result_invalid")
             return result
+        finally:
+            manager._release_provider_call(provider)
 
 
 class ProviderRuntimeManager:
@@ -88,11 +84,38 @@ class ProviderRuntimeManager:
         self.provider_factory = provider_factory
         self.catalog_factory = catalog_factory
         self._lock = threading.RLock()
+        self._condition = threading.Condition(self._lock)
+        self._active_provider_calls: dict[int, int] = {}
         self._closing = False
         self._closed = False
         self._owned_providers: list[Any] = []
         self._closed_provider_ids: set[int] = set()
         self._load_persisted_selection()
+
+    def _acquire_provider_call(self):
+        """Pin the current provider and register an in-flight operation."""
+        with self._condition:
+            if self._closing or self._closed:
+                raise RuntimeError("provider_runtime_closed")
+            provider = getattr(self.adapter, "provider", None)
+            if provider is None:
+                raise RuntimeError("selected_provider_unavailable")
+            provider_id = id(provider)
+            self._active_provider_calls[provider_id] = (
+                self._active_provider_calls.get(provider_id, 0) + 1
+            )
+            return provider
+
+    def _release_provider_call(self, provider: Any) -> None:
+        """Release a provider pin and wake shutdown when it becomes idle."""
+        with self._condition:
+            provider_id = id(provider)
+            active = self._active_provider_calls.get(provider_id, 0)
+            if active <= 1:
+                self._active_provider_calls.pop(provider_id, None)
+            else:
+                self._active_provider_calls[provider_id] = active - 1
+            self._condition.notify_all()
 
     def current_provider(self):
         """Return the active provider while holding the selection lock."""
@@ -237,6 +260,8 @@ class ProviderRuntimeManager:
             if self._closed:
                 return
             self._closing = True
+            while self._active_provider_calls:
+                self._condition.wait()
             errors: list[Exception] = []
             seen: set[int] = set()
             for provider in reversed(self._owned_providers):
