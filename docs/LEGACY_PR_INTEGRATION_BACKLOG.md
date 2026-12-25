@@ -3206,3 +3206,25 @@ Do not enable the erasure API or claim completed erasure until the host supplies
 - The current main SHA's push workflow query returned no runs in this check; this is not CI evidence. No local test execution is claimed.
 
 No PR was created, merged, closed, retargeted or modified. No branch was deleted or force-updated. No production-readiness claim is made.
+
+
+## Additional mainline capability and security-delta audit — 2026-12-25
+
+**Main HEAD before this entry:** `d27e310b0f52d43c7e8535549624e01f1c02189f`.
+
+### Small, directly based PRs: inspect before recovering
+
+- **PR #1514 — private SQLite parent directories:** its two-file patch changes the current behavior from refusing an existing permissive parent directory to silently chmod'ing that directory to `0700`. This can unexpectedly change permissions on a caller-supplied shared directory and is a regression against the current main security contract. Main already rejects permissive and foreign-owned parents without modifying them, and its tests assert no chmod side effect. Do not port PR #1514.
+- **PR #1513 — bounded agent execution and operational awareness:** current main already contains `automation/agent_execution_spec.py`, `core/awareness.py`, `core/proactive_awareness.py`, and `tests/test_proactive_awareness.py`. The current awareness implementation includes bounded inputs, prompt-facing field sanitation, timezone-aware lease checks and privacy-minimized task/worker summaries. No duplicate file port is needed; compare only any missing tests or integration wiring.
+- **PR #1492 — 100 bounded specialist profiles:** current main already has `automation/specialist_catalog.py` with 100 curated profiles and four execution families, integrated into `automation/local_worker_runtime.py`. The profiles are routing definitions, not 100 continuously running model instances. Preserve the current bounded coordinator, approval and worker limits; do not import duplicate catalog/runtime changes.
+- **PR #1613 and #1612 — dependency updates:** these are narrow Dependabot changes to image/vision OpenAI requirements and browser Playwright requirements. They are not evidence that the core `pyproject.toml` constraints have been updated or validated. Do not copy version bumps into the main package constraints without resolving all requirement files, supported Python/platform matrices and the complete test/build evidence.
+
+### Capability inventory correction
+
+The mainline already includes the specialist catalog, declarative execution specifications and evidence-based operational awareness described above. These capabilities should be treated as implemented foundations, not as missing work to re-add. Remaining work is safe composition into authenticated product workflows, measurable evaluation and production lifecycle validation.
+
+### Review scope
+
+This review directly inspected PR #1514's patch against current SQLite path-security code/tests, PR #1513's changed-file inventory against current awareness/spec modules and tests, and PR #1492's catalog/runtime patch against current specialist catalog. It does not constitute a full audit of all 100+ open PRs or all repository branches.
+
+No PR was created, merged, closed, retargeted or modified. No branch was deleted or force-updated. No code or runtime behavior changed in this audit commit. No local tests or CI results are claimed.
