@@ -27,9 +27,9 @@ _ROLE_PERMISSIONS = {
     # can register, enable, or otherwise manage specialist agents.
     "admin": frozenset({
         "workflow:read", "workflow:approve", "users:manage",
-        "agents:read", "agents:manage",
+        "agents:read", "agents:manage", "workers:read", "workers:manage",
     }),
-    "operator": frozenset({"workflow:read", "workflow:approve", "agents:read"}),
+    "operator": frozenset({"workflow:read", "workflow:approve", "agents:read", "workers:read"}),
     "user": frozenset({"workflow:read"}),
 }
 

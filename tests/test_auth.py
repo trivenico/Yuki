@@ -34,6 +34,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
         self.assertIn("agents:read", admin.permissions)
         self.assertIn("agents:manage", admin.permissions)
+        self.assertIn("workers:read", admin.permissions)
+        self.assertIn("workers:manage", admin.permissions)
 
         self.auth.create_account("operator.user", "Another secure password 4!")
         with self.auth._connect() as db:
@@ -47,6 +49,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         operator = self.auth.resolve_session(operator_session.token)
         self.assertIn("agents:read", operator.permissions)
         self.assertNotIn("agents:manage", operator.permissions)
+        self.assertIn("workers:read", operator.permissions)
+        self.assertNotIn("workers:manage", operator.permissions)
 
         self.auth.create_account("normal.user", "A third secure password 5!")
         user_session = self.auth.authenticate(
@@ -55,6 +59,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         user = self.auth.resolve_session(user_session.token)
         self.assertNotIn("agents:read", user.permissions)
         self.assertNotIn("agents:manage", user.permissions)
+        self.assertNotIn("workers:read", user.permissions)
+        self.assertNotIn("workers:manage", user.permissions)
 
     def test_login_stores_only_session_hash_and_logout_revokes(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")

@@ -162,3 +162,26 @@ reports.
 
 These APIs do not start workers automatically. Host startup remains explicit,
 and the lightweight `main.py` dispatcher stays free of process side effects.
+
+
+## Authenticated worker fleet operator API
+
+An optional host can mount the authenticated fleet API by supplying both a
+precomposed SpecialistWorkerFleet and its WorkerFleetAuditStore to the
+conversation runtime. Partial configuration is rejected. The runtime uses
+the exact configured built-in authentication service.
+
+Operators with workers:read can inspect process-liveness summaries, paginated
+lifecycle history and hash-chain verification. Administrators with
+workers:manage can request one explicitly confirmed cooperative fleet stop.
+The API intentionally exposes no start, restart, task dispatch or arbitrary
+worker-control route. Startup remains an explicit host-bootstrap operation.
+
+Requests use bounded query/body parsing, reject duplicate authorization
+headers and duplicate JSON keys, and return no-store responses. A malformed,
+oversized or disconnected stop request cannot stop the fleet. The stop
+operation is performed once; audit failure is reported rather than causing
+the stop to be repeated. This optional API does not create or start a worker
+fleet, provide OS process isolation, or make process liveness equivalent to
+provider/task readiness. Keep it unmounted unless the host has independently
+reviewed and provisioned the fleet and its audit store.

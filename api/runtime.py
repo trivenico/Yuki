@@ -18,7 +18,10 @@ from api.mcp_management import AuthenticatedMCPManagementAPI
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
 from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
+from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.specialist_worker_deployment import SpecialistWorkerFleet
+from automation.worker_fleet_audit import WorkerFleetAuditStore
 from api.web import YukiWebApplication
 from core.agent_execution_loop import AgentExecutionLoop
 from core.auth import BuiltInAuthService
@@ -123,6 +126,8 @@ def build_conversation_runtime(
     memory_service: OwnerMemoryService | None = None,
     skill_proposal_service: AuthorizedSkillProposalService | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
+    worker_fleet: SpecialistWorkerFleet | None = None,
+    worker_fleet_audit_store: WorkerFleetAuditStore | None = None,
     owned_resources: tuple[Any, ...] = (),
 ) -> ConversationRuntime:
     """Build authenticated APIs around the shared conversation application core.
@@ -231,6 +236,12 @@ def build_conversation_runtime(
             raise TypeError("skill_proposal_service must be an AuthorizedSkillProposalService")
         if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
             raise TypeError("specialist_tool_audit_store must be a SpecialistToolAuditStore")
+        if worker_fleet is not None and not isinstance(worker_fleet, SpecialistWorkerFleet):
+            raise TypeError("worker_fleet must be a SpecialistWorkerFleet")
+        if worker_fleet_audit_store is not None and not isinstance(worker_fleet_audit_store, WorkerFleetAuditStore):
+            raise TypeError("worker_fleet_audit_store must be a WorkerFleetAuditStore")
+        if (worker_fleet is None) != (worker_fleet_audit_store is None):
+            raise ValueError("worker_fleet and worker_fleet_audit_store must be configured together")
         if skill_proposal_service is not None and skill_proposal_service.auth is not auth_service:
             raise ValueError("skill_proposal_service must use the exact configured auth_service")
         if mcp_runtime is not None and oauth_connections is None:
@@ -309,6 +320,10 @@ def build_conversation_runtime(
         if specialist_tool_audit_store is not None:
             app = AuthenticatedSpecialistToolAuditAPI(
                 app, auth_service, specialist_tool_audit_store,
+            )
+        if worker_fleet is not None:
+            app = AuthenticatedWorkerFleetAPI(
+                app, auth_service, worker_fleet, worker_fleet_audit_store,
             )
         if (agent_coordinator is not None or agent_manifest_store is not None
                 or agent_activation_registry is not None):
