@@ -28,6 +28,7 @@ from automation.task_runtime import TaskRuntime
 from automation.specialist_catalog import build_specialist_agents, build_specialist_handlers
 from automation.worker_supervisor import WorkerSupervisor
 from automation.workflow_store import WorkflowRunStore
+from automation.recurring_automation_store import RecurringAutomationStore
 from learning.service import OwnerLearningService
 from core.owner_erasure_fence import OwnerErasureFence
 
@@ -53,6 +54,7 @@ class LocalWorkerRuntime:
     activation_registry: AgentActivationRegistry | None
     learning_reconciliation_worker: LearningReconciliationWorker
     learning_reconciliation_supervisor: LearningReconciliationSupervisor
+    recurring_automation_store: RecurringAutomationStore
 
     def start_learning_reconciliation(self) -> None:
         """Explicitly start the opt-in local learning maintenance loop."""
@@ -247,6 +249,9 @@ def build_local_worker_runtime(
         owner_authorizer=lambda candidate: candidate == owner_actor_id,
         max_owners_per_run=1,
     )
+    recurring_automation_store = RecurringAutomationStore(
+        root / "recurring-automations.sqlite3", erasure_fence=erasure_fence,
+    )
     learning_lease_store = SQLiteMaintenanceLeaseStore(
         str(root / "maintenance-leases.sqlite3"),
     )
@@ -280,4 +285,5 @@ def build_local_worker_runtime(
         activation_registry=activation_registry,
         learning_reconciliation_worker=learning_reconciliation_worker,
         learning_reconciliation_supervisor=learning_reconciliation_supervisor,
+        recurring_automation_store=recurring_automation_store,
     )

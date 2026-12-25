@@ -181,6 +181,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 | {item.agent_id for item in specialist_catalog()},
             )
             self.assertTrue((Path(directory) / "yuki_tasks.sqlite3").exists())
+            self.assertTrue((Path(directory) / "recurring-automations.sqlite3").exists())
+            self.assertIsNotNone(built.recurring_automation_store)
             self.assertIs(built.runtime.learning_service, built.learning_service)
             self.assertEqual(
                 built.learning_service.get_consent(LOCAL_OPERATOR_ACTOR),
