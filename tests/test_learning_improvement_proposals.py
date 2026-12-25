@@ -58,6 +58,50 @@ class ImprovementProposalStoreTests(unittest.TestCase):
                 store.generate(self._summary())
             self.assertEqual(path.read_text(encoding="utf-8"), corrupt)
 
+    def test_oversized_store_is_rejected_without_replacement(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "proposals.json"
+            oversized = b"x" * (5_000_001)
+            path.write_bytes(oversized)
+            store = ImprovementProposalStore(path)
+            with self.assertRaisesRegex(ImprovementProposalError, "too_large"):
+                store.list_proposals()
+            self.assertEqual(path.stat().st_size, len(oversized))
+
+    def test_symlink_store_is_rejected_without_touching_target(self):
+        import os
+        if os.name != "posix":
+            self.skipTest("symlink protections are platform-specific")
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "target.json"
+            link = Path(folder) / "proposals.json"
+            target.write_text('{"private":"untouched"}', encoding="utf-8")
+            try:
+                link.symlink_to(target)
+            except OSError as exc:
+                self.skipTest(f"symlink creation unavailable: {exc}")
+            store = ImprovementProposalStore(link)
+            with self.assertRaisesRegex(ImprovementProposalError, "path_unsafe"):
+                store.list_proposals()
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"private":"untouched"}')
+
+    def test_hardlinked_store_is_rejected(self):
+        import os
+        if os.name != "posix":
+            self.skipTest("hard-link protections are platform-specific")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "proposals.json"
+            alias = Path(folder) / "alias.json"
+            path.write_text('{"schema_version":1,"proposals":[]}', encoding="utf-8")
+            try:
+                os.link(path, alias)
+            except OSError as exc:
+                self.skipTest(f"hard-link creation unavailable: {exc}")
+            with self.assertRaisesRegex(
+                ImprovementProposalError, "path_unsafe",
+            ):
+                ImprovementProposalStore(path).list_proposals()
+
     def test_invalid_aggregate_cannot_generate_proposals(self):
         with tempfile.TemporaryDirectory() as folder:
             store = ImprovementProposalStore(Path(folder) / "proposals.json")
