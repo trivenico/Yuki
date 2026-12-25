@@ -63,3 +63,10 @@ Parent owns cooperative cancellation and bounded shutdown. Escalate to terminate
 - Exact-commit CI matrix completed successfully before enabling the adapter in production.
 
 Until all of these requirements are implemented and verified, keep specialist process startup host-injected and disabled unless a deployment explicitly supplies a reviewed adapter. Do not describe the current manager or local Ollama subprocess as complete specialist worker sandboxing.
+
+
+## Exact-child IPC identity pin — 25 December 2026
+
+Mainline `automation/worker_ipc_protocol.py` now supports optional exact `expected_worker_id` + `expected_instance_id` pinning on an authenticator. A partially supplied identity is rejected; a message for another worker or child instance is rejected before replay state is advanced. Multi-child receivers remain supported, but their host must authorize each returned identity. Added focused tests in `tests/test_worker_ipc_protocol.py` for mismatched worker IDs, mismatched instance IDs and incomplete pin configuration.
+
+Commit: `0c9b7b39228b0e6927c81e85b1e1494bba207b2d`. This strengthens the IPC primitive only: the process manager does not yet instantiate or wire this authenticator into a transport, and there is still no spawn-safe child bootstrap, per-operation authorization broker, OS resource enforcement or fleet admission. Tests were not executed locally; exact-head Actions must be checked before treating them as verified.
