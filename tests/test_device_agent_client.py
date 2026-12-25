@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 import stat
 import tempfile
 import unittest
@@ -38,7 +39,7 @@ class DeviceAgentClientTests(unittest.TestCase):
 
     def test_device_credential_accepts_only_url_safe_bearer_tokens(self):
         for token in ("x" * 19, "x" * 257, "token with spaces and enough length",
-                      "x" * 31 + "\\n", "é" * 32, "x" * 31 + "/"):
+                      "x" * 31 + "\n", "é" * 32, "x" * 31 + "/"):
             with self.subTest(token=repr(token)):
                 with self.assertRaisesRegex(ValueError, "invalid device credential"):
                     DeviceAgentClient(
@@ -50,6 +51,14 @@ class DeviceAgentClientTests(unittest.TestCase):
             sequence_path=self.sequence,
         )
         self.assertEqual(valid.token, "Abcdefghijklmnopqrstuvwxyz_0123456789-")
+
+    def test_pairing_service_url_safe_token_format_is_accepted(self):
+        token = secrets.token_urlsafe(32)
+        client = DeviceAgentClient(
+            "https://yuki.example.test", token,
+            sequence_path=self.sequence,
+        )
+        self.assertEqual(client.token, token)
 
     def test_endpoint_rejects_embedded_credentials_and_malformed_authority(self):
         invalid_endpoints = (
