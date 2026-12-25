@@ -2,8 +2,9 @@
 
 Discovery/registration approval and invocation approval are separate controls.
 This facade never imports entrypoints and routes every invocation through the
-shared guarded skill runtime. A persistent manifest approval is required in
-addition to the exact-argument, one-shot invocation approval.
+shared guarded skill runtime. Imported skills require persistent manifest
+review and exact-argument one-shot approval; exact-identity trusted built-ins
+use the dispatcher's risk policy without imported-manifest review.
 """
 from __future__ import annotations
 
@@ -186,46 +187,6 @@ class ApprovedSkillRuntime:
         ):
             self.invocation_approvals.approve(skill_name, argument)
             return
-        # First-party built-ins are trusted only by exact constructor-time
-        # object identity. Their risk policy is still enforced by the shared
-        # dispatcher; high/critical skills require a fresh argument-bound grant.
-        try:
-            registered_builtin = self.registry.get(skill_name)
-        except Exception:
-            registered_builtin = None
-        if (
-            skill_name in self.trusted_builtin_names
-            and registered_builtin is not None
-            and self.trusted_builtin_instances.get(skill_name) is registered_builtin
-        ):
-            risk = getattr(registered_builtin, "risk", "high")
-            if not isinstance(risk, str):
-                risk = "unknown"
-            risk = risk.lower()
-            needs_approval = (
-                bool(getattr(registered_builtin, "requires_approval", True))
-                or risk not in {"low", "medium", "high", "critical"}
-                or risk in {"high", "critical"}
-            )
-            if needs_approval and not self.invocation_approvals.consume(skill_name, argument):
-                if self.audit is not None:
-                    try:
-                        self.audit("skill:invoke", "invocation_approval_required")
-                    except Exception:
-                        pass
-                return SkillInvocationResult(
-                    False, "Fresh explicit invocation approval is required.",
-                    skill_name, "approval_required",
-                )
-            dispatch_approvals = OneShotSkillApprovals()
-            if needs_approval:
-                dispatch_approvals.approve(skill_name, argument)
-            return invoke_registered_skill(
-                self.registry, skill_name, argument,
-                approvals=dispatch_approvals, audit=self.audit,
-                expected_skill=registered_builtin,
-                require_audit=self.require_audit,
-            )
 
         # Trusted first-party skills are exempt from imported-manifest review
         # only when the exact constructor-time object is still registered.
