@@ -38,10 +38,6 @@ class IntelligenceBenchmarkCatalogTests(unittest.TestCase):
         self.assertTrue(policy["requires_human_approval_for_high_impact"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_catalog_returns_independent_nested_data_on_each_call(self):
         first = build_capability_benchmark_catalog()
         first["dimensions"][0]["metrics"].append("injected_metric")
@@ -60,3 +56,7 @@ if __name__ == "__main__":
         self.assertTrue(report["promotion_policy"]["requires_exact_versioned_evidence"])
         self.assertTrue(report["promotion_policy"]["requires_independent_review"])
         self.assertTrue(report["promotion_policy"]["requires_human_approval_for_high_impact"])
+
+
+if __name__ == "__main__":
+    unittest.main()
