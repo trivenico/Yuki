@@ -215,7 +215,16 @@ class WorkerProcessManager:
         # manager-wide lock free so unrelated workers and health snapshots
         # remain responsive while this worker exits.
         handle.join(self.join_timeout_seconds)
-        alive = bool(handle.is_alive())
+        try:
+            alive = bool(handle.is_alive())
+        except Exception:
+            # A failed post-join probe is an unknown state, not confirmation
+            # of exit. Keep the managed handle so shutdown can be retried.
+            return {
+                "worker_id": worker_id,
+                "status": "health_check_failed",
+                "graceful": False,
+            }
         with self._lock:
             if self._handles.get(worker_id) == managed and not alive:
                 del self._handles[worker_id]
