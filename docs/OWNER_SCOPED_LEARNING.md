@@ -25,10 +25,11 @@ selectively recovered from the legacy preference-learning work:
   Proposal data is erased with the owner's learning records when local-learning
   consent is revoked or the owner is deleted.
 
-The consent and experience ledgers read through a single verified file
-descriptor, use POSIX no-follow opens where supported, validate the opened
-file, enforce single-link regular files and bound the bytes read. Windows
-reparse-point and ACL hardening remains a separate acceptance requirement.
+The consent, experience and improvement-proposal ledgers read through a
+verified file descriptor, use POSIX no-follow opens where supported, validate
+the opened file, enforce single-link regular files and bound the bytes read.
+Windows reparse-point and ACL hardening remains a separate acceptance
+requirement.
 
 ## Explicit limitations
 
@@ -44,13 +45,18 @@ owner ID in the request body. The following proposal endpoints are available:
 - `POST /v1/learning/proposals/{proposal_id}/dismiss`: dismiss an owner's
   proposal with an explicit `{"confirm": true}` body.
 
-Proposal generation and review are now reachable through the authenticated
-web/API composition. This is still **not a production-complete learning
-lifecycle**: the optional TaskRuntime outcome hook is not yet composed with a
-trusted persisted-task owner resolver or a supervised reconciliation worker.
-The desktop and CLI surfaces do not expose these proposal endpoints. The
-service itself does not authenticate arbitrary owner arguments; callers outside
-the authenticated API must derive owner identity from a trusted principal.
+Proposal generation and review are reachable through the authenticated web/API
+composition and the local operator CLI:
+
+- `yuki learning proposals list`
+- `yuki learning proposals generate`
+- `yuki learning proposals dismiss {proposal_id}`
+
+The CLI is a local single-owner surface and uses the local operator identity;
+dismissal requires an interactive confirmation. These commands do not initialize
+a model provider. The service itself does not authenticate arbitrary owner
+arguments; callers outside the authenticated API must derive owner identity
+from a trusted principal.
 
 `TaskRuntime` now has an optional post-commit hook for success/failure signals.
 It requires both an `OwnerLearningService`-compatible object and a trusted
@@ -61,12 +67,16 @@ provided, is best-effort after the durable task transition, and uses a stable
 source-event key for idempotency. Regression tests cover distinct worker/owner
 identities and learning-store failure isolation.
 
-This optional hook is not yet composed into the canonical conversation API
-or hosted launcher; the production host resolver and supervised reconciliation
-worker have not been implemented. The authenticated API does expose explicit
-feedback, consent, insights, recommendations and proposal review. No prompt,
-response, conversation transcript, artifact or credential is collected by
-these ledgers.
+The opt-in local worker factory in `automation.local_worker_runtime` composes
+the task hook with its trusted host-supplied owner identity and constructs a
+bounded `LearningReconciliationWorker`. A host can explicitly invoke a
+bounded reconciliation pass; this worker does not start itself or enumerate
+accounts. The local CLI also exposes a one-shot `learning reconcile` command.
+The standard hosted specialist launcher intentionally keeps task execution
+deny-all and does not configure a hosted task-owner resolver or background
+learning scheduler. The authenticated API exposes explicit feedback, consent,
+insights, recommendations and proposal review. No prompt, response, conversation
+transcript, artifact or credential is collected by these ledgers.
 
 The `model_training` flag records eligibility only. No dataset export,
 fine-tuning, reward-model training, online weight updates or model promotion is
