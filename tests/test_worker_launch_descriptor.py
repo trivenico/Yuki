@@ -68,6 +68,10 @@ class WorkerLaunchDescriptorTests(unittest.TestCase):
     def test_rejects_oversized_and_invalid_utf8_payloads(self):
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_too_large"):
             WorkerLaunchDescriptor.from_json(" " * 16_385)
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_too_large"):
+            WorkerLaunchDescriptor.from_json(bytearray(16_385))
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_too_large"):
+            WorkerLaunchDescriptor.from_json(b" " * 16_385)
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_encoding_invalid"):
             WorkerLaunchDescriptor.from_json(b"\xff\xfe")
         unpaired_surrogate = '{"field":"' + chr(0xD800) + '"}'

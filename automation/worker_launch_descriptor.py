@@ -97,11 +97,19 @@ class WorkerLaunchDescriptor:
     @classmethod
     def from_json(cls, payload: str | bytes | bytearray) -> "WorkerLaunchDescriptor":
         if isinstance(payload, (bytes, bytearray)):
+            # Check the caller-owned buffer before copying it. Otherwise a huge
+            # bytearray can force an unbounded allocation before the size gate.
+            if len(payload) > _MAX_DESCRIPTOR_BYTES:
+                raise WorkerLaunchDescriptorError("descriptor_too_large")
             try:
                 raw = bytes(payload).decode("utf-8", errors="strict")
             except UnicodeDecodeError:
                 raise WorkerLaunchDescriptorError("descriptor_encoding_invalid") from None
         elif isinstance(payload, str):
+            # UTF-8 uses at least one byte per code point, so this cheap bound
+            # rejects oversized strings before allocating an encoded copy.
+            if len(payload) > _MAX_DESCRIPTOR_BYTES:
+                raise WorkerLaunchDescriptorError("descriptor_too_large")
             raw = payload
         else:
             raise WorkerLaunchDescriptorError("descriptor_type_invalid")
