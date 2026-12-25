@@ -128,3 +128,24 @@ Required implementation sequence before enabling a production process adapter:
 6. Add real spawn-context integration tests on supported operating systems, including serialization failures, child crash during readiness, replay, unauthorized operation, resource exhaustion, cancellation and uncertain-task no-replay behavior.
 
 Do not merge the legacy POSIX `fork` adapter as a shortcut. Keep the production worker adapter unavailable until these controls and exact-head cross-platform CI are demonstrated. No local test run or completed CI pass is claimed by this review.
+
+
+## Open specialist-control-plane lineage audit — 25 December 2026
+
+Reviewed the current open PR inventory and the hosted specialist-control-plane lineage rather than assuming open PR titles indicate missing implementation.
+
+Verified on canonical `main` that the following implementation files already exist:
+- `automation/agent_activation.py` — trusted specialist activation registry.
+- `automation/manifest_authorized_read_tools.py` — manifest-scoped read-tool authorization.
+- `automation/specialist_tool_audit.py` — bounded specialist audit ledger.
+- `automation/provider_health.py` — provider probe, outcome and circuit-breaker state.
+- `automation/hosted_specialist_runtime.py` — hosted specialist composition.
+- `core/local_brain_application_runtime.py` — local Brain/provider/worker composition.
+
+Open PR #1578, "Integrate provider health and desktop specialists into shared runtime", targets `integration/web-specialist-control-plane`, not `main`. Its head branch `integration/provider-health-hosted-control-plane` compares to current `main` as 543 commits ahead and 1,581 behind, with 168 changed files. The branch is highly divergent; GitHub's `mergeable=true` metadata is not sufficient evidence that a wholesale merge is safe.
+
+PR #1536, "Integrate host-injected specialist worker process manager", explicitly describes itself as a host-adapter primitive, not a production process adapter. Its test suite uses a fake adapter and does not establish spawn-based isolation. The canonical mainline has the manager and its fail-closed lifecycle checks, while the production spawn bootstrap remains an independent blocker.
+
+Several PRs in this lineage are stacked or explicitly superseded (including #1573 and #1575 by #1578). Do not merge these side PRs independently or cherry-pick their whole branches. Continue recovering only isolated changes after current-main API, security and test review.
+
+No PR was created, merged, closed, retargeted or modified; no branch was changed or deleted. No runtime code was changed in this audit. Preserve the current mainline controls and require exact-head CI before claiming production readiness.
