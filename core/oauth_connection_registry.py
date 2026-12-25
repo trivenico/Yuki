@@ -85,6 +85,11 @@ class SQLiteOAuthConnectionRegistry:
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_oauth_connections_owner ON oauth_connections(owner_id, connected_at DESC)")
 
+    @property
+    def erasure_fence(self):
+        """The shared owner-erasure fence configured for this registry, if any."""
+        return self._erasure_fence
+
     def _owner_write_guard(self, owner_id):
         if self._erasure_fence is None:
             return nullcontext()
