@@ -63,8 +63,8 @@ class WorkerIPCProtocolTests(unittest.TestCase):
 
     def test_rejects_lone_surrogates_in_payload_values_and_keys(self):
         for payload in (
-            {"bad": "\\ud800"},
-            {"\\udfff": "bad"},
+            {"bad": "\ud800"},
+            {"\udfff": "bad"},
         ):
             with self.subTest(payload=payload):
                 with self.assertRaisesRegex(
