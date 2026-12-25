@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 from api.oauth_connections import AuthenticatedOAuthConnectionAPI
+from core.oauth_disconnect_service import OAuthDisconnectError
 
 
 class FakeAuth:
@@ -134,6 +135,19 @@ class OAuthConnectionAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 502)
         self.assertTrue(self.registry.records)
+
+    def test_stale_credential_generation_returns_conflict_and_preserves_registry(self):
+        class StaleDisconnect:
+            def disconnect(inner_self, *, owner_id, account_id):
+                raise OAuthDisconnectError("credential_changed_during_disconnect")
+        self.disconnect = StaleDisconnect()
+        status, body = self.request(
+            "DELETE", "/v1/integrations/oauth/connections/provider/account",
+            "valid-session-token-1234567890",
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "connection_changed_during_disconnect")
+        self.assertIn(("owner", "provider", "account"), self.registry.records)
 
 
 if __name__ == "__main__":
