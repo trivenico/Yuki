@@ -429,6 +429,19 @@ class ApprovedSkillRuntimeTests(unittest.TestCase):
 
 
 
+    def test_trusted_builtin_snapshot_accepts_read_only_registry_mapping(self):
+        from types import MappingProxyType
+
+        skill = DemoSkill()
+        registry = Registry()
+        registry.register(skill)
+        registry.trusted_builtin_instances = MappingProxyType({"weather": skill})
+        runtime = ApprovedSkillRuntime(
+            registry, self.store, trusted_builtin_names={"weather"},
+        )
+        self.assertIs(runtime.trusted_builtin_instances["weather"], skill)
+        self.assertFalse(runtime.manages("weather"))
+
     def test_trusted_builtin_identity_snapshot_is_immutable(self):
         skill = DemoSkill()
         registry = Registry()
