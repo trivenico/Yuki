@@ -219,3 +219,28 @@ Re-reviewed `feat/local-inference-worker-v2` against canonical `main` and the st
 - Current `main` already contains the stronger implementation: exact built-in Ollama provider enforcement for production, a fresh `spawn` child per provider operation, bounded JSON IPC, parent-owned claim/lease state, monotonic deadlines, lease renewal, cancellation, and refusal to commit late results. The old branch's basic pull-worker pattern is already superseded by current mainline code; no cherry-pick is warranted.
 - Issue #562 remains open. Its remaining acceptance gates are OS-enforced per-child memory/resource limits, fleet-wide process admission quotas, exact-head cross-platform Actions results, process-start/crash/stale-claim/repeated-lifecycle validation, and verified trusted composition of every production local-inference entrypoint. Bounded IPC and a killable child are not equivalent to a complete resource sandbox.
 - Decision: preserve current mainline inference controls; do not merge the old branch or relax the issue's release gates. No PR or branch was modified, and no local tests were run during this audit.
+
+
+## Follow-up branch audit — 25 December 2026
+
+### Bounded parallel specialist worker branch
+
+Compared `feat/bounded-parallel-specialist-workers` against current `main`:
+
+- The branch is only three commits ahead, but its two-file diff is based on an older specialist worker implementation.
+- Its `run_concurrently` implementation uses the earlier worker constructor and task runtime contract; current `main` already has bounded parallel execution integrated with activation-registry checks, lease renewal, shared execution-state shutdown fencing, and bounded worker/task counts.
+- The old branch's parallel worker implementation does not include the current activation and lifecycle protections. Do not cherry-pick or merge it over main.
+
+Other reviewed worker branches remain highly divergent and are not suitable for wholesale integration:
+
+- `test/wi-6u13g-multiprocess-worker-reliability`: 613 commits ahead / 1,675 behind; broad API, runtime, workflow-store and PostgreSQL changes.
+- `test/production-worker-bootstrap-cleanup`: 944 ahead / 1,675 behind; broad production composition and workflow changes.
+- `feat/supervised-sandbox-worker-process`: 1,023 ahead / 2,339 behind; broad sandbox, API and runtime changes.
+- `feat/worker-process-startup-verification`: 364 ahead / 1,659 behind; broad worker service, API and catalog changes.
+- `fix/local-worker-claim-fencing`: 21 ahead / 2,413 behind; mixes useful worker concepts with many unrelated legacy files.
+
+No branch was merged, modified, deleted, or retargeted. No PR state was changed. Continue selective file-level review only where the candidate is compatible with current owner, activation, lease, cancellation and erasure fences.
+
+### Current production boundary reminder
+
+The specialist worker manager still accepts a host-injected process adapter and currently supplies a nested target closure that captures the live supervisor/runtime. That is not a validated spawn-safe serialization boundary. Fake/thread adapters exercise lifecycle logic but do not prove OS process isolation. A production implementation still requires a top-level spawn bootstrap, bounded serializable launch descriptor, trusted host runtime reconstruction, parent-authorized IPC, resource governance, and real cross-platform child-process tests. Do not describe specialist worker process isolation as production-ready until those gates pass.
