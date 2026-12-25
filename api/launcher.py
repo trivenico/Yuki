@@ -128,7 +128,11 @@ def create_app():
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
-        learning_service = OwnerLearningService(profile_root / "learning")
+        # Conversation, memory and learning share one durable owner tombstone ledger.
+        owner_erasure_fence = OwnerErasureFence(workspace / "owner-erasure.sqlite3")
+        learning_service = OwnerLearningService(
+            profile_root / "learning", erasure_fence=owner_erasure_fence,
+        )
         # Persistent audit evidence is host-owned and mounted behind the same
         # BuiltInAuthService as the rest of the authenticated API surface.
         specialist_tool_audit_store = SpecialistToolAuditStore(
@@ -147,8 +151,7 @@ def create_app():
                 path, keyring_account="owner-" + owner_key,
             )
 
-        # Share the durable fence used by ConversationStore so erasure blocks memory too.
-        owner_erasure_fence = OwnerErasureFence(workspace / "owner-erasure.sqlite3")
+        # Reuse the fence already composed with learning and ConversationStore.
         memory_service = OwnerMemoryService(
             profile_root / "memory", memory_consent,
             store_factory=encrypted_owner_memory_store,
