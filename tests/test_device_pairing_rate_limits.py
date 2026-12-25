@@ -10,6 +10,7 @@ def test_pairing_challenge_creation_is_rate_limited_per_owner(tmp_path):
     for _ in range(10):
         service.create_pairing_challenge("owner-1")
 
+    service = DevicePairingService(tmp_path / "pairing.sqlite3")
     with pytest.raises(PairingRateLimited):
         service.create_pairing_challenge("owner-1")
 
@@ -24,6 +25,7 @@ def test_invalid_pairing_attempts_are_rate_limited_per_source(tmp_path):
         with pytest.raises(DevicePairingError):
             service.pair_device("invalid-code", "worker", rate_limit_key="192.0.2.10")
 
+    service = DevicePairingService(tmp_path / "pairing.sqlite3")
     with pytest.raises(PairingRateLimited):
         service.pair_device("invalid-code", "worker", rate_limit_key="192.0.2.10")
 
