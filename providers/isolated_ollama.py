@@ -67,7 +67,7 @@ def _provider_child(send_connection, config: dict[str, Any], operation: str,
         envelope = {"ok": False, "error": "provider_operation_failed"}
     try:
         payload = json.dumps(
-            envelope, ensure_ascii=False, separators=(",", ":")
+            envelope, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode("utf-8")
         if len(payload) > _MAX_RESULT_BYTES:
             payload = b'{"ok":false,"error":"provider_result_too_large"}'
@@ -76,6 +76,28 @@ def _provider_child(send_connection, config: dict[str, Any], operation: str,
         pass
     finally:
         send_connection.close()
+
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _reject_non_finite_json_constant(value: str):
+    raise ValueError("non_finite_json_constant")
+
+
+def _strict_json_loads(payload: str):
+    """Decode protocol JSON without duplicate keys or non-finite numbers."""
+    return json.loads(
+        payload,
+        object_pairs_hook=_reject_duplicate_json_keys,
+        parse_constant=_reject_non_finite_json_constant,
+    )
 
 
 def _bounded_json_copy(value: Any) -> Any:
@@ -198,8 +220,8 @@ class IsolatedOllamaExecutor:
                 if payload is None or time.monotonic() >= deadline:
                     raise ProviderDeadlineExceeded("provider_wall_clock_deadline_exceeded")
                 try:
-                    envelope = json.loads(payload.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    envelope = _strict_json_loads(payload.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                     raise ProviderProcessError("provider_child_returned_invalid_json") from exc
                 if not isinstance(envelope, dict) or envelope.get("ok") is not True:
                     raise ProviderProcessError("provider_operation_failed")
