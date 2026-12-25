@@ -32,6 +32,23 @@ class LearningReconciliationSupervisorTests(unittest.TestCase):
             sleep(0.01)
         self.fail("condition_not_reached_before_timeout")
 
+    def test_rejects_unsafe_supervisor_configuration(self):
+        worker = self._worker()
+        invalid_options = (
+            {"interval_seconds": True},
+            {"interval_seconds": float("nan")},
+            {"max_backoff_seconds": 0},
+            {"batch_size": 101},
+            {"lease_name": "learning\\x00reconciliation"},
+            {"lease_ttl_seconds": True},
+        )
+        for options in invalid_options:
+            with self.subTest(options=options):
+                with self.assertRaises((TypeError, ValueError)):
+                    LearningReconciliationSupervisor(
+                        worker, owner_source=lambda: [], **options,
+                    )
+
     def test_constructor_does_not_start_and_explicit_start_stops(self):
         invoked = Event()
         supervisor = LearningReconciliationSupervisor(
