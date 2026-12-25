@@ -149,3 +149,20 @@ PR #1536, "Integrate host-injected specialist worker process manager", explicitl
 Several PRs in this lineage are stacked or explicitly superseded (including #1573 and #1575 by #1578). Do not merge these side PRs independently or cherry-pick their whole branches. Continue recovering only isolated changes after current-main API, security and test review.
 
 No PR was created, merged, closed, retargeted or modified; no branch was changed or deleted. No runtime code was changed in this audit. Preserve the current mainline controls and require exact-head CI before claiming production readiness.
+
+
+## POSIX multiprocessing branch and existing spawn reference — 25 December 2026
+
+A fresh comparison of `feat/posix-multiprocessing-worker-adapter` against canonical main reports **385 commits ahead / 1,648 behind** and a broad divergent tree (including API, workflow, worker, provider-health, recurring-automation and UI changes). Its adapter explicitly selects POSIX `fork`, because it depends on inherited live host callables/runtime objects; it refuses startup outside a single-threaded main-thread bootstrap. Its test suite exercises the adapter with a lambda target. This is neither portable spawn support nor an acceptable production worker host for the current threaded application. Do not merge the branch or cherry-pick its adapter.
+
+There is, however, a useful current-main reference implementation at `providers/isolated_ollama.py`: it uses a module-level `_provider_child` target, `multiprocessing.get_context("spawn")`, bounded JSON request/response data, a parent-owned monotonic deadline, cancellation, and terminate/kill cleanup. Its focused tests exercise real spawned provider children. This is a sound pattern for a narrow provider operation, not a ready-made specialist worker runtime: specialist tasks additionally need parent-owned task/lease state, authenticated instance-bound readiness, a per-operation authorization broker, manifest-generation fencing, and fleet admission.
+
+The specialist worker design must therefore adapt the *pattern*, not copy the provider executor wholesale. A safe sequence is:
+1. Define a module-level child entrypoint with a fixed host-owned runtime-profile registry.
+2. Keep durable workflow storage, owner identity, erasure fences, claim tokens and lease renewal in the parent.
+3. Send only bounded task input and non-secret pinned manifest metadata to the child; return bounded result envelopes.
+4. Authenticate child instance identity and readiness, then authorize every broker request against current activation, manifest digest/generation, owner/task scope and cancellation.
+5. Enforce OS-specific memory/CPU/process quotas and fleet admission before enabling a production adapter.
+6. Add real `spawn` integration tests and exact-head Windows/macOS/Linux CI, including crash, startup failure, cancellation, replay, unauthorized broker operations and no uncertain-task replay.
+
+No runtime code or tests were changed in this audit. No local tests were run. No PR or branch was modified. This note does not certify process isolation or production readiness.
