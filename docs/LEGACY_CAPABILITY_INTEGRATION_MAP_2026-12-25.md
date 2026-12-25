@@ -136,3 +136,16 @@ Commit `aa2f31575a362c331ee55236e8ba7441b2c3eeb5` applies a narrow mainline fix 
 Scope limitation: this is a compare-and-delete race fix, not the complete durable OAuth disconnect saga proposed in PR #1349. The current service still does not persist an outcome-unknown state before provider I/O, so it does not provide crash-recoverable no-replay semantics for ambiguous remote revocation. Do not claim that the broader PR is integrated.
 
 Verification: the commit and both changed files were fetched from main after push. No exact-head Actions runs or combined status entries were returned at verification time. Tests were not executed locally. PR #1349 remains open and unchanged.
+## OAuth connection-registry generation fencing — 25 December 2026
+
+Pushed directly to canonical `main`:
+- `aeb1dba898e208dd77630c920b34920392568119` adds a monotonic per-connection registry generation, migrates existing SQLite registries with generation 1, increments generation on every re-registration, and supports conditional removal by the generation observed by the caller.
+- `4f200b6998fb599d4ed2622987b3e9656a2baacc` corrects the scope-character validator in the new registry implementation.
+- `api/oauth_connections.py` now removes metadata only when the generation matches the connection record read before provider revocation. If a concurrent reconnect replaces that registry record, the API returns HTTP 409 and preserves the newer metadata instead of blindly deleting it.
+- Added tests for legacy-schema migration, generation increments, stale-generation removal, and reconnect racing with disconnect.
+
+This complements the prior credential-vault compare-and-delete fence. It narrows the gap between credential deletion and metadata cleanup, but does not make the vault and registry separate SQLite databases transactionally atomic. A durable cross-store OAuth disconnect saga with persisted operation state and outcome-unknown recovery remains outstanding (PR #1349 is still a reference, not integrated). No PR or side branch was modified.
+
+Branch review: `fix/068-version-fence-oauth-disconnect` contains the earlier two-commit version-fence service/test change, now independently implemented on current main and extended with registry generation fencing. Its branch is highly divergent and was not merged or changed. `feat/oauth-revocation-disconnect` is four commits ahead but 2,452 behind main; its older service still performs unfenced deletion, so it is not a safe cherry-pick candidate. No other branch was changed.
+
+Verification: source and test files were fetched from main after push. Exact-head Actions were queued/pending at inspection; combined status returned no status entries. Tests were not run locally. No test pass is claimed.
