@@ -31,7 +31,7 @@ class AuthenticatedIncomeOpportunityAPITests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def request(self, method, path, payload=None, token=None, query=b""):
+    def request(self, method, path, payload=None, token=None, query=b"", extra_headers=()):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -49,7 +49,7 @@ class AuthenticatedIncomeOpportunityAPITests(unittest.TestCase):
                 headers.append((b"authorization", f"Bearer {token}".encode()))
             await self.app({
                 "type": "http", "method": method, "path": path,
-                "headers": headers, "query_string": query,
+                "headers": headers + list(extra_headers), "query_string": query,
             }, receive, send)
             return sent[0]["status"], json.loads(sent[1]["body"])
         return asyncio.run(run())
@@ -64,6 +64,13 @@ class AuthenticatedIncomeOpportunityAPITests(unittest.TestCase):
             "currency": "GBP",
             "estimated_net_minor": 25000,
         }
+
+    def test_duplicate_authorization_headers_are_rejected(self):
+        status, body = self.request(
+            "GET", "/v1/income/opportunities", token=self.owner_one.token,
+            extra_headers=((b"Authorization", ("Bearer " + self.owner_two.token).encode()),),
+        )
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
 
     def test_authentication_required_and_owner_id_cannot_be_supplied(self):
         status, body = self.request("GET", "/v1/income/opportunities")

@@ -127,13 +127,19 @@ class AuthenticatedIncomeOpportunityAPI:
             return await self._respond(send, 500, {"error": "internal_error"})
 
     async def _user(self, scope):
-        headers = {
-            key.lower(): value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and isinstance(value, bytes)
-        }
-        raw = headers.get(b"authorization", b"").decode("latin-1")
+        values = [
+            value for key, value in scope.get("headers", [])
+            if isinstance(key, bytes) and key.lower() == b"authorization"
+        ]
+        if len(values) != 1 or not isinstance(values[0], bytes):
+            return None
+        raw = values[0].decode("latin-1")
         scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        if (
+            not separator or scheme.lower() != "bearer" or not token
+            or len(token) > 256 or token != token.strip()
+            or any(character.isspace() for character in token)
+        ):
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
