@@ -55,6 +55,8 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 set(built.supervisor.worker.handlers),
                 set(hosted.activation_registry.handler_bindings),
             )
+            for agent_id, binding in hosted.activation_registry.handler_bindings.items():
+                self.assertIs(built.supervisor.worker.handlers[agent_id], binding.handler)
             self.assertIsNone(hosted.activation_registry.resolve(agent_id="research"))
             built.close()
 
