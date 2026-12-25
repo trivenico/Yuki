@@ -351,3 +351,40 @@ Commits: `4a3b6a7`, `5558b8f`, `a388b83`, `0fa43d7`, `8fe0647`, `7808fd4` (all o
 Validation limitation: no local test execution was available in this connector-only session. Exact-head GitHub Actions must complete before treating these tests as passing. This closes the previously missing basic rate-limit requirement, but production deployment still requires correct trusted-proxy configuration, TLS enforcement at the ingress, monitoring/abuse alerting and the remaining enrollment/security acceptance checks.
 
 - API regression coverage now supplies a direct ASGI peer address and verifies that a second peer remains independently eligible after the first peer reaches its attempt limit.
+
+
+## Yuki Brain progress recheck — 25 December 2026 (main `edada02a2803728308564810a533e4be88759604`)
+
+Re-read the canonical Brain entry points and specialist catalog on the exact main head.
+
+### Verified implementation
+
+- `main.py` remains a standard-library-only lazy dispatcher for the integrated terminal, CLI, desktop and web surfaces. Domain services remain in their own modules.
+- `core/brain_runtime.py` validates the planner/coordinator contracts, converts planner tasks into durable `SubtaskSpec` records, submits them with an idempotency key and advances dependency-ready work.
+- `core/local_brain_application_runtime.py` composes the selected provider manager, hosted specialist activation/health stores, local durable worker runtime and deterministic specialist-aware planner. Startup rollback and reverse-order resource cleanup are present.
+- `automation/specialist_catalog.py` defines 100 curated task-routing profiles across research, coding, testing and reporting. These are profiles mapped to shared execution families, not 100 independent model instances.
+- Execution remains supervised; this composition does not start background worker cycles automatically and does not claim autonomous execution.
+- Existing memory and consent-aware learning foundations are separate services. This review does not establish unified memory across every interface or automatic model-weight training.
+
+### Brain completion gaps
+
+1. Evaluated task outcomes are not yet a complete closed-loop learning/evaluation system with held-out benchmarks, calibrated confidence and regression promotion gates.
+2. Planner work still needs broader dependency-graph, ambiguity, replanning, failure recovery and idempotency acceptance coverage.
+3. Specialist worker process isolation is not production complete: the host-injected process manager still needs a spawn-safe module-level bootstrap, bounded serializable launch descriptor, parent-authorized IPC, OS resource governance and real child-process tests.
+4. The local runtime's worker cycles remain operator-driven; continuous autonomous scheduling and safe replanning are not claimed.
+5. Memory remains consent/owner scoped but is not yet a single verified memory substrate across terminal, desktop, web and all task execution paths.
+
+### Related open PR review
+
+The first 100 most recently updated open PRs were reviewed as a sample (GitHub search returned 100 results; this is not proof that the repository has only 100 open PRs). Relevant Brain and worker candidates include #1578, #1555, #1583, #1577, #1580, #1498, #1492, #1444, #1445, #1579, #1562, #1537, #1536 and #1534. These are stacked integration lines with overlapping runtime, activation, provider, worker and audit contracts. They must be compared at file/contract level against current main; no wholesale merge is justified by titles or branch names. Superseded PRs #1573 and #1575 explicitly defer to #1578.
+
+The branch search returned a first page of 100 names and a continuation cursor; this is a paginated inventory, not an exhaustive branch audit. No branch was merged, rebased, pushed, force-updated or deleted. No PR was created, merged, closed or retargeted.
+
+### Exact-head validation snapshot
+
+- Exact main SHA checked: `edada02a2803728308564810a533e4be88759604`.
+- Push-triggered Actions query returned 18 workflow runs, all queued at inspection time; combined commit status returned no status entries.
+- No passing CI matrix is established. No local tests were run in this connector-only session.
+- This is a source and branch review, not a production-readiness certification.
+
+AGI/ASI remain research objectives. Near-term work should improve measurable planning, retrieval, memory provenance, decision quality, tool reliability and learning evaluation without claiming superintelligence or silently retraining foundation-model weights.
