@@ -3169,3 +3169,40 @@ Current `main.py` imports only standard-library modules at module load and lazil
 The push-triggered workflow query for the exact main SHA above returned 17 runs: 15 queued and 2 pending, with no completed conclusions. This is not a passing CI result. No local test execution is claimed.
 
 No PR was created, merged, closed, retargeted or modified. No branch was deleted or force-updated. No production-readiness claim is made.
+
+
+## Parallel PR dependency recheck — 2026-12-25 (latest review)
+
+**Canonical main HEAD at start of this review:** `c6ca7a97cafdb892bf4ac07b31433982122c21d6`.
+
+This pass refreshed the open PR metadata, compared nine active branch heads against current main, inspected the account-erasure PR file inventories and re-read the current ledger completion contract. It is a targeted review, not an exhaustive review of every open PR or branch.
+
+### Active PR dependency decisions
+
+| PR | Branch comparison against main | Review decision |
+|---|---|---|
+| #1598 account-erasure ledger/lifecycle | Open draft; 64 files; head `privacy/account-erasure-contract-clean`; base is a historical integration branch; not mergeable. | Contains coordinator, worker/supervisor, artifact registry, OAuth erasure, knowledge erasure and account backup service. Do not merge as a stack: it introduces a ConversationStore work-fence contract not equivalent to main's shared `OwnerErasureFence`. The desktop backup composition also constructs a local ledger, which must not be mistaken for a canonical cloud/account erasure authority. |
+| #1606 conversation erasure/Knowledge integration | Open draft; branch is 2,756 ahead / 1,521 behind; compare response includes a broad workflow/runtime diff. | Broader than #1598 and mixes erasure, learning, inference, cloud consent and knowledge. Do not merge wholesale. Reconcile a canonical fence adapter and host composition first; then port one tested vertical slice at a time. |
+| #1610 classified cloud consent | Open draft; 1,880 ahead / 1,521 behind; divergent. | Keep provider dispatch fail-closed until principal derivation, task-bound grant lifecycle, policy revision, audit and revocation are enforced at every provider call. |
+| #1611 trusted cloud composition | Open draft; 1,892 ahead / 1,521 behind; stacked on #1610. | Do not port host/provider wiring before the complete #1610 trust foundation is integrated and tested. |
+| #1444/#1445 worker process manager/deployment | Open drafts; 356/361 ahead and 1,587 behind; broad runtime changes. | Useful lifecycle references, but current main still needs a spawn-safe descriptor/bootstrap, authenticated parent-owned broker, OS resource limits and fleet admission. Do not merge broad branches or treat injected lifecycle fakes as sandboxing. |
+| #1555/#1578 hosted specialist/provider health | Open drafts; 514/543 ahead and 1,521 behind; broad overlapping runtime/catalog/API changes. | Main already contains substantial specialist catalog, activation and hosted runtime foundations. Compare only provider-health/desktop deltas; do not duplicate the control plane. |
+| #1595 consent-aware preference learning | Open draft; 1,554 ahead / 1,521 behind; divergent. | Main already has consent epochs, owner-scoped learning and advisory proposals. Review only a demonstrated missing API/CLI/test delta; no automatic proposal promotion or foundation-model weight updates. |
+| #1593 intelligence/ASI research catalog | Open draft; 1,403 ahead / 1,521 behind; divergent. | Benchmark catalog and status implementation are already present on main; no duplicate port. Keep assessments evidence-based and AGI/ASI claims unasserted. |
+
+Counts are GitHub compare results, not merge recommendations. Compare file lists may be capped and do not constitute a complete diff review.
+
+### Account-erasure completion contract
+
+Current `core/account_erasure_ledger.py` still lets `complete_stage` mark a stage completed when the caller supplies a non-empty evidence reference and owns the active lease. The ledger does not verify that the reference resolves to a trusted, immutable receipt or proves the stage-specific deletion effect. Existing tests currently exercise arbitrary evidence-reference strings. This is a real trust gap, but a URI-prefix check or a caller-supplied boolean callback would only create a cosmetic gate.
+
+Do not enable the erasure API or claim completed erasure until the host supplies a stage-specific receipt verifier with authenticated claims, replay-resistant receipt consumption, complete artifact inventories, provider-confirmed OAuth revocation, and a final verifier that accounts for every store, replica, export, backup and restore path. The verifier and coordinator must use the same canonical owner-work fence as all writers. The existing API/coordinator additions in the historical PRs are not yet compatible with that contract.
+
+### Issue status and release gate
+
+- **#562 remains open:** the isolated Ollama child has bounded IPC/deadline and cancellation, but specialist workers still lack a spawn-safe production bootstrap, authenticated broker, OS-enforced per-child resource limits and fleet-wide admission.
+- **#576 remains open:** reservation-backed inference admission still returns 503 while the owner-authorized pre-claim reserve/bind saga, encrypted durable outcome recovery and cross-database crash/race tests are missing. Do not weaken the worker claim fence or remove the 503.
+- `main.py` remains the canonical lightweight lazy dispatcher. Do not import the historical monolithic entrypoint branch.
+- The current main SHA's push workflow query returned no runs in this check; this is not CI evidence. No local test execution is claimed.
+
+No PR was created, merged, closed, retargeted or modified. No branch was deleted or force-updated. No production-readiness claim is made.
