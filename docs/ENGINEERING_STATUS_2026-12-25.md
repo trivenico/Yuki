@@ -388,3 +388,16 @@ The branch search returned a first page of 100 names and a continuation cursor; 
 - This is a source and branch review, not a production-readiness certification.
 
 AGI/ASI remain research objectives. Near-term work should improve measurable planning, retrieval, memory provenance, decision quality, tool reliability and learning evaluation without claiming superintelligence or silently retraining foundation-model weights.
+
+
+## Evaluation capability recovery audit — 25 December 2026
+
+Compared the historical branch `feat/evaluation-stack-mainline-integration` (head `55441395a55235a1da07cb6607f570ef542324dd`) against main at `1718934a665c62fa6224d4c9280daa6a1c330682`.
+
+- GitHub reports the branch as diverged: 43 commits ahead and 2,361 behind; merge base `48ebbe882c738b36e67790862f177c1cb2212ef6`.
+- Its evaluation additions include authenticated evaluation routes, benchmark registry, SQLite evaluation run store, orchestration service and model-evaluator changes.
+- Rechecked the corresponding paths on current main: `api/evaluations.py`, `evaluation/benchmark_registry.py`, `evaluation/run_store.py`, `evaluation/service.py` and `evaluation/model_eval.py` all already exist on main with matching file blob SHAs to the branch versions inspected.
+- Therefore these evaluation capabilities are already recovered on main; no cherry-pick or merge is needed. The branch's aggregate diff is not safe to merge wholesale.
+- Existing evaluation tests are present on main, including model evaluation coverage. This source comparison does not establish that the latest CI is passing or that the evaluation service is mounted in every production deployment.
+
+No PR or branch state was changed. This was a targeted branch comparison, not a complete review of all 2,000+ repository branches.
