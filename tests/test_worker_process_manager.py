@@ -319,7 +319,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
         try:
             self.assertTrue(probe_entered.wait(1.0))
             second_done = Event()
-            second = Thread(target=lambda: (self.manager.snapshot(), second_done.set()))
+            second = Thread(target=lambda: (self.manager.snapshot(worker_id="unmanaged-worker"), second_done.set()))
             second.start()
             self.assertTrue(
                 second_done.wait(0.5),
@@ -354,7 +354,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
         try:
             self.assertTrue(probe_entered.wait(1.0))
             snapshot_done = Event()
-            snapshot = Thread(target=lambda: (self.manager.snapshot(), snapshot_done.set()))
+            snapshot = Thread(target=lambda: (self.manager.snapshot(worker_id="unmanaged-worker"), snapshot_done.set()))
             snapshot.start()
             self.assertTrue(
                 snapshot_done.wait(0.5),
