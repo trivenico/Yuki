@@ -175,7 +175,6 @@ class WorkerProcessManager:
             # must retain the ability to retry cooperative shutdown.
             with self._lock:
                 self._starting.discard(worker_id)
-                managed = self._handles.get(worker_id)
             if handle is not None and stop_event is not None:
                 try:
                     alive = bool(handle.is_alive())
@@ -191,8 +190,6 @@ class WorkerProcessManager:
                 with self._lock:
                     if alive:
                         self._handles[worker_id] = (handle, stop_event)
-                        if isinstance(_, type(None)):
-                            pass
                     else:
                         self._handles.pop(worker_id, None)
                         self._startup_failed.discard(worker_id)
