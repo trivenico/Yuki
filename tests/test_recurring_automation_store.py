@@ -141,6 +141,31 @@ class RecurringAutomationStoreTests(unittest.TestCase):
         self.assertEqual(second.state, "enqueued")
         self.assertEqual(self.store.list_pending_occurrences(owner_id="alice"), [])
 
+    def test_validated_workflow_definition_survives_store_reopen(self):
+        definition = [
+            {"name": "review", "action": "note", "argument": "Review the weekly summary"}
+        ]
+        schedule = self.store.create(
+            owner_id="alice", name="Workflow schedule", rule=self.rule,
+            now=datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
+            workflow_definition=definition,
+        )
+        self.assertEqual(schedule.workflow_definition, definition)
+        reopened = RecurringAutomationStore(
+            Path(self.tmp.name) / "recurring.sqlite3", erasure_fence=self.fence,
+        )
+        restored = reopened.get(owner_id="alice", schedule_id=schedule.schedule_id)
+        self.assertEqual(restored.workflow_definition, definition)
+
+    def test_workflow_definition_rejects_unallowlisted_actions(self):
+        with self.assertRaisesRegex(ValueError, "not allow-listed"):
+            self.store.create(
+                owner_id="alice", name="Unsafe workflow", rule=self.rule,
+                workflow_definition=[
+                    {"name": "run", "action": "shell", "argument": "whoami"}
+                ],
+            )
+
     def test_versioned_enable_update_rejects_stale_writer(self):
         schedule = self.store.create(
             owner_id="alice", name="Daily review", rule=self.rule,

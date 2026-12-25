@@ -37,6 +37,7 @@ class RecurringSchedule:
     enabled: bool
     next_due_at: datetime
     version: int
+    workflow_definition: list[dict] | None = None
 
 
 @dataclass(frozen=True)
@@ -112,10 +113,14 @@ class RecurringAutomationStore:
                     enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
                     next_due_at TEXT NOT NULL,
                     version INTEGER NOT NULL DEFAULT 0,
+                    workflow_definition_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(recurring_schedules)")}
+            if "workflow_definition_json" not in columns:
+                db.execute("ALTER TABLE recurring_schedules ADD COLUMN workflow_definition_json TEXT")
             db.execute("""
                 CREATE INDEX IF NOT EXISTS idx_recurring_schedules_due
                 ON recurring_schedules(owner_id, enabled, next_due_at)
@@ -205,6 +210,8 @@ class RecurringAutomationStore:
             enabled=bool(row["enabled"]),
             next_due_at=datetime.fromisoformat(row["next_due_at"]),
             version=row["version"],
+            workflow_definition=(json.loads(row["workflow_definition_json"])
+                                 if row["workflow_definition_json"] is not None else None),
         )
 
     @staticmethod
@@ -219,12 +226,16 @@ class RecurringAutomationStore:
     def create(
         self, *, owner_id: str, name: str, rule: RecurrenceRule,
         now: datetime | None = None,
+        workflow_definition: list[dict] | None = None,
     ) -> RecurringSchedule:
         owner = _owner(owner_id)
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100 or "\x00" in name:
             raise ValueError("schedule_name_invalid")
         if not isinstance(rule, RecurrenceRule):
             raise TypeError("recurrence_rule_required")
+        if workflow_definition is not None:
+            from automation.workflow_store import WorkflowRunStore
+            workflow_definition = WorkflowRunStore._validate_definition(workflow_definition)
         instant = _utc(now or datetime.now(timezone.utc), "now")
         next_due = rule.next_after(instant - timedelta(microseconds=1))
         timestamp = instant.isoformat()
@@ -235,10 +246,14 @@ class RecurringAutomationStore:
                 db.execute("""
                     INSERT INTO recurring_schedules (
                         schedule_id, owner_id, name, rule_json, enabled,
-                        next_due_at, version, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, 1, ?, 0, ?, ?)
+                        next_due_at, version, workflow_definition_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 1, ?, 0, ?, ?, ?)
                 """, (schedule_id, owner, name.strip(), _rule_json(rule),
-                      next_due.isoformat(), timestamp, timestamp))
+                      next_due.isoformat(),
+                      json.dumps(workflow_definition, ensure_ascii=False, sort_keys=True,
+                                 separators=(",", ":"), allow_nan=False)
+                      if workflow_definition is not None else None,
+                      timestamp, timestamp))
                 row = db.execute(
                     "SELECT * FROM recurring_schedules WHERE schedule_id=?",
                     (schedule_id,),
