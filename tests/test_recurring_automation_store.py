@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -95,7 +96,7 @@ class RecurringAutomationStoreTests(unittest.TestCase):
             owner_id="alice", name="Daily review", rule=self.rule,
             now=datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
         )
-        with self.assertRaisesRegex(Exception, "owner does not match schedule"):
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "owner does not match schedule"):
             with self.store._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("""
@@ -116,7 +117,7 @@ class RecurringAutomationStoreTests(unittest.TestCase):
         occurrence = self.store.materialize_due(
             owner_id="alice", now=datetime(2026, 1, 1, 10, tzinfo=timezone.utc),
         )[0]
-        with self.assertRaisesRegex(Exception, "identity is immutable"):
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "identity is immutable"):
             with self.store._connect() as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute(
