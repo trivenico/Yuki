@@ -407,6 +407,31 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertTrue(prune_done.is_set())
         self.assertFalse(prune.is_alive())
 
+    def test_request_stop_retains_worker_when_post_join_health_probe_fails(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        original_handle, stop_event = self.manager._handles["research-worker"]
+
+        class FailingPostJoinHandle:
+            def __init__(self):
+                self.probes = 0
+
+            def is_alive(self):
+                self.probes += 1
+                if self.probes == 1:
+                    return True
+                raise OSError("temporary process query failure")
+
+            def join(self, timeout):
+                original_handle.join(timeout)
+
+        self.manager._handles["research-worker"] = (
+            FailingPostJoinHandle(), stop_event,
+        )
+        result = self.manager.request_stop(worker_id="research-worker")
+        self.assertEqual(result["status"], "health_check_failed")
+        self.assertFalse(result["graceful"])
+        self.assertIn("research-worker", self.manager._handles)
+
     def test_snapshot_reports_uncertain_health_probe_without_losing_worker(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         original_handle, stop_event = self.manager._handles["research-worker"]
