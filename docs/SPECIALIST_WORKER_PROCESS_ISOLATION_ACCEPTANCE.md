@@ -73,3 +73,15 @@ Parent owns cooperative cancellation and bounded shutdown. Escalate to terminate
 - Exact-commit CI matrix completed successfully before enabling the adapter in production.
 
 Until all of these requirements are implemented and verified, keep specialist process startup host-injected and disabled unless a deployment explicitly supplies a reviewed adapter. Do not describe the current manager or local Ollama subprocess as complete specialist worker sandboxing.
+
+
+## Mainline and legacy-PR recheck — 25 December 2026 (`88e932cbb9237cd10bbc6f66d9bd627cebd53cec`)
+
+- Rechecked the canonical `main` ref and the current worker implementation at this exact head.
+- The latest launch-descriptor parser hardening converts oversized JSON integer-token conversion failures into the documented `WorkerLaunchDescriptorError("descriptor_json_invalid")`; it does not change the process-manager integration boundary.
+- Draft PRs #1444, #1445 and #1536 remain reference material for the host-injected lifecycle manager and composition. Their own descriptions explicitly leave the real process adapter, OS isolation, resource limits and production startup wiring to the deployment host. The current mainline has since added readiness checks and lock-boundary hardening, but still passes a nested closure over live supervisor/runtime objects to the adapter.
+- `WorkerIPCAuthenticator` provides bounded authenticated envelopes, direction binding, sequence replay rejection and optional exact worker/instance pinning. It is not yet connected to a child transport, readiness handshake or parent authorization broker.
+- The historical POSIX adapter is not an acceptable shortcut: its `fork`-based assumptions and live callable target do not establish safe `spawn` reconstruction for threaded web/desktop hosts. Broad historical branches remain unsuitable for wholesale merge.
+- The exact-head push query returned 17 Actions runs (16 queued and 1 pending at this check); no completed result was available. The combined commit status had no status entries. No test pass is claimed.
+- No source-level spawn bootstrap was added in this pass: the repository does not yet expose a trusted, reconstructable child runtime profile and parent-owned task-operation broker. Adding a module-level target without those pieces would create a misleading no-op or leak live authority into the child.
+- Keep the worker deployment fail-closed. Next implementation must introduce the allowlisted child runtime reconstruction and narrow parent broker together, then wire the existing descriptor and IPC authenticator into a real `multiprocessing.get_context("spawn")` integration test matrix. Preserve no-uncertain-replay, owner erasure, activation and lease-fencing invariants.
