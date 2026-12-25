@@ -27,7 +27,7 @@ class WorkerProcessManager:
       * start(target, *, stop_event, ready_event, worker_id) returns a process handle.
       * The handle exposes is_alive() and join(timeout).
       * start() must return only after process creation has been attempted.
-      * The adapter invokes target(stop_event=stop_event) in the child process.
+      * The adapter invokes the supplied zero-argument target in the child process.
 
     The adapter owns process isolation, environment construction, resource
     limits, signal semantics, and secret delivery. Test fakes are not isolation.
@@ -53,8 +53,12 @@ class WorkerProcessManager:
             ("readiness_timeout_seconds", readiness_timeout_seconds, 0.1, 300.0),
             ("readiness_poll_seconds", readiness_poll_seconds, 0.01, 1.0),
         ):
+            try:
+                finite = math.isfinite(value)
+            except (OverflowError, TypeError, ValueError):
+                finite = False
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value) or not low <= value <= high):
+                    or not finite or not low <= value <= high):
                 raise ValueError(name + "_out_of_range")
         self.activation_registry = activation_registry
         self.process_adapter = process_adapter

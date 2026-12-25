@@ -32,8 +32,9 @@ class FakeStopEvent:
 
 
 class FakeHandle:
-    def __init__(self, event):
+    def __init__(self, event, *, ignore_stop=False):
         self.event = event
+        self.ignore_stop = ignore_stop
         self.alive = True
         self.join_calls = []
 
@@ -42,14 +43,15 @@ class FakeHandle:
 
     def join(self, timeout):
         self.join_calls.append(timeout)
-        if self.event.stopped:
+        if self.event.stopped and not self.ignore_stop:
             self.alive = False
 
 
 class FakeProcessAdapter:
-    def __init__(self, *, start_alive=True, ready=True):
+    def __init__(self, *, start_alive=True, ready=True, stop_responsive=True):
         self.start_alive = start_alive
         self.ready = ready
+        self.stop_responsive = stop_responsive
         self.handles = []
 
     def create_stop_event(self):
@@ -59,7 +61,7 @@ class FakeProcessAdapter:
         return Event()
 
     def start(self, target, *, stop_event, ready_event, worker_id):
-        handle = FakeHandle(stop_event)
+        handle = FakeHandle(stop_event, ignore_stop=not self.stop_responsive)
         handle.target = target
         handle.worker_id = worker_id
         handle.alive = self.start_alive
@@ -188,7 +190,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertEqual(manager.snapshot(), ())
 
     def test_readiness_timeout_requests_stop_and_tracks_unresponsive_process(self):
-        adapter = FakeProcessAdapter(ready=False)
+        adapter = FakeProcessAdapter(ready=False, stop_responsive=False)
         manager = WorkerProcessManager(
             self.registry, adapter, readiness_timeout_seconds=0.1,
             readiness_poll_seconds=0.02, join_timeout_seconds=0.1,
@@ -197,6 +199,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
             manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.assertTrue(adapter.handles[0].event.stopped)
         self.assertEqual(manager.snapshot(worker_id="research-worker")["status"], "starting_failed_stopping")
+        adapter.handles[0].alive = False
         stopped = manager.request_stop(worker_id="research-worker")
         self.assertEqual(stopped["status"], "stopped")
 
