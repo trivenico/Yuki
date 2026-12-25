@@ -168,6 +168,17 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(output, ["Install the optional web server."])
 
+    def test_local_memory_commands_are_exposed_with_explicit_consent(self):
+        consent = build_parser().parse_args(["memory", "consent", "enable"])
+        self.assertEqual(consent.command, "memory")
+        self.assertEqual(consent.memory_command, "consent")
+        self.assertEqual(consent.memory_consent_command, "enable")
+        remember = build_parser().parse_args(["memory", "remember", "A saved preference", "--category", "preference"])
+        self.assertEqual(remember.memory_command, "remember")
+        self.assertEqual(remember.category, "preference")
+        listing = build_parser().parse_args(["memory", "list", "--limit", "10"])
+        self.assertEqual(listing.limit, 10)
+
     def test_chat_uses_persistent_runtime_and_closes_it(self):
         class Conversations:
             def __init__(self):
