@@ -99,9 +99,11 @@ class WorkerIPCAuthenticator:
     def decode_and_accept(self, message: bytes | bytearray) -> WorkerIPCMessage:
         if not isinstance(message, (bytes, bytearray)):
             raise WorkerIPCError("message_type_invalid")
-        raw = bytes(message)
-        if len(raw) > _MAX_MESSAGE_BYTES:
+        # Bound mutable caller-owned buffers before copying them. This keeps
+        # oversized IPC input from forcing an avoidable allocation.
+        if len(message) > _MAX_MESSAGE_BYTES:
             raise WorkerIPCError("message_too_large")
+        raw = bytes(message)
         try:
             value = json.loads(
                 raw.decode("utf-8", errors="strict"),

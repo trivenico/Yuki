@@ -130,6 +130,8 @@ class WorkerIPCProtocolTests(unittest.TestCase):
     def test_rejects_oversized_and_invalid_utf8_messages(self):
         with self.assertRaisesRegex(WorkerIPCError, "message_too_large"):
             self.receiver.decode_and_accept(b" " * 65_537)
+        with self.assertRaisesRegex(WorkerIPCError, "message_too_large"):
+            self.receiver.decode_and_accept(bytearray(65_537))
         with self.assertRaisesRegex(WorkerIPCError, "message_json_invalid"):
             self.receiver.decode_and_accept(b"\xff")
 
