@@ -197,6 +197,14 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
             valid,
         )
         malformed = (
+            {**valid, "tool_calls": {"tool_calls": [
+                {"id": "bad id", "name": "search", "arguments": {}}
+            ]}},
+            {**valid, "tool_calls": {"tool_calls": [
+                {"id": "call_1", "name": "search", "arguments": {}},
+                {"id": "call_1", "name": "search", "arguments": {}},
+            ]}},
+            {**valid, "finish_reason": "tool_calls"},
             {**valid, "unexpected": "field"},
             {**valid, "tool_calls": []},
             {**valid, "finish_reason": "unknown"},
@@ -218,7 +226,11 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ProviderProcessError, "oversized_value"):
             _validate_provider_envelope(
-                {"ok": True, "value": {"text": "x" * 9}},
+                {"ok": True, "value": {
+                    "text": "x" * 9,
+                    "tool_calls": {"tool_calls": []},
+                    "finish_reason": "stop",
+                }},
                 "generate_chat",
                 8,
             )
