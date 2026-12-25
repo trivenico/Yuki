@@ -277,3 +277,37 @@ class SkillCompatibilityReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_explicit_null_metadata_falls_back_to_upstream_declarations(self):
+        report = build_skill_compatibility_report(
+            {
+                "platforms": None,
+                "compatibility": None,
+                "runtime_requirements": {"platforms": None},
+                "upstream_metadata": {
+                    "platforms": ["linux"],
+                    "compatibility": "Requires a supported browser.",
+                    "runtime_requirements": {
+                        "platforms": ["linux", "windows"],
+                    },
+                },
+            },
+            system="Linux",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(
+            [(item["kind"], item["status"]) for item in report["checks"]],
+            [("platform", "compatible"), ("compatibility_note", "unknown")],
+        )
+
+    def test_explicit_empty_platform_declaration_does_not_fall_back(self):
+        report = build_skill_compatibility_report(
+            {
+                "platforms": [],
+                "upstream_metadata": {"platforms": ["linux"]},
+            },
+            system="Linux",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
