@@ -187,6 +187,11 @@ class RecurringAutomationStoreTests(unittest.TestCase):
         acknowledged = reopened.mark_enqueued(
             owner_id="alice", occurrence_id=occurrence.occurrence_id,
         )
+        self.assertEqual(acknowledged.state, "enqueued")
+        repeated_acknowledgement = reopened.mark_enqueued(
+            owner_id="alice", occurrence_id=occurrence.occurrence_id,
+        )
+        self.assertEqual(repeated_acknowledgement, acknowledged)
         reopened_again = RecurringAutomationStore(
             Path(self.tmp.name) / "recurring.sqlite3", erasure_fence=self.fence,
         )
