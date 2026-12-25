@@ -100,6 +100,30 @@ def _strict_json_loads(payload: str):
     )
 
 
+def _validate_provider_envelope(envelope: Any, operation: str, max_result_bytes: int):
+    """Validate the exact child response contract before exposing its value."""
+    if not isinstance(envelope, dict) or set(envelope) != {"ok", "value"}:
+        raise ProviderProcessError("provider_child_returned_invalid_envelope")
+    if envelope["ok"] is not True:
+        raise ProviderProcessError("provider_operation_failed")
+    value = envelope["value"]
+    if operation == "is_available":
+        if type(value) is not bool:
+            raise ProviderProcessError("provider_child_returned_invalid_value")
+        return value
+    if operation == "generate_chat":
+        if not isinstance(value, dict) or not isinstance(value.get("text"), str):
+            raise ProviderProcessError("provider_child_returned_invalid_value")
+        try:
+            text_size = len(value["text"].encode("utf-8"))
+        except UnicodeEncodeError:
+            raise ProviderProcessError("provider_child_returned_invalid_value") from None
+        if text_size > max_result_bytes:
+            raise ProviderProcessError("provider_child_returned_oversized_value")
+        return value
+    raise ProviderProcessError("provider_child_returned_invalid_operation")
+
+
 def _bounded_json_copy(value: Any) -> Any:
     """Detach caller data into a bounded JSON-only child-process contract."""
     try:
@@ -223,9 +247,9 @@ class IsolatedOllamaExecutor:
                     envelope = _strict_json_loads(payload.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError, ValueError, RecursionError) as exc:
                     raise ProviderProcessError("provider_child_returned_invalid_json") from exc
-                if not isinstance(envelope, dict) or envelope.get("ok") is not True:
-                    raise ProviderProcessError("provider_operation_failed")
-                return envelope.get("value")
+                return _validate_provider_envelope(
+                    envelope, operation, self.max_result_bytes
+                )
             except ProviderDeadlineExceeded:
                 raise
             finally:
