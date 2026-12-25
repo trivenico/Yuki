@@ -69,6 +69,29 @@ class OAuthDisconnectServiceTests(unittest.TestCase):
         self.assertEqual(vault.disconnect_kwargs[0]["expected_version"], 7)
         self.assertTrue(result["disconnected"])
 
+    def test_only_exact_integer_2xx_status_confirms_remote_revocation(self):
+        class StatusTransport:
+            def __init__(self, status):
+                self.status = status
+                self.calls = 0
+            def request_form_status(self, endpoint, *, fields):
+                self.calls += 1
+                return self.status
+
+        for status in (199, 300, 302, True, "200", None):
+            with self.subTest(status=status):
+                vault = Vault(self.credential())
+                transport = StatusTransport(status)
+                service = OAuthDisconnectService(
+                    credential_vault=vault, transport=transport,
+                    provider_id="provider", client_id="client",
+                    revocation_endpoint="https://auth.example.com/revoke",
+                )
+                result = service.disconnect(owner_id="owner", account_id="account")
+                self.assertEqual(transport.calls, 1)
+                self.assertTrue(result["disconnected"])
+                self.assertFalse(result["remote_revoked"])
+
     def test_without_revocation_endpoint_still_disconnects_locally(self):
         vault = Vault(self.credential())
         service = OAuthDisconnectService(
