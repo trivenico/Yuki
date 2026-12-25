@@ -46,6 +46,20 @@ class AgentTaskJournalTests(unittest.TestCase):
         self.assertEqual(journal.version, self.runtime.get(
             actor_id="agent-worker", task_id=self.claimed.run_id).version)
 
+    def test_lifecycle_metadata_cannot_inject_lines_or_non_finite_values(self):
+        journal = self.journal()
+        journal("agent.stopped", {
+            "reason": "cancelled\\nforged event\\tcontinued",
+            "total": float("nan"),
+            "count": float("inf"),
+        })
+        events = self.runtime.events(actor_id="agent-worker", task_id=self.claimed.run_id)
+        message = events[-1].payload["message"]
+        self.assertIn("reason=cancelled forged event continued", message)
+        self.assertNotIn("\\n", message)
+        self.assertNotIn("nan", message.lower())
+        self.assertNotIn("inf", message.lower())
+
     def test_sensitive_details_are_not_persisted(self):
         journal = self.journal()
         journal("agent.model_failed", {
