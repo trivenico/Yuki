@@ -207,17 +207,21 @@ class WorkerProcessManager:
                 raise KeyError("worker_not_managed")
             handle, stop_event = managed
             stop_event.set()
-            handle.join(self.join_timeout_seconds)
-            alive = bool(handle.is_alive())
-            if not alive:
+
+        # A join may wait for the full shutdown grace period. Keep the
+        # manager-wide lock free so unrelated workers and health snapshots
+        # remain responsive while this worker exits.
+        handle.join(self.join_timeout_seconds)
+        alive = bool(handle.is_alive())
+        with self._lock:
+            if self._handles.get(worker_id) == managed and not alive:
                 del self._handles[worker_id]
                 self._startup_failed.discard(worker_id)
-            return {
-                "worker_id": worker_id,
-                "status": "stopping" if alive else "stopped",
-                "graceful": not alive,
-            }
-
+        return {
+            "worker_id": worker_id,
+            "status": "stopping" if alive else "stopped",
+            "graceful": not alive,
+        }
     def snapshot(self, *, worker_id: str | None = None) -> dict | tuple[dict, ...]:
         with self._lock:
             if worker_id is not None:
