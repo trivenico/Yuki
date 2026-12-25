@@ -237,7 +237,6 @@ class ProviderRuntimeManager:
             if self._closed:
                 return
             self._closing = True
-            self._closing = True
             errors: list[Exception] = []
             seen: set[int] = set()
             for provider in reversed(self._owned_providers):
