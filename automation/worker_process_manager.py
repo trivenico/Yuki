@@ -249,7 +249,13 @@ class WorkerProcessManager:
 
         if worker_id is not None:
             handle, _stop_event = managed
-            alive = bool(handle.is_alive())
+            try:
+                alive = bool(handle.is_alive())
+            except Exception:
+                # A failed host probe is not proof that the child exited.
+                # Preserve the handle and report uncertainty rather than
+                # silently presenting a dead process or dropping supervision.
+                return {"worker_id": worker_id, "status": "health_check_failed"}
             return {
                 "worker_id": worker_id,
                 "status": "starting_failed_stopping" if failed else "running" if alive else "exited",
@@ -260,7 +266,11 @@ class WorkerProcessManager:
             for key in starting
         ]
         for key, (handle, _stop_event), failed in managed_items:
-            alive = bool(handle.is_alive())
+            try:
+                alive = bool(handle.is_alive())
+            except Exception:
+                snapshots.append({"worker_id": key, "status": "health_check_failed"})
+                continue
             snapshots.append({
                 "worker_id": key,
                 "status": "starting_failed_stopping" if failed else "running" if alive else "exited",
@@ -277,11 +287,17 @@ class WorkerProcessManager:
             )
 
         # Do not execute host adapter code while holding the manager lock.
-        exited = tuple(
-            (worker_id, managed)
-            for worker_id, managed in candidates
-            if not managed[0].is_alive()
-        )
+        exited_items = []
+        for worker_id, managed in candidates:
+            try:
+                alive = bool(managed[0].is_alive())
+            except Exception:
+                # An unavailable health probe must never be interpreted as
+                # process exit; retain the handle for a later reconciliation.
+                continue
+            if not alive:
+                exited_items.append((worker_id, managed))
+        exited = tuple(exited_items)
         removed = []
         with self._lock:
             for worker_id, managed in exited:
