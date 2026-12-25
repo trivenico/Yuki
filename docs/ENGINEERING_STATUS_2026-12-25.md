@@ -244,3 +244,37 @@ No branch was merged, modified, deleted, or retargeted. No PR state was changed.
 ### Current production boundary reminder
 
 The specialist worker manager still accepts a host-injected process adapter and currently supplies a nested target closure that captures the live supervisor/runtime. That is not a validated spawn-safe serialization boundary. Fake/thread adapters exercise lifecycle logic but do not prove OS process isolation. A production implementation still requires a top-level spawn bootstrap, bounded serializable launch descriptor, trusted host runtime reconstruction, parent-authorized IPC, resource governance, and real cross-platform child-process tests. Do not describe specialist worker process isolation as production-ready until those gates pass.
+
+
+## Capability and stacked-PR reconciliation — 25 December 2026
+
+Reviewed the intelligence, learning, cloud-consent and conversation-erasure integration lines against canonical `main`.
+
+### Intelligence / ASI assessment — PR #1593
+
+- The mainline already contains `intelligence/benchmark_catalog.py`, `intelligence/status.py`, their focused tests, and `yuki intelligence status|benchmarks` CLI dispatch.
+- The benchmark catalog defines nine evidence domains and leaves every score `not_assessed`; it explicitly prevents benchmark scores from automatically promoting models or expanding autonomy.
+- The mainline status command is read-only, sanitizes provider/resource metadata, and does not probe providers, invoke tools or claim AGI/ASI.
+- PR #1593's branch (`intelligence/evidence-catalog-clean`) is 1,403 commits ahead / 1,594 behind and is a broad divergent snapshot. Its benchmark catalog and benchmark tests are byte-identical to main; the remaining status/package differences are not justification for merging the branch.
+- Decision: retain the current mainline intelligence foundation. Future progress should add reproducible benchmark runners, held-out datasets, independent scoring, confidence intervals and regression tracking—not invented scores or self-certification.
+
+### Consent-aware learning — PR #1595
+
+- Mainline already contains the learning package and consent, owner-isolation, experience-store, insight and proposal foundations recorded above.
+- The PR branch (`learning/preference-feedback-clean`) is 1,554 commits ahead / 1,594 behind and includes a broad integration history. It is not a safe merge base.
+- Decision: do not merge the stacked branch wholesale. Review only specific missing behavior against current learning APIs and tests. Keep local-learning consent separate from model-training consent; proposals remain advisory and never auto-apply.
+
+### Cloud consent and conversation erasure — PRs #1606, #1610 and #1611
+
+- PR #1610's classified-cloud-consent branch is 1,892 commits ahead / 1,594 behind; PR #1611's runtime-composition branch is likewise a broad stacked integration, not a clean patch against main.
+- PR #1606's conversation-erasure branch is 2,756 commits ahead / 1,594 behind. Its scope combines conversation fencing, account erasure, learning, reservations, device revocation and multiple runtime integrations.
+- These branches are not safe to merge as complete units. Mainline still blocks cloud dispatch without trusted request-bound authorization and keeps account-erasure/OAuth operations unavailable until their host-owned identity, stage evidence, recovery and all-store cleanup boundaries are complete.
+- Decision: retain fail-closed mainline behavior. Extract and independently validate individual adapters only after checking their exact contracts against current owner identity, task binding, consent epoch, revocation, erasure and recovery fences.
+
+### Specialist worker process branch recovery
+
+- The old `feat/posix-worker-host-bootstrap` branch provides a POSIX `fork` adapter that passes live target closures into child processes. Its own documentation requires a single-threaded main-process bootstrap.
+- This is not a portable `spawn` implementation and does not solve safe runtime reconstruction, parent-authorized IPC, resource governance or authenticated readiness. Forking a live application with database/provider state is not an acceptable production substitute.
+- Decision: do not cherry-pick the adapter or bootstrap. Keep the manager explicitly host-injected and not production-isolated until the spawn-safe boundary described above is implemented and tested with real child processes.
+
+No PR was created, merged, closed, retargeted or otherwise modified. No branch was changed or deleted. No local tests were run during this audit; CI must be checked on the resulting main commit before claiming validation.
