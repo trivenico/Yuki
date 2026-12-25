@@ -171,5 +171,33 @@ class RecurringAutomationStoreTests(unittest.TestCase):
             )
 
 
+    def test_occurrence_outbox_and_enqueue_ack_survive_store_reopen(self):
+        schedule = self.store.create(
+            owner_id="alice", name="Durable outbox", rule=self.rule,
+            now=datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
+        )
+        occurrence = self.store.materialize_due(
+            owner_id="alice", now=datetime(2026, 1, 1, 10, tzinfo=timezone.utc),
+        )[0]
+        reopened = RecurringAutomationStore(
+            Path(self.tmp.name) / "recurring.sqlite3", erasure_fence=self.fence,
+        )
+        pending = reopened.list_pending_occurrences(owner_id="alice")
+        self.assertEqual([item.occurrence_id for item in pending], [occurrence.occurrence_id])
+        acknowledged = reopened.mark_enqueued(
+            owner_id="alice", occurrence_id=occurrence.occurrence_id,
+        )
+        reopened_again = RecurringAutomationStore(
+            Path(self.tmp.name) / "recurring.sqlite3", erasure_fence=self.fence,
+        )
+        self.assertEqual(
+            reopened_again.list_pending_occurrences(owner_id="alice"), [],
+        )
+        self.assertEqual(
+            reopened_again.get(owner_id="alice", schedule_id=schedule.schedule_id).version,
+            1,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
