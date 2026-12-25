@@ -267,5 +267,30 @@ class TaskRuntimeLearningIntegrationTests(unittest.TestCase):
         self.assertEqual(self.learning.summary("task-owner")["total"], 0)
 
 
+    def test_reconciliation_skips_other_owner_events_before_resolving_identity(self):
+        task, claimed = self._claimed("other-owner-fast-filter")
+        self.runtime.complete(
+            actor_id="worker", task_id=task.task_id,
+            expected_version=claimed.version, worker_id="worker-a", result={},
+        )
+        resolver_calls = []
+        self.runtime.learning_owner_resolver = lambda run: resolver_calls.append(run.run_id)
+        result = self.runtime.reconcile_learning_events(actor_id="unrelated-owner")
+        self.assertEqual(result["recorded"], 0)
+        self.assertEqual(resolver_calls, [])
+        self.assertGreaterEqual(result["skipped"], 1)
+        self.assertEqual(self.learning.summary("unrelated-owner")["total"], 0)
+
+    def test_reconciliation_skips_nonterminal_events_without_owner_resolution(self):
+        self._claimed("nonterminal-fast-filter")
+        self.runtime.learning_owner_resolver = lambda run: (_ for _ in ()).throw(
+            RuntimeError("resolver must not run for nonterminal events")
+        )
+        result = self.runtime.reconcile_learning_events(actor_id="task-owner")
+        self.assertGreaterEqual(result["scanned"], 1)
+        self.assertEqual(result["recorded"], 0)
+        self.assertEqual(result["skipped"], result["scanned"])
+
+
 if __name__ == "__main__":
     unittest.main()
