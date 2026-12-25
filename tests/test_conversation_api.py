@@ -93,6 +93,13 @@ class ConversationAPITests(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertEqual(data, {"error": "provider_catalog_unavailable"})
 
+    def test_authenticated_endpoint_rejects_short_bearer_token(self):
+        status, data, _ = self.request(
+            "GET", "/v1/auth/me", token="short",
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(data, {"error": "authentication_required"})
+
     def test_authenticated_endpoint_rejects_duplicate_authorization_headers(self):
         status, data, _ = self.request(
             "GET", "/v1/auth/me", token=self.issued.token,

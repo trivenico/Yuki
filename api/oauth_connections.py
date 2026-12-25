@@ -97,7 +97,7 @@ class AuthenticatedOAuthConnectionAPI:
             return None
         raw = authorization_values[0].decode("latin-1")
         scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not token or len(token) > 256:
+        if not separator or scheme.lower() != "bearer" or not 20 <= len(token) <= 256:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 
