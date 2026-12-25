@@ -36,7 +36,12 @@ class FakeProcessAdapter:
     def create_stop_event(self):
         return FakeStopEvent()
 
-    def start(self, target, *, stop_event, worker_id):
+    def create_ready_event(self):
+        from threading import Event
+        return Event()
+
+    def start(self, target, *, stop_event, ready_event, worker_id):
+        ready_event.set()
         self.started.append((target, worker_id))
         return FakeHandle(stop_event)
 

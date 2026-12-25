@@ -52,6 +52,8 @@ def build_specialist_worker_deployment(
     recovery_limit: int = 50,
     max_workers: int = 1,
     join_timeout_seconds: float = 10.0,
+    readiness_timeout_seconds: float = 15.0,
+    readiness_poll_seconds: float = 0.05,
 ) -> SpecialistWorkerDeployment:
     """Compose one worker against shared, host-owned authorization dependencies.
 
@@ -92,5 +94,7 @@ def build_specialist_worker_deployment(
         activation_registry,
         process_adapter,
         join_timeout_seconds=join_timeout_seconds,
+        readiness_timeout_seconds=readiness_timeout_seconds,
+        readiness_poll_seconds=readiness_poll_seconds,
     )
     return SpecialistWorkerDeployment(worker, supervisor, manager)

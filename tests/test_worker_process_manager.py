@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from threading import Event
 from pathlib import Path
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
@@ -14,10 +15,20 @@ from automation.workflow_store import WorkflowRunStore
 
 class FakeStopEvent:
     def __init__(self):
-        self.stopped = False
+        self._event = Event()
+
+    @property
+    def stopped(self):
+        return self._event.is_set()
 
     def set(self):
-        self.stopped = True
+        self._event.set()
+
+    def is_set(self):
+        return self._event.is_set()
+
+    def wait(self, timeout=None):
+        return self._event.wait(timeout)
 
 
 class FakeHandle:
@@ -36,18 +47,24 @@ class FakeHandle:
 
 
 class FakeProcessAdapter:
-    def __init__(self, *, start_alive=True):
+    def __init__(self, *, start_alive=True, ready=True):
         self.start_alive = start_alive
+        self.ready = ready
         self.handles = []
 
     def create_stop_event(self):
         return FakeStopEvent()
 
-    def start(self, target, *, stop_event, worker_id):
+    def create_ready_event(self):
+        return Event()
+
+    def start(self, target, *, stop_event, ready_event, worker_id):
         handle = FakeHandle(stop_event)
         handle.target = target
         handle.worker_id = worker_id
         handle.alive = self.start_alive
+        if self.ready and self.start_alive:
+            ready_event.set()
         self.handles.append(handle)
         return handle
 
@@ -169,6 +186,25 @@ class WorkerProcessManagerTests(unittest.TestCase):
                 worker_id="research-worker", supervisor=self.supervisor
             )
         self.assertEqual(manager.snapshot(), ())
+
+    def test_readiness_timeout_requests_stop_and_tracks_unresponsive_process(self):
+        adapter = FakeProcessAdapter(ready=False)
+        manager = WorkerProcessManager(
+            self.registry, adapter, readiness_timeout_seconds=0.1,
+            readiness_poll_seconds=0.02, join_timeout_seconds=0.1,
+        )
+        with self.assertRaisesRegex(TimeoutError, "worker_readiness_timeout"):
+            manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        self.assertTrue(adapter.handles[0].event.stopped)
+        self.assertEqual(manager.snapshot(worker_id="research-worker")["status"], "starting_failed_stopping")
+        stopped = manager.request_stop(worker_id="research-worker")
+        self.assertEqual(stopped["status"], "stopped")
+
+    def test_rejects_non_finite_readiness_timeouts(self):
+        for value in (True, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    WorkerProcessManager(self.registry, self.adapter, readiness_timeout_seconds=value)
 
     def test_exited_handles_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)

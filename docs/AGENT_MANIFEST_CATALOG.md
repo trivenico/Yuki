@@ -121,3 +121,10 @@ A test fake or thread adapter does not satisfy production isolation. Worker
 process liveness is not application readiness, provider health, task success,
 or security attestation. No automatic restart or uncertain-task replay is
 performed.
+
+
+## Startup readiness handshake — 25 December 2026
+
+The host process manager now distinguishes process liveness from application readiness. Its adapter contract includes a process-shared readiness event. The child signals readiness only when `WorkerSupervisor.run_forever` publishes its initialized `running` health state. Startup is bounded by a configurable monotonic timeout; early child exit is rejected, and an unresponsive child remains tracked as `starting_failed_stopping` if cooperative shutdown does not finish within the join timeout.
+
+This is a readiness/lifecycle improvement only. It does not establish an OS sandbox, memory/CPU quotas, sanitized environment, secret isolation, or production adapter availability. The legacy POSIX fork adapter branch has a compatible event shape but still requires single-threaded main-thread bootstrap and must not be treated as a production web-server adapter.

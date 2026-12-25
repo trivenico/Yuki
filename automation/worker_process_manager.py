@@ -7,8 +7,10 @@ cooperative stop event. No automatic restart or uncertain-task replay occurs.
 """
 from __future__ import annotations
 
+import math
 import re
 from threading import RLock
+from time import monotonic
 
 from automation.agent_activation import AgentActivationRegistry
 from automation.worker_supervisor import WorkerSupervisor
@@ -20,8 +22,9 @@ class WorkerProcessManager:
     """Manage explicitly started worker processes through a trusted adapter.
 
     Adapter contract:
-      * create_stop_event() returns an object with set().
-      * start(target, *, stop_event, worker_id) returns a process handle.
+      * create_stop_event() returns an object with set(), is_set(), wait().
+      * create_ready_event() returns an object with set() and wait(timeout).
+      * start(target, *, stop_event, ready_event, worker_id) returns a process handle.
       * The handle exposes is_alive() and join(timeout).
       * start() must return only after process creation has been attempted.
       * The adapter invokes target(stop_event=stop_event) in the child process.
@@ -36,23 +39,30 @@ class WorkerProcessManager:
         process_adapter,
         *,
         join_timeout_seconds: float = 10.0,
+        readiness_timeout_seconds: float = 15.0,
+        readiness_poll_seconds: float = 0.05,
     ) -> None:
         if not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry_invalid")
-        if not callable(getattr(process_adapter, "create_stop_event", None)) or not callable(
-            getattr(process_adapter, "start", None)
-        ):
+        if (not callable(getattr(process_adapter, "create_stop_event", None))
+                or not callable(getattr(process_adapter, "create_ready_event", None))
+                or not callable(getattr(process_adapter, "start", None))):
             raise TypeError("process_adapter_invalid")
-        if (
-            isinstance(join_timeout_seconds, bool)
-            or not isinstance(join_timeout_seconds, (int, float))
-            or not 0.1 <= join_timeout_seconds <= 300
+        for name, value, low, high in (
+            ("join_timeout_seconds", join_timeout_seconds, 0.1, 300.0),
+            ("readiness_timeout_seconds", readiness_timeout_seconds, 0.1, 300.0),
+            ("readiness_poll_seconds", readiness_poll_seconds, 0.01, 1.0),
         ):
-            raise ValueError("join_timeout_seconds_out_of_range")
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or not low <= value <= high):
+                raise ValueError(name + "_out_of_range")
         self.activation_registry = activation_registry
         self.process_adapter = process_adapter
         self.join_timeout_seconds = float(join_timeout_seconds)
+        self.readiness_timeout_seconds = float(readiness_timeout_seconds)
+        self.readiness_poll_seconds = float(readiness_poll_seconds)
         self._handles: dict[str, tuple[object, object]] = {}
+        self._startup_failed: set[str] = set()
         self._lock = RLock()
 
     def _validate_supervisor(self, supervisor: WorkerSupervisor) -> None:
@@ -77,11 +87,23 @@ class WorkerProcessManager:
             if worker_id in self._handles:
                 raise ValueError("worker_already_managed")
             stop_event = self.process_adapter.create_stop_event()
-            if not callable(getattr(stop_event, "set", None)):
+            ready_event = self.process_adapter.create_ready_event()
+            if (not callable(getattr(stop_event, "set", None))
+                    or not callable(getattr(stop_event, "is_set", None))
+                    or not callable(getattr(stop_event, "wait", None))):
                 raise TypeError("process_stop_event_invalid")
+            if (not callable(getattr(ready_event, "set", None))
+                    or not callable(getattr(ready_event, "wait", None))):
+                raise TypeError("process_ready_event_invalid")
+
+            def run_worker():
+                def on_health(health):
+                    if health.status == "running":
+                        ready_event.set()
+                return supervisor.run_forever(stop_event=stop_event, on_health=on_health)
+
             handle = self.process_adapter.start(
-                supervisor.run_forever,
-                stop_event=stop_event,
+                run_worker, stop_event=stop_event, ready_event=ready_event,
                 worker_id=worker_id,
             )
             if not callable(getattr(handle, "is_alive", None)) or not callable(
@@ -107,8 +129,25 @@ class WorkerProcessManager:
                 except Exception:
                     pass
                 raise RuntimeError("worker_process_failed_to_start")
-            self._handles[worker_id] = (handle, stop_event)
-            return self.snapshot(worker_id=worker_id)
+            deadline = monotonic() + self.readiness_timeout_seconds
+            while True:
+                remaining = deadline - monotonic()
+                if ready_event.wait(min(self.readiness_poll_seconds, max(0.0, remaining))):
+                    if not handle.is_alive():
+                        handle.join(0)
+                        raise RuntimeError("worker_process_exited_during_startup")
+                    self._handles[worker_id] = (handle, stop_event)
+                    return self.snapshot(worker_id=worker_id)
+                if not handle.is_alive():
+                    handle.join(0)
+                    raise RuntimeError("worker_process_exited_before_ready")
+                if monotonic() >= deadline:
+                    stop_event.set()
+                    handle.join(self.join_timeout_seconds)
+                    if handle.is_alive():
+                        self._handles[worker_id] = (handle, stop_event)
+                        self._startup_failed.add(worker_id)
+                    raise TimeoutError("worker_readiness_timeout")
 
     def request_stop(self, *, worker_id: str) -> dict:
         if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
@@ -123,6 +162,7 @@ class WorkerProcessManager:
             alive = bool(handle.is_alive())
             if not alive:
                 del self._handles[worker_id]
+                self._startup_failed.discard(worker_id)
             return {
                 "worker_id": worker_id,
                 "status": "stopping" if alive else "stopped",
@@ -140,12 +180,12 @@ class WorkerProcessManager:
                 handle, _stop_event = managed
                 return {
                     "worker_id": worker_id,
-                    "status": "running" if handle.is_alive() else "exited",
+                    "status": ("starting_failed_stopping" if worker_id in self._startup_failed else "running" if handle.is_alive() else "exited"),
                 }
             return tuple(
                 {
                     "worker_id": key,
-                    "status": "running" if handle.is_alive() else "exited",
+                    "status": ("starting_failed_stopping" if key in self._startup_failed else "running" if handle.is_alive() else "exited"),
                 }
                 for key, (handle, _stop_event) in sorted(self._handles.items())
             )
@@ -160,4 +200,5 @@ class WorkerProcessManager:
             )
             for worker_id in exited:
                 del self._handles[worker_id]
+                self._startup_failed.discard(worker_id)
             return exited
