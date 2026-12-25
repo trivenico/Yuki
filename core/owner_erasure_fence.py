@@ -98,6 +98,24 @@ class OwnerErasureFence:
         return row is not None
 
     @contextmanager
+    def owner_read_guard(self, *, owner_id: str) -> Iterator[None]:
+        """Serialize an owner read with tombstone creation and reject erased owners."""
+        owner = self._digest(owner_id, "owner_id")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if db.execute(
+                    "SELECT 1 FROM owner_erasure_tombstones WHERE owner_digest=?",
+                    (owner,),
+                ).fetchone() is not None:
+                    raise OwnerErasureTombstoned("owner_erasure_tombstone_blocks_read")
+                yield
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+
+    @contextmanager
     def owner_cleanup_guard(self, *, owner_id: str) -> Iterator[None]:
         """Serialize bounded cleanup with tombstone creation, allowing cleanup.
 

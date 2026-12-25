@@ -9,11 +9,13 @@ import hashlib
 import os
 import stat
 from pathlib import Path
+from contextlib import nullcontext
 from typing import Any, Callable, Sequence
 
 from companion.memory import MemoryConsentStore, MemoryStore
 from core.portable_paths import ensure_private_directory
 from core.json_file_store import file_lock
+from core.owner_erasure_fence import OwnerErasureFence
 
 
 class OwnerMemoryService:
@@ -23,6 +25,7 @@ class OwnerMemoryService:
         self, root: str | Path, consent_store: MemoryConsentStore, *,
         store_factory: Callable[[Path, str], MemoryStore] | None = None,
         embedding_provider: Callable[[str], Sequence[float]] | None = None,
+        erasure_fence: OwnerErasureFence | None = None,
     ):
         if not isinstance(consent_store, MemoryConsentStore):
             raise TypeError("consent_store must be a MemoryConsentStore.")
@@ -38,6 +41,12 @@ class OwnerMemoryService:
         self.consent = consent_store
         self._store_factory = store_factory
         self._embedding_provider = embedding_provider
+        if erasure_fence is not None and not all(
+            callable(getattr(erasure_fence, name, None))
+            for name in ("owner_read_guard", "owner_write_guard", "owner_cleanup_guard")
+        ):
+            raise TypeError("erasure_fence must provide owner read, write and cleanup guards")
+        self._erasure_fence = erasure_fence
 
     @staticmethod
     def _assert_private_directory(path: Path, error_code: str) -> None:
@@ -82,8 +91,17 @@ class OwnerMemoryService:
             raise TypeError("owner memory store factory must return a MemoryStore")
         return store
 
+    def _owner_guard(self, owner_id: str, operation: str):
+        if self._erasure_fence is None:
+            return nullcontext()
+        if operation not in {"read", "write", "cleanup"}:
+            raise ValueError("invalid_owner_memory_guard_operation")
+        return getattr(self._erasure_fence, f"owner_{operation}_guard")(owner_id=owner_id)
+
     def status(self, user: Any) -> dict[str, bool]:
-        return {"enabled": self.consent.is_enabled(self._user_id(user))}
+        user_id = self._user_id(user)
+        with self._owner_guard(user_id, "read"):
+            return {"enabled": self.consent.is_enabled(user_id)}
 
     def set_enabled(self, user: Any, enabled: bool) -> dict[str, bool]:
         if type(enabled) is not bool:
@@ -94,17 +112,20 @@ class OwnerMemoryService:
             self._store(user)
         key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
         namespace = self.root / key
+        guard = "write" if enabled else "cleanup"
         with file_lock(namespace / ".lifecycle"):
-            self.consent.set_enabled(user_id, enabled)
+            with self._owner_guard(user_id, guard):
+                self.consent.set_enabled(user_id, enabled)
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
         user_id = self._user_id(user)
         store = self._store(user)
         with file_lock(store.path.parent / ".lifecycle"):
-            if not self.consent.is_enabled(user_id):
-                raise PermissionError("memory_consent_required")
-            return store.add(text, category=category)
+            with self._owner_guard(user_id, "write"):
+                if not self.consent.is_enabled(user_id):
+                    raise PermissionError("memory_consent_required")
+                return store.add(text, category=category)
 
     def list(self, user: Any, *, limit: int = 50) -> list[dict]:
         user_id = self._user_id(user)
@@ -112,9 +133,10 @@ class OwnerMemoryService:
             raise ValueError("memory_list_limit_invalid")
         store = self._store(user)
         with file_lock(store.path.parent / ".lifecycle"):
-            if not self.consent.is_enabled(user_id):
-                return []
-            return store.list(limit=limit)
+            with self._owner_guard(user_id, "read"):
+                if not self.consent.is_enabled(user_id):
+                    return []
+                return store.list(limit=limit)
 
     def insights(self, user: Any, *, limit: int = 50) -> list[dict]:
         """Return advisory duplicate/conflict candidates for this consenting owner."""
@@ -125,20 +147,21 @@ class OwnerMemoryService:
         user_id = self._user_id(user)
         store = self._store(user)
         with file_lock(store.path.parent / ".lifecycle"):
-            if not self.consent.is_enabled(user_id):
-                return []
-            # Bounded analysis uses the latest 50 owner records. The lifecycle
-            # lock prevents concurrent erase/revoke from leaking stale findings.
-            entries = store.list(limit=50)
-            if not self.consent.is_enabled(user_id):
-                return []
-            return analyze_memories(entries, limit=limit)
+            with self._owner_guard(user_id, "read"):
+                if not self.consent.is_enabled(user_id):
+                    return []
+                entries = store.list(limit=50)
+                if not self.consent.is_enabled(user_id):
+                    return []
+                return analyze_memories(entries, limit=limit)
 
     def forget(self, user: Any, memory_id: str) -> bool:
         # Explicit deletion remains available after consent is withdrawn.
+        user_id = self._user_id(user)
         store = self._store(user)
         with file_lock(store.path.parent / ".lifecycle"):
-            return store.delete(memory_id)
+            with self._owner_guard(user_id, "cleanup"):
+                return store.delete(memory_id)
 
     def erase(self, user: Any) -> dict[str, int]:
         """Revoke memory consent before clearing all saved entries for this owner.
@@ -150,8 +173,9 @@ class OwnerMemoryService:
         user_id = self._user_id(user)
         store = self._store(user)
         with file_lock(store.path.parent / ".lifecycle"):
-            self.consent.set_enabled(user_id, False)
-            deleted = store.clear()
+            with self._owner_guard(user_id, "cleanup"):
+                self.consent.set_enabled(user_id, False)
+                deleted = store.clear()
         return {"deleted": deleted}
 
     def context_for_owner(self, owner_id: str):
@@ -173,6 +197,9 @@ class OwnerMemoryService:
                     embed=service._embedding_provider,
                 )
                 with file_lock(store.path.parent / ".lifecycle"):
-                    return adapter.context_entries(query=query, limit=limit)
+                    with service._owner_guard(owner_id, "read"):
+                        if not service.consent.is_enabled(owner_id):
+                            return []
+                        return adapter.context_entries(query=query, limit=limit)
 
         return LazyOwnerMemoryContext()

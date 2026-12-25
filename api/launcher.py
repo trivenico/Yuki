@@ -35,6 +35,7 @@ from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from companion.memory import MemoryConsentStore
 from companion.secure_memory import EncryptedMemoryStore
 from core.owner_memory_service import OwnerMemoryService
+from core.owner_erasure_fence import OwnerErasureFence
 from providers.agent_adapter import ProviderAgentAdapter
 from providers.factory import create_provider
 from providers.runtime_manager import ProviderRuntimeManager
@@ -146,9 +147,12 @@ def create_app():
                 path, keyring_account="owner-" + owner_key,
             )
 
+        # Share the durable fence used by ConversationStore so erasure blocks memory too.
+        owner_erasure_fence = OwnerErasureFence(workspace / "owner-erasure.sqlite3")
         memory_service = OwnerMemoryService(
             profile_root / "memory", memory_consent,
             store_factory=encrypted_owner_memory_store,
+            erasure_fence=owner_erasure_fence,
         )
         # Candidate skill revisions remain inert: the proposal API stores metadata,
         # immutable bytes and evidence digests but never registers or executes code.

@@ -185,6 +185,38 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "memory_insight_limit_invalid"):
             self.service.insights(self.owner, limit=0)
 
+    def test_shared_erasure_tombstone_blocks_memory_reads_and_new_writes(self):
+        from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
+        fence = OwnerErasureFence(Path(self.temp.name) / "shared-erasure.sqlite3")
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "fenced-memory",
+            MemoryConsentStore(Path(self.temp.name) / "fenced-consent.json"),
+            erasure_fence=fence,
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "before erasure")
+        fence.create_tombstone(owner_id=self.owner.user_id, request_id="erase-request")
+        with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks read"):
+            service.list(self.owner)
+        with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks write"):
+            service.remember(self.owner, "after erasure")
+        with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks read"):
+            service.context_for_owner(self.owner.user_id).context_entries(query="before")
+
+    def test_memory_cleanup_remains_available_after_shared_erasure_tombstone(self):
+        from core.owner_erasure_fence import OwnerErasureFence
+        fence = OwnerErasureFence(Path(self.temp.name) / "cleanup-erasure.sqlite3")
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "cleanup-memory",
+            MemoryConsentStore(Path(self.temp.name) / "cleanup-consent.json"),
+            erasure_fence=fence,
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "must be cleaned")
+        fence.create_tombstone(owner_id=self.owner.user_id, request_id="cleanup-request")
+        self.assertEqual(service.erase(self.owner), {"deleted": 1})
+        self.assertFalse(service.consent.is_enabled(self.owner.user_id))
+
     def test_repeated_erase_is_idempotent(self):
         self.service.set_enabled(self.owner, True)
         self.service.remember(self.owner, "erase once")
