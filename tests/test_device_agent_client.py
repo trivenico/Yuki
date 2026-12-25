@@ -75,7 +75,10 @@ class DeviceAgentClientTests(unittest.TestCase):
     def test_sequence_file_rejects_symlink_redirection(self):
         target = Path(self.temp.name) / "unrelated"
         target.write_text("7")
-        self.sequence.symlink_to(target)
+        try:
+            self.sequence.symlink_to(target)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest("symlink creation is unavailable: " + str(exc))
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             self.client._next_sequence()
         self.assertEqual(target.read_text(), "7")
