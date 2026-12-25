@@ -176,6 +176,15 @@ class DeviceAgentService:
             and result["ram_available_bytes"] > result["ram_total_bytes"]
         ):
             raise ValueError("invalid_capabilities")
+        # cpu_cores is a legacy whole-core view of the same effective
+        # capacity reported by cpu_millicores. Never let the rounded field
+        # overstate schedulable capacity (e.g. 2 cores alongside 1500m).
+        if (
+            "cpu_cores" in result
+            and "cpu_millicores" in result
+            and result["cpu_cores"] != result["cpu_millicores"] // 1000
+        ):
+            raise ValueError("invalid_capabilities")
         gpus = value.get("gpus", [])
         if not isinstance(gpus, list) or len(gpus) > 8:
             raise ValueError("invalid_capabilities")
