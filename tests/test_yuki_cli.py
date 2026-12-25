@@ -963,5 +963,53 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(args.min_samples, 7)
         self.assertEqual(args.failure_threshold, 0.5)
 
+    def test_intelligence_status_command_is_read_only_and_does_not_initialize_provider(self):
+        output = []
+        code = run_cli(
+            ["intelligence", "status"],
+            config_loader=lambda: {"provider": "ollama"},
+            provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("intelligence status must not initialize a provider")
+            ),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(output), 1)
+        report = json.loads(output[0])
+        self.assertTrue(report["read_only"])
+        self.assertFalse(report["network_requests_performed"])
+        self.assertFalse(report["tool_execution_enabled"])
+        self.assertFalse(report["agi_claim"])
+        self.assertFalse(report["asi_claim"])
+        self.assertEqual(report["agi_assessment"]["status"], "not_assessed")
+
+    def test_intelligence_benchmarks_command_does_not_load_config_or_provider(self):
+        output = []
+        code = run_cli(
+            ["intelligence", "benchmarks"],
+            config_loader=lambda: (_ for _ in ()).throw(
+                AssertionError("benchmark catalog must not load configuration")
+            ),
+            provider_factory=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("benchmark catalog must not initialize a provider")
+            ),
+            output_fn=output.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(output), 1)
+        report = json.loads(output[0])
+        self.assertEqual(report["status"], "measurement_plan_only")
+        self.assertEqual(report["overall_intelligence_level"], "not_assessed")
+        self.assertFalse(report["agi_claim"])
+        self.assertFalse(report["asi_claim"])
+        self.assertTrue(all(item["score"] is None for item in report["dimensions"]))
+
+    def test_intelligence_commands_are_exposed_in_cli_parser(self):
+        status = build_parser().parse_args(["intelligence", "status"])
+        benchmarks = build_parser().parse_args(["intelligence", "benchmarks"])
+        self.assertEqual(status.intelligence_command, "status")
+        self.assertEqual(benchmarks.intelligence_command, "benchmarks")
+
+
 if __name__ == "__main__":
     unittest.main()
