@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import asyncio
-from core.http_auth import bearer_token_from_scope
 import json
 import re
 from typing import Any
 
+from core.http_auth import bearer_token_from_scope
 from api.request_body import RequestBodyTooLarge, read_json_object
 from core.device_agent import DeviceAgentService, heartbeat_to_dict
 from core.device_pairing import DevicePairingError, DevicePairingService, PairingRateLimited
