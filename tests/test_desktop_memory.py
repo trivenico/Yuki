@@ -302,8 +302,9 @@ class DesktopMemoryTests(unittest.TestCase):
             root = Path(directory) / "profile"
             fence = OwnerErasureFence(Path(directory) / "workspace" / "owner-erasure.sqlite3")
             with patch("ui.desktop.memory.desktop_data_root", return_value=root):
+                keyring = FakeKeyring()
                 memory = create_desktop_memory(
-                    FakeKeyring(), actor_id="alice", erasure_fence=fence,
+                    keyring, actor_id="alice", erasure_fence=fence,
                 )
                 memory.enable()
                 memory.remember("desktop private note")
@@ -320,7 +321,9 @@ class DesktopMemoryTests(unittest.TestCase):
                     memory.enable()
                 self.assertEqual(memory.clear(), 1)
                 self.assertTrue(memory.erase_encryption_key())
-                self.assertIsNone(FakeKeyring().get_password("yuki-companion-memory", "default"))
+                profile_id = load_or_create_profile_id(root)
+                keyring_account = account_memory_keyring_account(profile_id, "alice")
+                self.assertIsNone(keyring.get_password("yuki-companion-memory", keyring_account))
 
     def test_desktop_memory_requires_a_keyring_module(self):
         with self.assertRaises(TypeError):

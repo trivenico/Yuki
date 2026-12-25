@@ -289,6 +289,7 @@ class EncryptedMemoryStore(MemoryStore):
                     if not callable(delete_password):
                         raise RuntimeError("The OS keyring backend does not support key deletion.")
                     delete_password(_SERVICE, self._keyring_account)
+                    self._key = b"\\x00" * len(self._key)
                     if self._keyring.get_password(_SERVICE, self._keyring_account) is not None:
                         raise RuntimeError("The OS keyring did not confirm memory-key deletion.")
                 self._key = b"\\x00" * len(self._key)
