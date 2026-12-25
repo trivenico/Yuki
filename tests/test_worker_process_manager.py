@@ -188,6 +188,44 @@ class WorkerProcessManagerTests(unittest.TestCase):
             "not_managed",
         )
 
+    def test_shutdown_join_does_not_block_other_health_snapshots(self):
+        manager = self.manager
+        manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        original_handle, stop_event = manager._handles["research-worker"]
+        join_entered = Event()
+        allow_join = Event()
+
+        class BlockingJoinHandle:
+            def is_alive(self):
+                return original_handle.is_alive()
+
+            def join(self, timeout):
+                join_entered.set()
+                allow_join.wait(1.0)
+                original_handle.join(timeout)
+
+        manager._handles["research-worker"] = (BlockingJoinHandle(), stop_event)
+        stop_thread = Thread(
+            target=lambda: manager.request_stop(worker_id="research-worker")
+        )
+        stop_thread.start()
+        try:
+            self.assertTrue(join_entered.wait(1.0))
+            snapshot_done = Event()
+            def take_snapshot():
+                manager.snapshot()
+                snapshot_done.set()
+            snapshot_thread = Thread(target=take_snapshot)
+            snapshot_thread.start()
+            self.assertTrue(
+                snapshot_done.wait(0.5),
+                "health snapshot blocked behind worker shutdown join",
+            )
+            snapshot_thread.join(1.0)
+        finally:
+            allow_join.set()
+            stop_thread.join(1.0)
+        self.assertFalse(stop_thread.is_alive())
     def test_immediate_process_exit_fails_startup(self):
         manager = WorkerProcessManager(self.registry, FakeProcessAdapter(start_alive=False))
         with self.assertRaisesRegex(RuntimeError, "worker_process_failed_to_start"):
