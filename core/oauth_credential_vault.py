@@ -111,8 +111,9 @@ class SQLiteOAuthCredentialVault:
         if erasure_fence is not None and (
             not callable(getattr(erasure_fence, "owner_write_guard", None))
             or not callable(getattr(erasure_fence, "owner_read_guard", None))
+            or not callable(getattr(erasure_fence, "owner_cleanup_guard", None))
         ):
-            raise ValueError("erasure_fence must provide owner_read_guard and owner_write_guard")
+            raise ValueError("erasure_fence must provide owner_read_guard, owner_write_guard and owner_cleanup_guard")
         self._erasure_fence = erasure_fence
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -143,6 +144,11 @@ class SQLiteOAuthCredentialVault:
         if self._erasure_fence is None:
             return nullcontext()
         return self._erasure_fence.owner_read_guard(owner_id=owner_id)
+
+    def _owner_cleanup_guard(self, owner_id: str):
+        if self._erasure_fence is None:
+            return nullcontext()
+        return self._erasure_fence.owner_cleanup_guard(owner_id=owner_id)
 
     @contextmanager
     def _connect(self):
@@ -401,17 +407,18 @@ class SQLiteOAuthCredentialVault:
         are still available, then invoke this method to erase local copies.
         """
         owner = self._identifier(owner_id, "owner_id")
-        with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                cursor = db.execute(
-                    "DELETE FROM oauth_credentials WHERE owner_id=?",
-                    (owner,),
-                )
-                deleted = cursor.rowcount
-                db.execute("COMMIT")
-                return deleted
-            except Exception:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
+        with self._owner_cleanup_guard(owner):
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    cursor = db.execute(
+                        "DELETE FROM oauth_credentials WHERE owner_id=?",
+                        (owner,),
+                    )
+                    deleted = cursor.rowcount
+                    db.execute("COMMIT")
+                    return deleted
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
