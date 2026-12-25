@@ -283,16 +283,16 @@ class EncryptedMemoryStore(MemoryStore):
                 if encoded is not None:
                     current = base64.b64decode(encoded, validate=True)
                     if len(current) != 32 or not hmac.compare_digest(current, self._key):
-                        self._key = b"\\x00" * len(self._key)
+                        self._key = b"\x00" * len(self._key)
                         raise RuntimeError("The memory keyring entry changed; refusing to delete another key.")
                     delete_password = getattr(self._keyring, "delete_password", None)
                     if not callable(delete_password):
                         raise RuntimeError("The OS keyring backend does not support key deletion.")
                     delete_password(_SERVICE, self._keyring_account)
-                    self._key = b"\\x00" * len(self._key)
+                    self._key = b"\x00" * len(self._key)
                     if self._keyring.get_password(_SERVICE, self._keyring_account) is not None:
                         raise RuntimeError("The OS keyring did not confirm memory-key deletion.")
-                self._key = b"\\x00" * len(self._key)
+                self._key = b"\x00" * len(self._key)
                 return True
             except Exception as exc:
                 if isinstance(exc, RuntimeError):
