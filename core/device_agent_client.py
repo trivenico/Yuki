@@ -352,11 +352,29 @@ class DeviceAgentClient:
         timeout_seconds: float = 10.0,
         opener=None,
     ):
-        parsed = urlparse(endpoint)
-        if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
-            raise ValueError("device endpoint must use HTTPS")
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.query or parsed.fragment:
+        if not isinstance(endpoint, str) or not endpoint or endpoint != endpoint.strip():
             raise ValueError("invalid device endpoint")
+        try:
+            parsed = urlparse(endpoint)
+            hostname = parsed.hostname
+            # Never accept credentials in an endpoint URL. Device credentials
+            # are sent only in the Authorization header to the validated host.
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("invalid device endpoint")
+            port = parsed.port  # Force validation of malformed/out-of-range ports.
+        except ValueError as exc:
+            raise ValueError("invalid device endpoint") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or not hostname
+            or parsed.query
+            or parsed.fragment
+            or any(ord(char) < 0x20 or char.isspace() for char in endpoint)
+        ):
+            raise ValueError("invalid device endpoint")
+        if parsed.scheme != "https" and hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError("device endpoint must use HTTPS")
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             raise ValueError("invalid device credential")
         if not 1 <= timeout_seconds <= 60:
