@@ -111,6 +111,9 @@ def build_local_worker_runtime(
         raise TypeError("agent_manifest_store must be an AgentManifestStore.")
     if activation_registry is not None and agent_manifest_store is not None:
         raise ValueError("pass activation_registry or agent_manifest_store, not both")
+    if (activation_registry is not None and activation_registry.handler_bindings
+            and provider_health_store is None):
+        raise ValueError("non-empty activation_registry requires its shared provider_health_store")
     if approval_session_id is not None and (
         not isinstance(approval_session_id, str) or not approval_session_id.strip()
         or len(approval_session_id) > 512 or "\x00" in approval_session_id
@@ -171,65 +174,59 @@ def build_local_worker_runtime(
             and action in {"agent:plan", "agent:dispatch", "agent:read", "agent:cancel"}
         ),
     )
-    provider_ids = {role: f"local-{role}" for role in role_names}
-    if provider_manager is not None:
-        role_handlers = build_handlers_from_provider_manager(
-            provider_manager,
-            {role: role for role in role_names},
-            provider_preferences=provider_preferences,
-            allow_cloud=allow_cloud,
-            provider_health_store=provider_health_store,
-            provider_ids=provider_ids,
-        )
-    else:
-        raw_handlers = build_provider_specialist_handlers(provider)
-        role_handlers = {}
-        for role, handler in raw_handlers.items():
-            observed = observe_provider_handler(
-                handler,
-                health_store=provider_health_store,
-                provider_id=provider_ids[role],
-                agent_id=role,
-                probe=provider.is_available,
-            )
-            close = getattr(handler, "close", None)
-            if callable(close):
-                observed.close = close
-            role_handlers[role] = observed
-    handlers = {
-        **role_handlers,
-        **build_specialist_handlers(role_handlers),
-    }
-    if agent_manifest_store is not None:
-        # Bind every catalogued profile to this runtime's exact health-observed
-        # handler. Manifest approvals can narrow these host-declared grants but
-        # can never replace a handler or bypass provider health accounting.
-        agent_definitions = (*base_agents, *specialist_agents)
-        definitions_by_id = {item.agent_id: item for item in agent_definitions}
+    agent_definitions = (*base_agents, *specialist_agents)
+    definitions_by_id = {item.agent_id: item for item in agent_definitions}
+    if activation_registry is not None and activation_registry.handler_bindings:
+        handlers = {
+            agent_id: binding.handler
+            for agent_id, binding in activation_registry.handler_bindings.items()
+        }
         if set(handlers) != set(definitions_by_id):
             raise RuntimeError("local_specialist_handler_catalog_mismatch")
-        bindings = {
-            agent_id: TrustedHandlerBinding(
-                handler=handler,
-                capabilities=definitions_by_id[agent_id].capabilities,
-                permissions=definitions_by_id[agent_id].permissions,
+    else:
+        provider_ids = {role: f"local-{role}" for role in role_names}
+        if provider_manager is not None:
+            role_handlers = build_handlers_from_provider_manager(
+                provider_manager,
+                {role: role for role in role_names},
+                provider_preferences=provider_preferences,
+                allow_cloud=allow_cloud,
+                provider_health_store=provider_health_store,
+                provider_ids=provider_ids if provider_health_store is not None else None,
             )
-            for agent_id, handler in handlers.items()
+        else:
+            raw_handlers = build_provider_specialist_handlers(provider)
+            role_handlers = {}
+            for role, handler in raw_handlers.items():
+                observed = observe_provider_handler(
+                    handler, health_store=provider_health_store,
+                    provider_id=provider_ids[role], agent_id=role,
+                    probe=provider.is_available,
+                ) if provider_health_store is not None else handler
+                close = getattr(handler, "close", None)
+                if callable(close):
+                    observed.close = close
+                role_handlers[role] = observed
+        handlers = {
+            **role_handlers,
+            **build_specialist_handlers(role_handlers),
         }
-        activation_registry = AgentActivationRegistry(
-            str(root / "agent-activations.sqlite3"),
-            agent_manifest_store,
-            bindings,
-        )
-    if activation_registry is not None:
-        # An activation pin must resolve to the exact health-observed handler
-        # owned by this runtime. Otherwise a registry could substitute a
-        # trusted-but-unobserved handler and bypass provider health accounting.
-        for agent_id, binding in activation_registry.handler_bindings.items():
-            if handlers.get(agent_id) is not binding.handler:
-                raise ValueError(
-                    "activation_registry_handler_must_match_runtime_handler"
+        if agent_manifest_store is not None:
+            if set(handlers) != set(definitions_by_id):
+                raise RuntimeError("local_specialist_handler_catalog_mismatch")
+            bindings = {
+                agent_id: TrustedHandlerBinding(
+                    handler=handler,
+                    capabilities=definitions_by_id[agent_id].capabilities,
+                    permissions=definitions_by_id[agent_id].permissions,
                 )
+                for agent_id, handler in handlers.items()
+            }
+            activation_registry = AgentActivationRegistry(
+                str(root / "agent-activations.sqlite3"),
+                agent_manifest_store,
+                bindings,
+            )
     worker = SpecialistTaskWorker(
         runtime,
         worker_id="yuki-local-worker",
