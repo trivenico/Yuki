@@ -146,7 +146,7 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite_json"):
             self.executor.execute(
                 self.provider, "generate_chat", deadline_seconds=1,
-                messages=[{"role": "user", "content": {"not": {"json"}}}],
+                messages=[{"role": "user", "content": {1, 2}}],
                 tools=[],
             )
 
