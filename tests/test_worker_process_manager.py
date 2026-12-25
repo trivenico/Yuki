@@ -297,6 +297,76 @@ class WorkerProcessManagerTests(unittest.TestCase):
                 adapter.ready_events[0].set()
                 thread.join(1.0)
 
+    def test_slow_process_health_probe_does_not_block_other_snapshots(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        original_handle, stop_event = self.manager._handles["research-worker"]
+        probe_entered = Event()
+        allow_probe = Event()
+
+        class BlockingHealthHandle:
+            def is_alive(self):
+                probe_entered.set()
+                allow_probe.wait(1.0)
+                return original_handle.is_alive()
+
+            def join(self, timeout):
+                original_handle.join(timeout)
+
+        self.manager._handles["research-worker"] = (BlockingHealthHandle(), stop_event)
+        first_done = Event()
+        first = Thread(target=lambda: (self.manager.snapshot(worker_id="research-worker"), first_done.set()))
+        first.start()
+        try:
+            self.assertTrue(probe_entered.wait(1.0))
+            second_done = Event()
+            second = Thread(target=lambda: (self.manager.snapshot(), second_done.set()))
+            second.start()
+            self.assertTrue(
+                second_done.wait(0.5),
+                "a slow process health probe blocked an unrelated snapshot",
+            )
+            second.join(1.0)
+        finally:
+            allow_probe.set()
+            first.join(1.0)
+        self.assertTrue(first_done.is_set())
+        self.assertFalse(first.is_alive())
+
+    def test_prune_process_health_probe_does_not_hold_manager_lock(self):
+        self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
+        original_handle, stop_event = self.manager._handles["research-worker"]
+        probe_entered = Event()
+        allow_probe = Event()
+
+        class BlockingHealthHandle:
+            def is_alive(self):
+                probe_entered.set()
+                allow_probe.wait(1.0)
+                return False
+
+            def join(self, timeout):
+                original_handle.join(timeout)
+
+        self.manager._handles["research-worker"] = (BlockingHealthHandle(), stop_event)
+        prune_done = Event()
+        prune = Thread(target=lambda: (self.manager.prune_exited(), prune_done.set()))
+        prune.start()
+        try:
+            self.assertTrue(probe_entered.wait(1.0))
+            snapshot_done = Event()
+            snapshot = Thread(target=lambda: (self.manager.snapshot(), snapshot_done.set()))
+            snapshot.start()
+            self.assertTrue(
+                snapshot_done.wait(0.5),
+                "process pruning held the manager lock during a health probe",
+            )
+            snapshot.join(1.0)
+        finally:
+            allow_probe.set()
+            prune.join(1.0)
+        self.assertTrue(prune_done.is_set())
+        self.assertFalse(prune.is_alive())
+
     def test_exited_handles_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         self.adapter.handles[0].alive = False
