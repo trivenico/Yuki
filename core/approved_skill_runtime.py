@@ -262,15 +262,9 @@ class ApprovedSkillRuntime:
             return SkillInvocationResult(False, message, skill_name, status)
 
         # Persistent manifest review is necessary but not sufficient.
-        # The shared dispatcher applies risk-based one-shot approval.
-        registered = self.registry.get(skill_name)
-        risk = str(getattr(registered, "risk", "high")).lower()
-        needs_approval = (
-            bool(getattr(registered, "requires_approval", True))
-            or risk not in {"low", "medium", "high", "critical"}
-            or risk in {"high", "critical"}
-        )
-        if needs_approval and not self.invocation_approvals.consume(skill_name, argument):
+        # Third-party skills retain the stricter explicit one-shot approval
+        # requirement, independent of their self-declared risk metadata.
+        if not self.invocation_approvals.consume(skill_name, argument):
             if self.audit is not None:
                 try:
                     self.audit("skill:invoke", "invocation_approval_required")
