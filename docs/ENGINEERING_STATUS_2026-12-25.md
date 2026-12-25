@@ -6,7 +6,7 @@ This checkpoint records repository facts and release blockers re-verified agains
 
 - Repository: `trivenico/Yuki`
 - Canonical branch: `main`
-- Verified head: `9391871d936317e37f7f8767037e0a17ade2126f`
+- Verified head: `2e87f755a3925aecf8d48d7bdce640fc038a3924`
 - Entry point: `main.py`, intentionally a lightweight dispatcher. Runtime composition stays in domain/application modules; this preserves import safety and keeps business logic out of the entrypoint.
 - This audit did not create, merge, close, retarget or modify any PR, and did not modify any side branch.
 
@@ -19,7 +19,7 @@ This checkpoint records repository facts and release blockers re-verified agains
 
 ## CI evidence
 
-For the exact head above, GitHub Actions reports 17 push workflow runs; all 17 were queued at the latest check, with no completed result available. The quality-gate, engineering-workflow, specialist-worker and specialist-read-tool jobs inspected were queued. No local test run was performed in this audit. Therefore no test pass or release gate is claimed.
+For the exact head above, GitHub Actions reports 17 push workflow runs; 4 were queued and 13 pending at the latest check, with no completed result available. The quality-gate, engineering-workflow, specialist-worker and specialist-read-tool jobs inspected were queued. No local test run was performed in this audit. Therefore no test pass or release gate is claimed.
 
 ## Legacy PR and branch reconciliation
 
@@ -38,6 +38,7 @@ For the exact head above, GitHub Actions reports 17 push workflow runs; all 17 w
 The current `main` branch contains a real but bounded Brain foundation:
 
 - `core/brain_runtime.py` validates and delegates plan creation to a deterministic planner and durable specialist coordinator. It persists plans and advances dependency-ready work; it does not itself execute specialist code.
+- `core/planner.py` now matches planning intent on complete words/phrases rather than arbitrary substrings; regression cases cover false positives such as “latest”, “decode” and “contest”. This improves deterministic routing but does not replace semantic/LLM planning or evaluation.
 - `core/local_brain_application_runtime.py` composes provider selection, hosted specialist activation/health state, local workers and the Brain service with reverse-order resource cleanup.
 - `automation/specialist_catalog.py` routes bounded intent categories to the existing 100 specialist profiles. Profiles are task-routing metadata and do not represent 100 independent model instances.
 - `automation/agent_coordinator.py`, `automation/workflow_store.py` and the worker runtime provide durable task coordination, state transitions and supervised execution boundaries.
