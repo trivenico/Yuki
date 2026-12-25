@@ -9,7 +9,9 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import stat
 from typing import Any
 
 from core.json_file_store import atomic_write_json, file_lock
@@ -43,15 +45,58 @@ class ImprovementProposalStore:
     def __init__(self, path: str | Path):
         self.path = Path(path).expanduser()
 
-    def _load_unlocked(self) -> list[ImprovementProposal]:
+    def _read_store_text(self) -> str | None:
+        """Read one bounded regular file without following POSIX symlinks."""
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            info = self.path.lstat()
         except FileNotFoundError:
-            return []
-        except (OSError, UnicodeError) as exc:
+            return None
+        except OSError as exc:
             raise ImprovementProposalError("proposal_store_unreadable") from exc
-        if len(raw.encode("utf-8")) > _MAX_BYTES:
-            raise ImprovementProposalError("proposal_store_too_large")
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ImprovementProposalError("proposal_store_path_unsafe")
+
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        if os.name == "posix":
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+        else:
+            flags |= getattr(os, "O_BINARY", 0)
+            if self.path.is_symlink():
+                raise ImprovementProposalError("proposal_store_path_unsafe")
+        try:
+            descriptor = os.open(self.path, flags)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise ImprovementProposalError("proposal_store_unreadable") from exc
+        try:
+            opened = os.fstat(descriptor)
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                    or (os.name == "posix" and opened.st_uid != os.getuid())):
+                raise ImprovementProposalError("proposal_store_path_unsafe")
+            if os.name == "posix":
+                os.fchmod(descriptor, 0o600)
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(descriptor, min(65_536, _MAX_BYTES + 1 - total))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > _MAX_BYTES:
+                    raise ImprovementProposalError("proposal_store_too_large")
+                chunks.append(chunk)
+            try:
+                return b"".join(chunks).decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ImprovementProposalError("proposal_store_unreadable") from exc
+        finally:
+            os.close(descriptor)
+
+    def _load_unlocked(self) -> list[ImprovementProposal]:
+        raw = self._read_store_text()
+        if raw is None:
+            return []
         try:
             data = json.loads(raw)
         except (json.JSONDecodeError, RecursionError) as exc:
