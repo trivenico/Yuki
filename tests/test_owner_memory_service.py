@@ -89,7 +89,7 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.service.remember(self.owner, "deployment reliability")
         results = self.service.context_for_owner(
             self.owner.user_id
-        ).context_entries(query="deployment reliability", limit=2)
+        ).context_entries(query="deployment", limit=2)
         self.assertEqual(results[0]["id"], repeated["id"])
 
     def test_lexical_retrieval_supports_unicode_memory(self):
