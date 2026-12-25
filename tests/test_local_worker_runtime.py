@@ -9,6 +9,7 @@ from automation.specialist_catalog import specialist_catalog
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
+from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 
 from automation.local_worker_runtime import (
     LOCAL_OPERATOR_ACTOR,
@@ -26,6 +27,37 @@ class FakeProvider:
 
 
 class LocalWorkerRuntimeTests(unittest.TestCase):
+    def test_worker_uses_shared_hosted_activation_and_health_stores(self):
+        class Manager:
+            def __init__(self):
+                self.provider = FakeProvider()
+            def current_provider(self):
+                return self.provider
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = Manager()
+            hosted = build_hosted_specialist_runtime(
+                directory, provider_manager=manager,
+            )
+            built = build_local_worker_runtime(
+                directory,
+                provider_manager=manager,
+                activation_registry=hosted.activation_registry,
+                agent_health_store=hosted.health_store,
+                provider_health_store=hosted.provider_health_store,
+            )
+            self.assertIs(built.activation_registry, hosted.activation_registry)
+            self.assertIs(built.supervisor.worker.activation_registry, hosted.activation_registry)
+            self.assertIs(built.agent_health_store, hosted.health_store)
+            self.assertIs(built.supervisor.agent_health_store, hosted.health_store)
+            self.assertIs(built.provider_health_store, hosted.provider_health_store)
+            self.assertEqual(
+                set(built.supervisor.worker.handlers),
+                set(hosted.activation_registry.handler_bindings),
+            )
+            self.assertIsNone(hosted.activation_registry.resolve(agent_id="research"))
+            built.close()
+
     def test_factory_wires_optional_approved_activation_registry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
