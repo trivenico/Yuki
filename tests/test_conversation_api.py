@@ -39,7 +39,7 @@ class ConversationAPITests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
-    def request(self, method, path, payload=None, token=None, query=b""):
+    def request(self, method, path, payload=None, token=None, query=b"", extra_headers=None):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             sent = False
@@ -55,6 +55,8 @@ class ConversationAPITests(unittest.TestCase):
             headers = []
             if token:
                 headers.append((b"authorization", f"Bearer {token}".encode()))
+            if extra_headers:
+                headers.extend(extra_headers)
             scope = {
                 "type": "http", "method": method, "path": path,
                 "headers": headers, "query_string": query,
@@ -90,6 +92,14 @@ class ConversationAPITests(unittest.TestCase):
         status, data, _ = self.request("GET", "/v1/providers", token=self.issued.token)
         self.assertEqual(status, 500)
         self.assertEqual(data, {"error": "provider_catalog_unavailable"})
+
+    def test_authenticated_endpoint_rejects_duplicate_authorization_headers(self):
+        status, data, _ = self.request(
+            "GET", "/v1/auth/me", token=self.issued.token,
+            extra_headers=[(b"Authorization", b"Bearer attacker-session")],
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(data, {"error": "authentication_required"})
 
     def test_authenticated_identity_endpoint_returns_role(self):
         status, data, _ = self.request("GET", "/v1/auth/me", token=self.issued.token)
