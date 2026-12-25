@@ -92,6 +92,12 @@ class OAuthDisconnectService:
         except Exception:
             raise OAuthDisconnectError("local_credential_disconnect_failed") from None
 
+        if not disconnected:
+            # A credential existed at the start of this operation. If its
+            # version-fenced delete did not remove that exact row, another
+            # disconnect/refresh/reconnect won the race; never report success.
+            raise OAuthDisconnectError("credential_changed_during_disconnect")
+
         return {
             "provider_id": self._provider_id,
             "account_id": account_id,
