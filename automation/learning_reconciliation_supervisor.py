@@ -1,7 +1,7 @@
 """Explicitly started host supervisor for bounded learning reconciliation.
 
-No thread starts during construction or import. The embedding host must provide
-an owner enumerator and an independent authorization callback.
+No thread starts during construction or import. The embedding host supplies
+trusted owner enumeration and the worker enforces a second owner authorization.
 """
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from time import time
 from typing import Any, Callable, Iterable
 
 from automation.maintenance_lease import MaintenanceLease, SQLiteMaintenanceLeaseStore
-
 from automation.learning_reconciliation import (
     LearningReconciliationWorker,
     LearningReconciliationWorkerError,
@@ -29,8 +28,8 @@ class LearningReconciliationSupervisor:
         worker: LearningReconciliationWorker,
         *,
         owner_source: Callable[[], Iterable[str]],
-        interval_seconds: float = 60.0,
-        max_backoff_seconds: float = 900.0,
+        interval_seconds: float = 300.0,
+        max_backoff_seconds: float = 3600.0,
         batch_size: int = 100,
         thread_factory: Callable[..., Thread] = Thread,
         lease_store: SQLiteMaintenanceLeaseStore | None = None,
@@ -42,23 +41,33 @@ class LearningReconciliationSupervisor:
             raise TypeError("learning_reconciliation_worker_required")
         if not callable(owner_source):
             raise TypeError("owner_source_must_be_callable")
-        if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, (int, float)) or not 1 <= interval_seconds <= 86400:
+        if (isinstance(interval_seconds, bool)
+                or type(interval_seconds) not in (int, float)
+                or not 1 <= interval_seconds <= 86400):
             raise ValueError("interval_seconds_out_of_range")
-        if isinstance(max_backoff_seconds, bool) or not isinstance(max_backoff_seconds, (int, float)) or not interval_seconds <= max_backoff_seconds <= 604800:
+        if (isinstance(max_backoff_seconds, bool)
+                or type(max_backoff_seconds) not in (int, float)
+                or not interval_seconds <= max_backoff_seconds <= 604800):
             raise ValueError("max_backoff_seconds_out_of_range")
         if type(batch_size) is not int or not 1 <= batch_size <= 100:
             raise ValueError("batch_size_out_of_range")
         if not callable(thread_factory):
             raise TypeError("thread_factory_must_be_callable")
-        if lease_store is not None and not isinstance(lease_store, SQLiteMaintenanceLeaseStore):
+        if (lease_store is not None
+                and not isinstance(lease_store, SQLiteMaintenanceLeaseStore)):
             raise TypeError("lease_store_must_be_sqlite_maintenance_lease_store")
-        if not isinstance(lease_name, str) or not lease_name.strip() or len(lease_name) > 120:
+        if (not isinstance(lease_name, str) or not lease_name.strip()
+                or len(lease_name) > 120 or "\x00" in lease_name):
             raise ValueError("lease_name_invalid")
         if lease_store is not None and holder_id is None:
             holder_id = lease_store.new_holder_id()
-        if lease_store is not None and (not isinstance(holder_id, str) or not holder_id):
+        if lease_store is not None and (
+            not isinstance(holder_id, str) or not holder_id
+        ):
             raise ValueError("lease_holder_required")
-        if isinstance(lease_ttl_seconds, bool) or not isinstance(lease_ttl_seconds, (int, float)) or not 5 <= lease_ttl_seconds <= 86400:
+        if (isinstance(lease_ttl_seconds, bool)
+                or type(lease_ttl_seconds) not in (int, float)
+                or not 5 <= lease_ttl_seconds <= 86400):
             raise ValueError("lease_ttl_out_of_range")
         self._lease_store = lease_store
         self._lease_name = lease_name
@@ -109,7 +118,8 @@ class LearningReconciliationSupervisor:
                 if self._lease_store is not None:
                     if self._lease is None:
                         self._lease = self._lease_store.try_acquire(
-                            self._lease_name, self._holder_id, ttl_seconds=self._lease_ttl,
+                            self._lease_name, self._holder_id,
+                            ttl_seconds=self._lease_ttl,
                         )
                     else:
                         self._lease = self._lease_store.renew(
@@ -118,11 +128,12 @@ class LearningReconciliationSupervisor:
                     if self._lease is None:
                         with self._lock:
                             self._lease_contentions += 1
-                            self._last_error_code = "maintenance_lease_held_by_another_process"
+                            self._last_error_code = "maintenance_lease_unavailable"
                         self._stop.wait(self._interval)
                         continue
-                owners = self._owner_source()
-                result = self._worker.run_once(owners, batch_size=self._batch_size)
+                result = self._worker.run_once(
+                    self._owner_source(), batch_size=self._batch_size,
+                )
                 with self._lock:
                     self._runs += 1
                     self._last_success_at = time()
@@ -136,8 +147,6 @@ class LearningReconciliationSupervisor:
                     self._runs += 1
                     self._last_failure_at = time()
                     self._consecutive_failures += 1
-                    # Store a stable category only; exception text may contain
-                    # owner identifiers, SQL fragments, or sensitive context.
                     raw_code = (
                         exc.args[0] if isinstance(exc, LearningReconciliationWorkerError)
                         and exc.args and isinstance(exc.args[0], str)
@@ -165,27 +174,30 @@ class LearningReconciliationSupervisor:
             }
 
     def stop(self, *, timeout_seconds: float = 10.0) -> None:
-        """Request cooperative stop; never close the worker under a live thread."""
-        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 <= timeout_seconds <= 300:
-            raise ValueError("timeout_seconds_out_of_range")
+        """Request cooperative stop; retain lease identity if release needs retry."""
+        if (isinstance(timeout_seconds, bool)
+                or type(timeout_seconds) not in (int, float)
+                or not 0 <= timeout_seconds <= 300):
+            raise ValueError("shutdown_timeout_out_of_range")
         with self._lock:
             thread = self._thread
-            if thread is None:
-                self._closed = True
-                self._worker.close()
-                return
             self._stop.set()
-        thread.join(float(timeout_seconds))
-        if thread.is_alive():
-            raise LearningReconciliationSupervisorError("shutdown_timeout_worker_still_running")
+        if thread is not None:
+            thread.join(float(timeout_seconds))
+            if thread.is_alive():
+                raise LearningReconciliationSupervisorError(
+                    "shutdown_timeout_worker_still_running",
+                )
         with self._lock:
             self._closed = True
             self._worker.close()
             self._thread = None
             lease = self._lease
-            self._lease = None
         if lease is not None and self._lease_store is not None:
             self._lease_store.release(lease)
+            with self._lock:
+                if self._lease == lease:
+                    self._lease = None
 
     def close(self) -> None:
         self.stop()

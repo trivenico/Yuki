@@ -78,7 +78,7 @@ The current `main` already contains substantial portions of several still-open d
 
 - **#1591 — production release evidence gate:** `core/production_release_gate.py`, `docs/PRODUCTION_RELEASE_GATE.md`, `tests/test_production_release_gate.py`, and the `release gate` CLI surface are present on `main`. The gate correctly reports all twelve areas as unverified and returns a blocked result. It is a checklist, not an evidence collector or cryptographic release attestation.
 - **#1593 — intelligence status and ASI research catalog:** `intelligence/status.py`, `intelligence/benchmark_catalog.py`, and the intelligence CLI surface are present on `main`. The catalog is evidence-oriented and unscored; this does not establish AGI/ASI capability.
-- **#1595 — consent-gated preference learning:** `learning/preference_store.py` and preference-service operations are present on `main`. The authenticated `/v1/learning/preferences` API and its tests are not present in the inspected `api/runtime.py` / `api/launcher.py` composition. Treat this PR as a partially recovered integration, not a complete end-to-end feature. The store must remain owner-scoped and consent-gated; preference data is not model training.
+- **#1595 — consent-gated preference learning:** the owner-scoped preference store, consent/service lifecycle, authenticated API (`api/learning.py`), runtime composition (`api/runtime.py`), launcher injection (`api/launcher.py`), CLI controls, local one-shot reconciliation worker, and regression tests are already present on `main`. The remaining useful slice in the divergent draft is an opt-in supervised reconciliation loop and its single-host maintenance lease; its original launcher assumptions must not be imported wholesale into the multi-owner web runtime. Preference feedback is not model training.
 - **#1602 — quality-gate fixture and skill metadata fixes:** the bounded upstream skill metadata parser is present in `core/skill_packs.py`; the PR's full set of test-fixture corrections has not been established as present. Review each remaining test change against current CI failures rather than copying the patch wholesale.
 - **#1606 — broad conversation erasure integration:** still a large, multi-subsystem stack (272 changed paths in the inspected PR file listing). It is not a safe wholesale merge candidate. Its individual account-erasure, OAuth, device-revocation, reservation, and learning changes require file-level dependency and exact-head CI review.
 
@@ -89,3 +89,15 @@ The current `main` already contains substantial portions of several still-open d
 - The open-issue count reported by GitHub is 1,156. This turn did not inspect every issue; no issue was closed or edited.
 - No PRs were created, merged, closed, retargeted, or modified, and no branch was changed or deleted in this follow-up.
 - `main.py` remains a lightweight lazy dispatcher. Runtime composition and feature logic belong in their domain modules; the single entry point should route to supported surfaces without collapsing the application into one file.
+
+
+## Follow-up: opt-in local learning reconciliation supervision — 25 December 2026
+
+Selected the supervisor/lease portion of draft PR #1595 for the local single-owner runtime only:
+
+- `automation/maintenance_lease.py` provides a private SQLite single-host lease with generation fencing and finite clock/TTL validation. It is not a distributed lock or a cross-database transaction fence.
+- `automation/learning_reconciliation_supervisor.py` adds a bounded health-reporting loop with exponential backoff and optional lease coordination. Construction does not start a thread.
+- `automation/local_worker_runtime.py` composes the supervisor for the trusted local operator. The host must explicitly call `start_learning_reconciliation()`; runtime construction and import do not start it. Shutdown joins the reconciliation thread before closing provider-backed worker resources.
+- Hosted multi-owner deployments are intentionally not wired to this local supervisor. They need a trusted multi-tenant maintenance principal/owner enumeration contract and lifecycle ownership appropriate to the hosting platform.
+- This is an opt-in local maintenance loop, not proof of production readiness. It has no distributed lease guarantee, no automatic hosted startup, and no foundation-model training behavior.
+

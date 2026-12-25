@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from time import monotonic, sleep
 from pathlib import Path
 
 from automation.agent_coordinator import SubtaskSpec
@@ -137,6 +138,28 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
             )
             built.close()
             self.assertTrue(built.learning_reconciliation_worker.closed)
+
+    def test_learning_reconciliation_supervisor_is_opt_in_and_stops_before_runtime_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            built = build_local_worker_runtime(directory, FakeProvider())
+            self.assertEqual(
+                built.learning_reconciliation_supervisor.health()["state"],
+                "stopped",
+            )
+            built.start_learning_reconciliation()
+            deadline = monotonic() + 3.0
+            while monotonic() < deadline:
+                if built.learning_reconciliation_supervisor.health()["runs"] >= 1:
+                    break
+                sleep(0.01)
+            self.assertGreaterEqual(
+                built.learning_reconciliation_supervisor.health()["runs"], 1,
+            )
+            built.close()
+            self.assertEqual(
+                built.learning_reconciliation_supervisor.health()["state"],
+                "closed",
+            )
 
     def test_learning_reconciliation_rejects_other_owner(self):
         with tempfile.TemporaryDirectory() as directory:

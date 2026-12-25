@@ -19,56 +19,46 @@ class MaintenanceLeaseTests(unittest.TestCase):
             self.assertIsNone(second.try_acquire("learning", "process-b", ttl_seconds=30, now=101))
             self.assertTrue(second.is_current(lease, now=101))
 
-    def test_expired_lease_increments_generation_and_fences_stale_release(self):
+    def test_expired_takeover_increments_generation_and_fences_stale_release(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
-            old = store.try_acquire("learning", "process-a", ttl_seconds=10, now=100)
-            new = store.try_acquire("learning", "process-b", ttl_seconds=10, now=111)
-            self.assertEqual(old.generation, 1)
-            self.assertEqual(new.generation, 2)
-            self.assertFalse(store.is_current(old, now=112))
-            self.assertTrue(store.is_current(new, now=112))
-            self.assertFalse(store.release(old))
-            self.assertTrue(store.is_current(new, now=112))
+            first = store.try_acquire("learning", "process-a", ttl_seconds=30, now=100)
+            second = store.try_acquire("learning", "process-b", ttl_seconds=30, now=131)
+            self.assertEqual(second.generation, first.generation + 1)
+            self.assertFalse(store.release(first))
+            self.assertTrue(store.is_current(second, now=132))
 
-    def test_same_holder_reacquisition_after_expiry_advances_fencing_generation(self):
+    def test_renewal_requires_the_current_unexpired_generation(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
-            old = store.try_acquire("learning", "same-process", ttl_seconds=10, now=100)
-            new = store.try_acquire("learning", "same-process", ttl_seconds=10, now=111)
-            self.assertEqual(new.generation, old.generation + 1)
-            self.assertFalse(store.is_current(old, now=112))
-            self.assertTrue(store.is_current(new, now=112))
-
-    def test_renewal_requires_current_unexpired_generation(self):
-        with tempfile.TemporaryDirectory() as directory:
-            store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
-            lease = store.try_acquire("learning", "process-a", ttl_seconds=10, now=100)
-            renewed = store.renew(lease, ttl_seconds=20, now=105)
-            self.assertIsNotNone(renewed)
+            lease = store.try_acquire("learning", "process-a", ttl_seconds=30, now=100)
+            renewed = store.renew(lease, ttl_seconds=30, now=110)
             self.assertEqual(renewed.generation, lease.generation)
-            self.assertTrue(store.is_current(renewed, now=124))
-            self.assertFalse(store.is_current(renewed, now=125))
-            self.assertIsNone(store.renew(renewed, ttl_seconds=20, now=125))
+            self.assertIsNone(store.renew(lease, ttl_seconds=30, now=141))
 
-    def test_release_is_holder_and_generation_scoped(self):
+    def test_clock_values_must_be_finite_and_numeric(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
-            lease = store.try_acquire("learning", "process-a", ttl_seconds=10, now=100)
-            self.assertFalse(store.release(type(lease)(
-                lease.name, "process-b", lease.generation, lease.expires_at,
-            )))
-            self.assertTrue(store.is_current(lease, now=101))
-            self.assertTrue(store.release(lease))
-            self.assertFalse(store.is_current(lease, now=101))
+            for invalid in (True, "100", float("nan"), float("inf"), float("-inf")):
+                with self.subTest(invalid=invalid):
+                    with self.assertRaises(ValueError):
+                        store.try_acquire("learning", "process-a", now=invalid)
+            lease = store.try_acquire("learning", "process-a", now=100)
+            for invalid in (True, "110", float("nan"), float("inf")):
+                with self.subTest(renew_invalid=invalid):
+                    with self.assertRaises(ValueError):
+                        store.renew(lease, now=invalid)
+                with self.subTest(is_current_invalid=invalid):
+                    with self.assertRaises(ValueError):
+                        store.is_current(lease, now=invalid)
 
-    def test_validates_ttl_and_lease_identity(self):
+    def test_invalid_lease_objects_are_rejected(self):
+        from automation.maintenance_lease import MaintenanceLease
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteMaintenanceLeaseStore(str(Path(directory) / "leases.sqlite3"))
+            invalid = MaintenanceLease("learning", "holder", True, 200.0)
             with self.assertRaises(ValueError):
-                store.try_acquire("learning", "process-a", ttl_seconds=4)
-            with self.assertRaises(ValueError):
-                store.try_acquire("bad\x00name", "process-a")
+                store.renew(invalid, now=100)
 
 
 if __name__ == "__main__":

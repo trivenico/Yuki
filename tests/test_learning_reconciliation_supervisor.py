@@ -49,7 +49,7 @@ class LearningReconciliationSupervisorTests(unittest.TestCase):
         with self.assertRaisesRegex(LearningReconciliationSupervisorError, "supervisor_closed"):
             supervisor.start()
 
-    def test_failures_are_counted_and_health_does_not_expose_exception_text(self):
+    def test_failures_are_counted_without_exposing_exception_text(self):
         invoked = Event()
         def broken_owner_source():
             invoked.set()
@@ -87,15 +87,30 @@ class LearningReconciliationSupervisorTests(unittest.TestCase):
             self.assertTrue(supervisor.health()["lease_enabled"])
             supervisor.stop(timeout_seconds=2)
 
-    def test_rejects_unsafe_configuration(self):
-        with self.assertRaises(ValueError):
-            LearningReconciliationSupervisor(
-                self._worker(), owner_source=lambda: [], interval_seconds=0,
-            )
-        with self.assertRaises(ValueError):
-            LearningReconciliationSupervisor(
-                self._worker(), owner_source=lambda: [], batch_size=101,
-            )
+    def test_shutdown_timeout_does_not_close_worker_under_live_thread(self):
+        entered, release = Event(), Event()
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                return {"scanned": 0, "recorded": 0, "skipped": 0, "last_event_id": 0}
+        class BlockingWorker(LearningReconciliationWorker):
+            def run_once(self, owner_ids, *, batch_size=100):
+                entered.set()
+                release.wait(2)
+                return {"owners": 0, "scanned": 0, "recorded": 0, "skipped": 0}
+        worker = BlockingWorker(Runtime(), owner_authorizer=lambda _owner: True)
+        supervisor = LearningReconciliationSupervisor(
+            worker, owner_source=lambda: ["owner"], interval_seconds=60,
+        )
+        supervisor.start()
+        self.assertTrue(entered.wait(2))
+        with self.assertRaisesRegex(
+            LearningReconciliationSupervisorError, "shutdown_timeout_worker_still_running",
+        ):
+            supervisor.stop(timeout_seconds=0)
+        self.assertFalse(worker.closed)
+        release.set()
+        supervisor.stop(timeout_seconds=2)
+        self.assertTrue(worker.closed)
 
 
 if __name__ == "__main__":

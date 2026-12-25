@@ -13,6 +13,8 @@ from secrets import token_urlsafe
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.learning_reconciliation import LearningReconciliationWorker
+from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
+from automation.maintenance_lease import SQLiteMaintenanceLeaseStore
 from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator
 from automation.agent_health import AgentHealthStore
 from automation.provider_health import ProviderHealthStore
@@ -50,9 +52,15 @@ class LocalWorkerRuntime:
     provider_health_store: ProviderHealthStore
     activation_registry: AgentActivationRegistry | None
     learning_reconciliation_worker: LearningReconciliationWorker
+    learning_reconciliation_supervisor: LearningReconciliationSupervisor
+
+    def start_learning_reconciliation(self) -> None:
+        """Explicitly start the opt-in local learning maintenance loop."""
+        self.learning_reconciliation_supervisor.start()
 
     def close(self) -> None:
-        """Release provider-backed handler resources owned by this worker runtime."""
+        """Stop learning maintenance before releasing worker-owned providers."""
+        self.learning_reconciliation_supervisor.stop(timeout_seconds=10.0)
         worker = getattr(self.supervisor, "worker", None)
         close = getattr(worker, "close", None)
         if callable(close):
@@ -239,6 +247,19 @@ def build_local_worker_runtime(
         owner_authorizer=lambda candidate: candidate == owner_actor_id,
         max_owners_per_run=1,
     )
+    learning_lease_store = SQLiteMaintenanceLeaseStore(
+        str(root / "maintenance-leases.sqlite3"),
+    )
+    learning_reconciliation_supervisor = LearningReconciliationSupervisor(
+        learning_reconciliation_worker,
+        owner_source=lambda: (owner_actor_id,),
+        interval_seconds=300,
+        max_backoff_seconds=3600,
+        batch_size=100,
+        lease_store=learning_lease_store,
+        lease_name="local-learning-reconciliation",
+        lease_ttl_seconds=900,
+    )
     supervisor = WorkerSupervisor(
         runtime,
         worker,
@@ -258,4 +279,5 @@ def build_local_worker_runtime(
         provider_health_store=provider_health_store,
         activation_registry=activation_registry,
         learning_reconciliation_worker=learning_reconciliation_worker,
+        learning_reconciliation_supervisor=learning_reconciliation_supervisor,
     )
