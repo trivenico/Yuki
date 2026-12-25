@@ -16,6 +16,9 @@ from typing import Any
 from providers.ollama import OllamaProvider
 
 _MAX_RESULT_BYTES = 2_100_000
+_MAX_REQUEST_BYTES = 1_050_000
+_MAX_MESSAGES = 128
+_MAX_TOOLS = 32
 _POLL_INTERVAL_SECONDS = 0.025
 _TERMINATE_GRACE_SECONDS = 0.5
 _KILL_GRACE_SECONDS = 0.5
@@ -74,6 +77,22 @@ def _provider_child(send_connection, config: dict[str, Any], operation: str,
         send_connection.close()
 
 
+def _bounded_json_copy(value: Any) -> Any:
+    """Detach caller data into a bounded JSON-only child-process contract."""
+    try:
+        payload = json.dumps(
+            value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise ValueError("provider_request_must_be_finite_json") from exc
+    if len(payload) > _MAX_REQUEST_BYTES:
+        raise ValueError("provider_request_exceeds_ipc_limit")
+    try:
+        return json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("provider_request_json_invalid") from exc
+
+
 class IsolatedOllamaExecutor:
     """Execute readiness/generation in a killable spawned process.
 
@@ -122,6 +141,21 @@ class IsolatedOllamaExecutor:
                 or deadline_seconds <= 0
                 or deadline_seconds > 180):
             raise ValueError("invalid_provider_deadline")
+        if operation == "generate_chat":
+            if (not isinstance(messages, (list, tuple))
+                    or not 1 <= len(messages) <= _MAX_MESSAGES):
+                raise ValueError("provider_message_count_out_of_range")
+            if not isinstance(tools, (list, tuple)) or len(tools) > _MAX_TOOLS:
+                raise ValueError("provider_tool_count_out_of_range")
+            request = _bounded_json_copy({
+                "messages": list(messages),
+                "tools": list(tools),
+            })
+            messages = request["messages"]
+            tools = request["tools"]
+        else:
+            messages = None
+            tools = None
         config = {
             "base_url": provider.base_url,
             "model": provider.model,

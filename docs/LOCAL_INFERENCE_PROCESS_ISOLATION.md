@@ -12,7 +12,7 @@ database handle, job lease token, or authority to update inference state.
 The parent:
 - owns the authenticated job lease and renews its exact claim token;
 - supervises the child against a monotonic wall-clock deadline and a parent-side cancellation event;
-- accepts only a bounded JSON result over a one-way pipe;
+- validates generation inputs as finite JSON, caps the serialized request at 1.05 MB, and accepts only a bounded JSON result over a one-way pipe;
 - terminates, then kills if necessary, a child that exceeds the deadline or loses its lease;
 - commits output only after the child returns and the lease remains valid.
 
@@ -44,6 +44,7 @@ must treat degraded health as requiring intervention, not as an idle worker.
 
 - Each executor instance serializes its own provider operations.
 - The inference worker also serializes `run_once` per instance.
+- Generation input is detached into a finite JSON-only payload before process creation; message/tool counts and the serialized 1.05 MB request cap are enforced in the parent, avoiding unbounded or arbitrary-object multiprocessing pickle payloads.
 - Provider output/IPC is capped at 2.1 MB and final persisted output remains
   subject to the worker's stricter configured output limit.
 - Only the exact built-in `OllamaProvider` can use the process executor.

@@ -142,6 +142,36 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
             for child in multiprocessing.active_children()
         ))
 
+    def test_generation_request_is_rejected_before_spawn_when_not_json_safe(self):
+        with self.assertRaisesRegex(ValueError, "finite_json"):
+            self.executor.execute(
+                self.provider, "generate_chat", deadline_seconds=1,
+                messages=[{"role": "user", "content": {"not": {"json"}}}],
+                tools=[],
+            )
+
+    def test_oversized_generation_request_is_rejected_before_spawn(self):
+        with self.assertRaisesRegex(ValueError, "ipc_limit"):
+            self.executor.execute(
+                self.provider, "generate_chat", deadline_seconds=1,
+                messages=[{"role": "user", "content": "x" * 1_100_000}],
+                tools=[],
+            )
+
+    def test_generation_request_count_limits_are_checked_before_spawn(self):
+        with self.assertRaisesRegex(ValueError, "message_count"):
+            self.executor.execute(
+                self.provider, "generate_chat", deadline_seconds=1,
+                messages=[{"role": "user", "content": "x"}] * 129,
+                tools=[],
+            )
+        with self.assertRaisesRegex(ValueError, "tool_count"):
+            self.executor.execute(
+                self.provider, "generate_chat", deadline_seconds=1,
+                messages=[{"role": "user", "content": "x"}],
+                tools=[{}] * 33,
+            )
+
     def test_subclasses_are_not_silently_run_outside_the_process_boundary(self):
         class DerivedProvider(OllamaProvider):
             pass
