@@ -92,11 +92,7 @@ def build_provider_application_runtime(
 
     def provider_factory(provider_config, *, environ):
         selected = str(provider_config.get("provider", "openai")).strip().lower()
-        if cloud_authorization_gateway is not None and selected != "hybrid":
-            raise ValueError(
-                "cloud authorization dependencies are only valid for the hybrid provider."
-            )
-        if cloud_authorization_gateway is None:
+        if cloud_authorization_gateway is None or selected != "hybrid":
             return create_provider(provider_config, environ=environ)
         return create_provider(
             provider_config, environ=environ, cloud_authorization_gateway=cloud_authorization_gateway,
