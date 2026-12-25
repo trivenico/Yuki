@@ -407,6 +407,53 @@ class WorkerProcessManagerTests(unittest.TestCase):
         self.assertTrue(prune_done.is_set())
         self.assertFalse(prune.is_alive())
 
+    def test_request_stop_does_not_compare_replaced_host_handle_under_lock(self):
+        join_entered = Event()
+        release_join = Event()
+
+        class BlockingHandle:
+            def is_alive(self):
+                return False
+
+            def join(self, timeout):
+                join_entered.set()
+                release_join.wait(2)
+
+        class HostileEqualityHandle:
+            def is_alive(self):
+                return True
+
+            def join(self, timeout):
+                return None
+
+            def __eq__(self, other):
+                raise AssertionError("host handle equality must not run under manager lock")
+
+        original = BlockingHandle()
+        stop_event = FakeStopEvent()
+        self.manager._handles["research-worker"] = (original, stop_event)
+        result = {}
+        errors = []
+
+        def stop():
+            try:
+                result["value"] = self.manager.request_stop(worker_id="research-worker")
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = Thread(target=stop)
+        thread.start()
+        self.assertTrue(join_entered.wait(1))
+        replacement = (HostileEqualityHandle(), FakeStopEvent())
+        self.manager._handles["research-worker"] = replacement
+        release_join.set()
+        thread.join(2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(result["value"]["status"], "stopped")
+        self.assertIs(self.manager._handles["research-worker"], replacement)
+
     def test_request_stop_retains_worker_when_post_join_health_probe_fails(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         original_handle, stop_event = self.manager._handles["research-worker"]
