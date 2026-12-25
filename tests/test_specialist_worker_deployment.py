@@ -6,6 +6,11 @@ from pathlib import Path
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_health import AgentHealthStore
+from automation.worker_fleet_audit import WorkerFleetAuditStore
+from automation.worker_fleet_observability import (
+    start_worker_fleet_with_report, stop_worker_fleet_with_report,
+    worker_fleet_health_report,
+)
 from automation.specialist_worker_deployment import (
     SpecialistWorkerFleet, WorkerFleetStartupError, build_specialist_worker_deployment,
 )
@@ -197,6 +202,47 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "agent_not_activatable"):
             SpecialistWorkerFleet((first, second)).start_all()
         self.assertEqual(self.adapter.started, [])
+
+
+    def test_lifecycle_reports_capture_start_and_shutdown_outcomes(self):
+        fleet = SpecialistWorkerFleet((
+            self._build_deployment("research-a"),
+            self._build_deployment("research-b"),
+        ))
+        started = start_worker_fleet_with_report(fleet)
+        self.assertEqual(started.outcome, "started")
+        self.assertEqual(started.started_worker_ids, ("research-a", "research-b"))
+        self.assertEqual(worker_fleet_health_report(fleet).status, "running")
+        stopped = stop_worker_fleet_with_report(fleet)
+        self.assertEqual(stopped.outcome, "stopped")
+        self.assertEqual(stopped.stopped_worker_ids, ("research-b", "research-a"))
+        self.assertEqual(worker_fleet_health_report(fleet).status, "stopped")
+        self.assertEqual(stopped.as_dict()["operation"], "stop")
+
+    def test_lifecycle_report_persists_to_hash_chained_audit(self):
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a"),))
+        audit = WorkerFleetAuditStore(str(Path(self.tmp.name) / "fleet-audit.sqlite"))
+        started = start_worker_fleet_with_report(fleet, audit_store=audit)
+        stopped = stop_worker_fleet_with_report(fleet, audit_store=audit)
+        self.assertTrue(started.audit_recorded)
+        self.assertTrue(stopped.audit_recorded)
+        self.assertEqual(audit.verify_integrity()["verified_entries"], 2)
+        self.assertEqual(
+            [event["operation"] for event in audit.list_events()], ["start", "stop"],
+        )
+
+    def test_audit_failure_does_not_repeat_lifecycle_side_effect(self):
+        fleet = SpecialistWorkerFleet((self._build_deployment("research-a"),))
+
+        class BrokenAuditStore:
+            def append(self, **_kwargs):
+                raise OSError("storage unavailable")
+
+        report = start_worker_fleet_with_report(fleet, audit_store=BrokenAuditStore())
+        self.assertFalse(report.audit_recorded)
+        self.assertEqual(report.audit_error_code, "audit_write_failed")
+        self.assertEqual(len(self.adapter.started), 1)
+        self.assertEqual(fleet.health()[0]["status"], "running")
 
 
 if __name__ == "__main__":
