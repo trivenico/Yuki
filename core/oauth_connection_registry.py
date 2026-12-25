@@ -68,8 +68,9 @@ class SQLiteOAuthConnectionRegistry:
         if erasure_fence is not None and (
             not callable(getattr(erasure_fence, "owner_write_guard", None))
             or not callable(getattr(erasure_fence, "owner_read_guard", None))
+            or not callable(getattr(erasure_fence, "owner_cleanup_guard", None))
         ):
-            raise ValueError("erasure_fence must provide owner_read_guard and owner_write_guard")
+            raise ValueError("erasure_fence must provide owner_read_guard, owner_write_guard and owner_cleanup_guard")
         self._erasure_fence = erasure_fence
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -99,6 +100,11 @@ class SQLiteOAuthConnectionRegistry:
         if self._erasure_fence is None:
             return nullcontext()
         return self._erasure_fence.owner_read_guard(owner_id=owner_id)
+
+    def _owner_cleanup_guard(self, owner_id):
+        if self._erasure_fence is None:
+            return nullcontext()
+        return self._erasure_fence.owner_cleanup_guard(owner_id=owner_id)
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -195,17 +201,18 @@ class SQLiteOAuthConnectionRegistry:
     def delete_owner(self, *, owner_id: str) -> int:
         """Delete all local non-secret connection metadata for one owner."""
         owner = self._identifier(owner_id, "owner_id")
-        with self._connection() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                cursor = db.execute(
-                    "DELETE FROM oauth_connections WHERE owner_id=?",
-                    (owner,),
-                )
-                deleted = cursor.rowcount
-                db.execute("COMMIT")
-                return deleted
-            except Exception:
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
+        with self._owner_cleanup_guard(owner):
+            with self._connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    cursor = db.execute(
+                        "DELETE FROM oauth_connections WHERE owner_id=?",
+                        (owner,),
+                    )
+                    deleted = cursor.rowcount
+                    db.execute("COMMIT")
+                    return deleted
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
