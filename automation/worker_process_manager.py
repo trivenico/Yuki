@@ -190,6 +190,7 @@ class WorkerProcessManager:
                 with self._lock:
                     if alive:
                         self._handles[worker_id] = (handle, stop_event)
+                        self._startup_failed.add(worker_id)
                     else:
                         self._handles.pop(worker_id, None)
                         self._startup_failed.discard(worker_id)
