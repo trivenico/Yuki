@@ -361,7 +361,7 @@ class DeviceAgentClient:
             # are sent only in the Authorization header to the validated host.
             if parsed.username is not None or parsed.password is not None:
                 raise ValueError("invalid device endpoint")
-            port = parsed.port  # Force validation of malformed/out-of-range ports.
+            _ = parsed.port  # Force validation of malformed/out-of-range ports.
         except ValueError as exc:
             raise ValueError("invalid device endpoint") from exc
         if (
