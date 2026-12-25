@@ -308,6 +308,58 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
         self.assertEqual(context.process.join_calls, [0])
 
 
+    def test_unreaped_child_preserves_cleanup_error_without_closing_live_process(self):
+        from unittest.mock import patch
+
+        class Connection:
+            def close(self):
+                pass
+
+        class Process:
+            def __init__(self):
+                self.closed = False
+
+            def start(self):
+                return None
+
+            def is_alive(self):
+                return True
+
+            def join(self, _timeout):
+                pass
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        class Context:
+            def __init__(self):
+                self.process = Process()
+
+            def Pipe(self, *, duplex):
+                return Connection(), Connection()
+
+            def Process(self, **_kwargs):
+                return self.process
+
+        context = Context()
+        with patch(
+            "providers.isolated_ollama.multiprocessing.get_context",
+            return_value=context,
+        ):
+            executor = IsolatedOllamaExecutor()
+
+        with self.assertRaisesRegex(ProviderProcessError, "would_not_terminate"):
+            executor.execute(
+                self.provider, "is_available", deadline_seconds=1
+            )
+        self.assertFalse(context.process.closed)
+
     def test_process_cleanup_escalates_from_terminate_to_kill(self):
         class Process:
             def __init__(self):
