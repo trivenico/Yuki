@@ -45,3 +45,15 @@ A closer patch-level review found two additional blockers in the historical PR #
 The current mainline remains safer: hybrid compatibility methods stay local-only, and classified cloud dispatch requires the caller to supply a principal, consent reference and policy revision to the provider authorization path. Do not merge PR #1611 as written. Recover only after redesigning the API to carry a request-scoped authorization context per call, and add tests for principal swapping, cross-owner consent replay, provider switching, prompt/provider digest binding, and denied/expired consent.
 
 This is a source/patch review, not a test run. No code execution, provider dispatch, PR mutation or branch mutation was performed.
+
+
+## Inference recovery stack — exact-head CI review (25 December 2026)
+
+The dependent open draft stack #1084 → #1085 → #1087 → #1088 was rechecked against current main and the recorded exact-head CI comments on #1088.
+
+- #1087 adds reservation-generation fencing to worker claims; it does not implement pre-claim reservation admission or cross-store crash recovery.
+- #1088 adds owner-facing reservation binding and a durable cancellation/recovery saga, but its recorded exact-head Windows/Python 3.11 quality gate failed. Reported failures include `test_owner_cancel_endpoint_releases_bound_reservation`, `test_revocation_between_reserve_and_bind_cannot_leave_orphan_capacity`, and `test_revoked_device_cannot_claim_jobs_and_owner_cannot_revoke_another_device`, alongside reservation heartbeat/watermark and device-agent/reservation errors. The complete unittest traceback was not available in the recorded logs; do not guess the root cause.
+- Despite GitHub reporting the draft PR as mergeable, its 229-commit historical stack is not safe to merge wholesale. Reconcile individual changes against main's encrypted operation journal, revocation saga, reservation generation fences and lock order. Keep the stack ordered; do not merge dependent layers independently.
+- Main intentionally returns `503 reservation_bound_admission_unavailable` before job creation when production reservation enforcement is configured. Do not remove this guard until the host-authorized pre-claim coordinator, stable idempotency, exact reservation-generation binding and cross-store fault-injection suite are implemented and exact-head Windows/Linux CI passes.
+
+This is a review of recorded CI evidence and current source, not a new test run. No PR or branch state was changed.
