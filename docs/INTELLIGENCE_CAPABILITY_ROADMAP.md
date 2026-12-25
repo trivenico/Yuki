@@ -156,3 +156,19 @@ A fresh paginated branch review compared selected capability branches against th
 The current `main.py` remains a lazy dispatcher for terminal, desktop, web and CLI; no domain logic should be moved into it. The provider isolation implementation explicitly does not enforce per-child OS memory limits or fleet-wide process quotas. Issue #562 therefore remains open. Issue #576 remains fail-closed: the authenticated inference create route returns 503 while the owner-authorized, crash-recoverable pre-claim reservation coordinator is missing.
 
 At this review, the exact main-head push had 18 workflow runs, all queued or pending; no exact-head green matrix was observed. This entry records an audit snapshot only and does not certify production readiness.
+
+
+### Worker isolation and historical branch reconciliation — 25 December 2026
+
+Current-main verification confirms two distinct execution boundaries that must not be conflated:
+
+1. `providers/isolated_ollama.py` is a real spawned child boundary for the exact built-in Ollama provider, with parent-owned inference lease/cancellation, monotonic deadline, bounded JSON IPC and terminate/kill cleanup. It is not yet an OS resource sandbox: no per-child RSS/virtual-memory cap or fleet-wide process quota is enforced.
+2. `automation/worker_process_manager.py` is an injected lifecycle contract for specialist workers. Its current adapter receives a nested closure over the supervisor/runtime; this is not a spawn-safe production bootstrap contract. No production claim should be made until this is replaced by a validated serializable worker descriptor, packaged top-level bootstrap and authenticated parent-owned IPC/broker.
+
+Historical worker branch comparisons:
+
+- `feat/posix-worker-host-bootstrap`: 387 commits ahead / 1,583 behind; broad 100+ file diff. Reference only; do not merge wholesale.
+- `feat/supervised-sandbox-worker-process`: 1,023 ahead / 2,263 behind; broad runtime/security diff. Reference only; do not merge wholesale.
+- `feat/wi-6u13d-production-postgres-worker-runtime`: 595 ahead / 1,599 behind; broad PostgreSQL/runtime/security diff. Evaluate only if the current single-host SQLite deployment requirements change; no automatic backend migration.
+
+The current worker isolation issue remains open pending OS-specific resource enforcement, fleet admission, spawn-safe startup, authenticated readiness/IPC, cancellation and crash acceptance across Linux/Windows/macOS, and exact-head CI. The latest observed workflow set for main commit `b896544a7aedf0d6b2b216c73703426c6374097a` was queued; previous-head runs included cancellations. Neither state constitutes passing evidence.
