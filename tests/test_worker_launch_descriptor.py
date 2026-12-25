@@ -90,5 +90,27 @@ class WorkerLaunchDescriptorTests(unittest.TestCase):
             WorkerLaunchDescriptor.from_json(json.dumps(value))
 
 
+    def test_rejects_duplicate_nested_manifest_pin_keys(self):
+        raw = self.descriptor.to_json().replace(
+            '"agent_id":"research"',
+            '"agent_id":"research","agent_id":"attacker"',
+        )
+        with self.assertRaisesRegex(
+            WorkerLaunchDescriptorError, "descriptor_duplicate_key"
+        ):
+            WorkerLaunchDescriptor.from_json(raw)
+
+    def test_rejects_non_standard_json_numeric_constants(self):
+        raw = self.descriptor.to_json().replace(
+            '"startup_timeout_ms":15000',
+            '"startup_timeout_ms":NaN',
+        )
+        with self.assertRaisesRegex(
+            WorkerLaunchDescriptorError, "descriptor_constant_invalid"
+        ):
+            WorkerLaunchDescriptor.from_json(raw)
+
+
+
 if __name__ == "__main__":
     unittest.main()
