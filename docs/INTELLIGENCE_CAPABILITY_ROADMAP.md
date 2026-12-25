@@ -96,6 +96,17 @@ The current repository contains overlapping, stacked and sometimes superseded PR
 
 PR state changes over time. This table is a recovery index, not merge approval. On 25 December 2026, the launcher/Brain lineage #1577 is non-mergeable and far behind main; its compute backend and this roadmap are already present selectively, while its CLI diff removes newer mainline functionality. Do not merge that branch wholesale. Before recovering any other lineage, recheck its current base/head, exact-head CI, reviews, duplicate scope and dependency order.
 
+### Additional branch reconciliation — 25 December 2026
+
+- `feat/skill-worker-fencing` is 29 commits ahead and 2,333 behind current `main`. Its strict manifest validator is already byte-for-byte present on `main`. The branch's useful launch-lease work was selectively recovered: worker identity, lease expiry, monotonically increasing fencing tokens, fenced state transitions, and supervisor-confirmed interrupted-worker reconciliation. The recovered store remains metadata-only; it does not itself launch or sandbox a process. Uncertain work is not automatically replayed.
+- `feat/hybrid-memory-retrieval` is 10 commits ahead and 2,383 behind. Its retriever uses an ACL-filtered candidate query, but its separate collective vault is not integrated with the current owner-erasure lifecycle and documents soft deletion rather than cryptographic erasure. Its cosine implementation also uses overflow-prone intermediate arithmetic. Do not import it wholesale; the current owner-scoped memory adapter and shared compute backend remain the canonical path.
+- `feat/bounded-parallel-specialist-workers` is 3 commits ahead and 2,418 behind, with changes limited to the specialist worker and tests. The current mainline worker has since evolved substantially; compare its concurrency, lease, activation and cancellation invariants before any selective recovery.
+- `phase100-durable-knowledge-indexing` is 196 commits ahead and 2,583 behind and changes dozens of runtime, approval, recovery, and launcher files. It is a capability reference, not a safe merge base.
+- `feat/rust-pcap-guard` is 698 commits ahead and 1,619 behind with a broad unrelated diff. A Rust component should be evaluated and ported independently only if its operational need and platform acceptance are established.
+- Exact branch-name searches found no CUDA, Triton, JAX or Mojo branch candidates. This is not proof that no such code exists in the full history or other refs.
+
+The current skill launch lease store is still not connected to a production OS-isolated worker adapter. Keep that boundary explicit; approval metadata is not a sandbox.
+
 ## Release milestones
 
 ### M1 — dependable local assistant
