@@ -48,7 +48,7 @@ class ImprovementProposalStore:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return []
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             raise ImprovementProposalError("proposal_store_unreadable") from exc
         if len(raw.encode("utf-8")) > _MAX_BYTES:
             raise ImprovementProposalError("proposal_store_too_large")
@@ -89,8 +89,8 @@ class ImprovementProposalStore:
                 or not 0 <= proposal.failure_count <= proposal.sample_count
                 or isinstance(proposal.failure_rate, bool)
                 or not isinstance(proposal.failure_rate, (int, float))
+                or proposal.failure_rate < 0 or proposal.failure_rate > 1
                 or not math.isfinite(proposal.failure_rate)
-                or not 0 <= proposal.failure_rate <= 1
                 or proposal.failure_rate != round(
                     proposal.failure_count / proposal.sample_count, 4
                 )
@@ -100,6 +100,7 @@ class ImprovementProposalStore:
                 or not isinstance(proposal.evidence_digest, str)
                 or len(proposal.evidence_digest) != 64
                 or any(ch not in "0123456789abcdef" for ch in proposal.evidence_digest)
+                or not isinstance(proposal.status, str)
                 or proposal.status not in _STATUSES):
             raise ImprovementProposalError("proposal_record_invalid")
         return proposal
@@ -154,7 +155,7 @@ class ImprovementProposalStore:
     def list_proposals(
         self, *, status: str = "proposed", limit: int = 100,
     ) -> list[ImprovementProposal]:
-        if status not in _STATUSES:
+        if not isinstance(status, str) or status not in _STATUSES:
             raise ImprovementProposalError("proposal_status_invalid")
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ImprovementProposalError("proposal_limit_invalid")
