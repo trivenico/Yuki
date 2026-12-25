@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.device_pairing import DevicePairingService, PairingRateLimited
+from core.device_pairing import DevicePairingError, DevicePairingService, PairingRateLimited
 
 
 def test_pairing_challenge_creation_is_rate_limited_per_owner(tmp_path):
@@ -21,7 +21,7 @@ def test_invalid_pairing_attempts_are_rate_limited_per_source(tmp_path):
     service = DevicePairingService(tmp_path / "pairing.sqlite3")
 
     for _ in range(20):
-        with pytest.raises(Exception):
+        with pytest.raises(DevicePairingError):
             service.pair_device("invalid-code", "worker", rate_limit_key="192.0.2.10")
 
     with pytest.raises(PairingRateLimited):
