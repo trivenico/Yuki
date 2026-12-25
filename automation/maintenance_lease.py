@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing
+from typing import Any
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 
