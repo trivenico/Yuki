@@ -110,6 +110,11 @@ class WorkerProcessManager:
                     or not callable(getattr(ready_event, "wait", None))):
                 raise TypeError("process_ready_event_invalid")
 
+            # Event construction is host-supplied code and may take time or
+            # trigger external state changes. Recheck activation immediately
+            # before handing execution to the process adapter.
+            self.validate_supervisor(supervisor)
+
             def run_worker():
                 def on_health(health):
                     if health.status == "running":
