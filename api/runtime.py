@@ -193,7 +193,7 @@ def build_conversation_runtime(
             registry_fence = oauth_connections.erasure_fence
             if registry_fence is None:
                 raise ValueError("OAuth connection registry must use the shared owner erasure fence")
-            if Path(registry_fence.database_path) != Path(owner_erasure_fence.database_path):
+            if Path(registry_fence.database_path).resolve() != Path(owner_erasure_fence.database_path).resolve():
                 raise ValueError("OAuth connection registry must use the runtime owner erasure fence")
         if prepared_oauth_provider_registry is not None:
             if not isinstance(prepared_oauth_provider_registry, PreparedOAuthProviderRegistry):
