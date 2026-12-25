@@ -105,6 +105,31 @@ class WorkerIPCProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkerIPCError, "message_direction_invalid"):
             self.receiver.decode_and_accept(reflected)
 
+    def test_exact_child_identity_pin_rejects_other_worker_or_instance(self):
+        pinned = WorkerIPCAuthenticator(
+            self.key, direction="child_to_parent",
+            expected_worker_id="worker-01", expected_instance_id="instance-01",
+        )
+        self.assertEqual(pinned.decode_and_accept(self.encode()).worker_id, "worker-01")
+        for values in (
+            {"worker_id": "worker-02", "instance_id": "instance-01"},
+            {"worker_id": "worker-01", "instance_id": "instance-02"},
+        ):
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(
+                    WorkerIPCError, "message_peer_identity_mismatch",
+                ):
+                    pinned.decode_and_accept(self.encode(**values))
+
+    def test_expected_child_identity_must_be_configured_as_a_pair(self):
+        with self.assertRaisesRegex(
+            ValueError, "worker_ipc_expected_identity_incomplete",
+        ):
+            WorkerIPCAuthenticator(
+                self.key, direction="child_to_parent",
+                expected_worker_id="worker-01",
+            )
+
     def test_rejects_wrong_key(self):
         wrong_receiver = WorkerIPCAuthenticator(b"x" * 32, direction="child_to_parent")
         with self.assertRaisesRegex(WorkerIPCError, "message_authentication_failed"):
