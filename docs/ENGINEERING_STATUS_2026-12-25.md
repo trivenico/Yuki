@@ -278,3 +278,47 @@ Reviewed the intelligence, learning, cloud-consent and conversation-erasure inte
 - Decision: do not cherry-pick the adapter or bootstrap. Keep the manager explicitly host-injected and not production-isolated until the spawn-safe boundary described above is implemented and tested with real child processes.
 
 No PR was created, merged, closed, retargeted or otherwise modified. No branch was changed or deleted. No local tests were run during this audit; CI must be checked on the resulting main commit before claiming validation.
+
+
+## Reservation admission follow-up and legacy branch reconciliation — 25 December 2026
+
+Rechecked issue #576, the current encrypted journal/reservation APIs, and reservation-related branches against canonical main.
+
+### Current mainline safety boundary
+
+- `POST /v1/inference/jobs` remains fail-closed with `503 reservation_bound_admission_unavailable` whenever the production reservation service is composed. It does not create an unbound job.
+- `InferenceJobService.claim_next()` only claims queued jobs carrying a reservation ID and positive fencing generation, and validates the exact active reservation under the established pairing/jobs -> reservation-ledger lock order.
+- The encrypted reservation operation journal persists intent/outcome metadata, but `begin_reservation_operation()` currently requires a live worker lease for `reserve`, `bind`, and `renew`; provider outcome recording is likewise bound to the original worker lease hash.
+- This is intentionally incompatible with pre-claim admission. Do not weaken worker claim checks globally or treat an authenticated browser owner as a worker claim.
+- `DeviceResourceReservationService.reserve()` verifies a browser session, then atomically reserves capacity in its separate ledger. Job creation/journal and reservation ledger do not share a transaction.
+
+### Candidate branch audit
+
+Compared these branches directly against current main:
+
+- `feat/wi-6u14-p-dispatch-reservation-recovery`: 766 ahead / 1,678 behind, broad multi-domain API/runtime/agent-coordinator/PostgreSQL/security changes. Not safe to merge wholesale.
+- `fix/wi-6u14-s-cancel-before-reservation-fence`: 785 ahead / 1,678 behind, similarly broad and divergent. Reference only.
+- `feat/inference-job-reservation-binding-20261121`: 60 ahead / 1,703 behind; touches API/runtime, pairing, reservation and job services plus tests. Historical contracts predate the current encrypted journal and fail-closed claim path.
+- `feat/authorized-resource-reservations-v2`: 21 ahead / 2,416 behind; old device/reservation implementation already superseded on main.
+- `fix/recoverable-resource-reservations`: 37 ahead / 2,416 behind; old reservation implementation and tests, not an incremental patch.
+- `feat/reservation-aware-device-scheduling`: 17 ahead / 2,416 behind; old scheduler/device/reservation tree, superseded by current fractional-capacity and reservation foundations.
+
+No branch was merged, rebased, pushed, force-updated or deleted. No PR was created, merged or closed.
+
+### Correct next implementation boundary
+
+Add a dedicated host-authorized queued-job admission coordinator, separate from worker claim/renew authority. It must:
+
+1. Derive owner identity from the authenticated session and independently verify that the exact device is active/online.
+2. Resolve resource requirements from trusted host-side model policy; never trust client-supplied underestimates.
+3. Persist an encrypted reserve intent and stable provider idempotency key before mutating the reservation ledger.
+4. Execute an idempotent reservation operation, persist its exact reservation ID/fencing generation/secret as encrypted outcome, then bind that exact generation to the still-queued job.
+5. Recover crashes after every boundary without guessing provider outcomes or replaying uncertain mutations; compensate late outcomes after cancellation/revocation with exact-fence release.
+6. Preserve lock order (pairing/jobs DB before reservation ledger), owner isolation, encrypted AAD, bounded recovery and no uncertain inference replay.
+7. Add deterministic crash/fault injection and concurrency tests for reserve/bind/cancel/revoke/idempotency/expiry/restart/ambiguous outcomes before removing the HTTP 503.
+
+The current API accepts only model ID, device ID and input text; there is not yet a trusted host-side resource-requirement resolver in this route. Therefore a superficially working coordinator that accepts resource quantities from the client would be unsafe. The admission gate remains closed until both trusted requirements and the saga are implemented.
+
+### Verification status
+
+This was a source/branch audit and documentation update only. No local tests were run. The exact current-main CI matrix must be checked after implementation; queued/pending workflows are not passing evidence.
