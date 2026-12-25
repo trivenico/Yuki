@@ -22,14 +22,24 @@ def _erasure_fenced(mode: str):
         raise ValueError("learning_erasure_guard_mode_invalid")
     def decorate(method):
         @wraps(method)
-        def guarded(self, owner, *args, **kwargs):
+        def guarded(self, *args, **kwargs):
+            if args:
+                owner, method_args = args[0], args[1:]
+                method_kwargs = kwargs
+            else:
+                owner_key = "owner_id" if "owner_id" in kwargs else "owner"
+                if owner_key not in kwargs:
+                    raise TypeError("learning_owner_required")
+                owner = kwargs[owner_key]
+                method_args = ()
+                method_kwargs = {key: value for key, value in kwargs.items() if key != owner_key}
             owner_id = self._owner_id(owner)
             fence = self._erasure_fence
             if fence is None:
-                return method(self, owner_id, *args, **kwargs)
+                return method(self, owner_id, *method_args, **method_kwargs)
             guard_name = {"read": "owner_read_guard", "write": "owner_write_guard", "cleanup": "owner_cleanup_guard"}[mode]
             with getattr(fence, guard_name)(owner_id=owner_id):
-                return method(self, owner_id, *args, **kwargs)
+                return method(self, owner_id, *method_args, **method_kwargs)
         return guarded
     return decorate
 
