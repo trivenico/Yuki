@@ -177,7 +177,8 @@ class StageEvidenceReceiptStore:
                     canonical = self._canonical(payload)
                     now = int(self._clock())
                     valid = (
-                        canonical == row["payload_json"]
+                        isinstance(payload, dict)
+                        and canonical == row["payload_json"]
                         and payload.get("issuer") == self._issuer
                         and payload.get("audience") == self._audience
                         and payload.get("evidence_ref") == evidence_ref

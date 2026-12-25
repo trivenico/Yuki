@@ -3259,7 +3259,7 @@ No local tests were run in this session. The exact-head push workflow query is s
 
 ## Durable cryptographic erasure receipt store — 25 December 2026
 
-**Implementation commit:** pending at documentation authoring time.
+**Implementation commit:** `3d16093e1f067f999372360186828d43381edd9a`.
 
 - Added `core/account_erasure_receipts.py`, a host-injected HMAC-SHA256 receipt store with issuer/audience binding, canonical signed payloads, bounded TTL and claims, key-ID-based verification rotation, private SQLite persistence, and atomic one-time consumption under `BEGIN IMMEDIATE`.
 - Signing keys are never generated or stored by this module. Trusted host composition must supply a key ring with at least 256-bit keys from an external secret manager or OS key store. New receipts use the active key ID; older keys remain verification-only while present in the configured ring.

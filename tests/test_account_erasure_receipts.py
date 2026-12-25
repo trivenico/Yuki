@@ -1,5 +1,6 @@
 """Security tests for durable, signed, single-use erasure receipts."""
 import hashlib
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,27 @@ class StageEvidenceReceiptStoreTests(unittest.TestCase):
             clock=lambda: self.now[0],
         )
         self.assertFalse(no_old_key.verify_and_consume(ref, self.claims))
+
+    def test_old_signing_key_remains_verifiable_during_rotation(self):
+        ref = self.store.issue(self.claims)
+        rotated = StageEvidenceReceiptStore(
+            self.path,
+            keys={"key-v1": b"a" * 32, "key-v2": b"b" * 32},
+            active_key_id="key-v2",
+            issuer="yuki-erasure-host",
+            audience="yuki-account-erasure-ledger",
+            clock=lambda: self.now[0],
+        )
+        self.assertTrue(rotated.verify_and_consume(ref, self.claims))
+
+    def test_malformed_persisted_payload_fails_closed(self):
+        ref = self.store.issue(self.claims)
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "UPDATE stage_evidence_receipts SET payload_json=? WHERE evidence_ref=?",
+                ("[]", ref),
+            )
+        self.assertFalse(self.store.verify_and_consume(ref, self.claims))
 
     def test_configuration_rejects_short_keys_and_unbounded_ttl(self):
         with self.assertRaises(ReceiptConfigurationError):
