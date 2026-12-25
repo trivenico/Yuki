@@ -70,3 +70,15 @@ Until all of these requirements are implemented and verified, keep specialist pr
 Mainline `automation/worker_ipc_protocol.py` now supports optional exact `expected_worker_id` + `expected_instance_id` pinning on an authenticator. A partially supplied identity is rejected; a message for another worker or child instance is rejected before replay state is advanced. Multi-child receivers remain supported, but their host must authorize each returned identity. Added focused tests in `tests/test_worker_ipc_protocol.py` for mismatched worker IDs, mismatched instance IDs and incomplete pin configuration.
 
 Commit: `0c9b7b39228b0e6927c81e85b1e1494bba207b2d`. This strengthens the IPC primitive only: the process manager does not yet instantiate or wire this authenticator into a transport, and there is still no spawn-safe child bootstrap, per-operation authorization broker, OS resource enforcement or fleet admission. Tests were not executed locally; exact-head Actions must be checked before treating them as verified.
+
+
+## Historical worker branch delta check — 25 December 2026
+
+Compared these worker-related branches to the current main parent `ea31be7c1444ef34ee1033a4c75d47ede6760b74`:
+
+- `fix/specialist-worker-cancellation-handling`: 2 commits ahead / 2,555 behind, limited to `automation/specialist_worker.py` and its tests. Main already contains the cancellation race handling plus stronger heartbeat-loss, shutdown-event, and final compare-and-swap checks; the old branch is superseded and should not be merged.
+- `feat/approval-broker-worker-integration`: 115 ahead / 2,470 behind with a broad multi-domain diff. It contains potentially useful historical broker/evaluation/memory code, but cannot be merged wholesale; reconcile individual contracts against current task approvals, capability gateway and owner authorization.
+- `feat/specialist-worker-readiness-handshake`: 368 ahead / 1,716 behind with a broad API, workflow, scheduler and worker diff. It does not constitute a safe isolated readiness implementation; the current mainline still requires the exact-child authenticated protocol to be wired into a spawn bootstrap.
+- `feat/worker-runtime-firewall-binding`: 913 ahead / 2,396 behind with a very broad runtime, OAuth, tool, network and API diff. It is reference-only until each firewall and tool-policy change is independently reviewed against current request-bound authorization.
+
+No branch was merged, changed or deleted. These comparisons reinforce the file-by-file recovery approach rather than branch merges.
