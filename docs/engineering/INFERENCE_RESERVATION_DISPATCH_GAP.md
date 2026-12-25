@@ -1,23 +1,23 @@
 # Inference reservation dispatch integration gap
 
-**Status:** dispatch must remain gated until the reservation lifecycle is integrated end to end.
+**Status:** production inference admission remains fail-closed until the queued-job reservation lifecycle is completed and recovered end to end.
 
-**Reviewed against:** `main` at `33cec14f58bd9d7418472e0a532052492644e27e` (24 December 2026).
+**Reviewed against:** `main` at `adad41fe352913e6f8ba79d6b836f3452a6d1782` (25 December 2026).
 
 ## Verified current composition
 
-- `api/launcher.py` creates a shared `DevicePairingService`, encrypted `InferenceJobService`, `DeviceResourceReservationService`, and `DeviceAgentService`.
-- The launcher injects the reservation service into `DeviceAgentService`, but it does not inject it into `InferenceJobService` or a reservation-aware inference dispatch coordinator.
-- `api/runtime.py` validates that pairing and inference jobs share the same pairing service, then mounts `AuthenticatedInferenceAPI`. It does not accept a reservation coordinator.
-- `api/inference.py` currently handles `POST /v1/inference/claim` and `POST /v1/inference/worker/jobs/claim` by calling `InferenceJobService.claim_next(device_token)` directly.
-- `core/inference_jobs.py` atomically authenticates the paired device and claims a queued job in the pairing/jobs database. It also has an encrypted reservation-operation intent/outcome journal, but the basic claim/renew/complete methods do not validate or mutate a matching reservation-ledger generation.
-- `automation/local_inference_worker.py` renews the exact job lease. It has no reservation lease adapter and cannot prove that the associated capacity reservation remains active.
+- `api/launcher.py` constructs the shared pairing, encrypted inference-job, resource-reservation, and device-agent services. The reservation service is injected into both the inference-job and device-agent services; the device agent also receives the exact inference-job service for same-database revocation fencing.
+- `api/runtime.py` validates shared service identity before mounting the authenticated inference API.
+- `InferenceJobService.claim_next()` only selects reservation-bound queued jobs when a reservation service is configured, then validates the exact active reservation generation through the reservation ledger before committing the worker claim.
+- `InferenceJobService.bind_reservation()` can bind an already-created queued job to an active reservation, but it is not yet a complete owner-authorized admission coordinator: it does not itself establish a durable reserve intent, invoke an idempotent provider reservation, and recover every uncertain cross-store outcome.
+- `begin_reservation_operation()` currently requires a live worker claim for `reserve`, `bind`, and `renew`. That requirement conflicts with the safe queued-job sequence in which capacity must be reserved and bound before a worker can claim the job.
+- `POST /v1/inference/jobs` therefore returns `503 reservation_bound_admission_unavailable` when the production reservation service is configured, before creating a job. This is the current fail-closed guard.
 
 ## Security and reliability consequence
 
-A paired device can currently obtain a job claim through the HTTP worker-claim route without the claim being fenced by a matching resource reservation. The reservation ledger and inference job store are separate SQLite databases, so a cross-database atomic commit must not be assumed.
+The worker-claim path is reservation-fenced for jobs that already carry a reservation ID and fencing token. The remaining blocker is the admission/scheduling path that safely creates and binds that reservation before claim. The reservation ledger and inference-job store are separate SQLite databases, so a cross-database atomic commit must not be assumed.
 
-This means the presence of reservation tables, operation journals, device heartbeat, or capacity outbox recovery does **not** establish reservation-backed dispatch. The launcher composition is incomplete for that guarantee.
+The presence of reservation tables, operation journals, worker heartbeat, same-database device-revocation fencing, or capacity outbox recovery does **not** establish a complete production admission lifecycle.
 
 ## Required integration before enabling reservation-backed dispatch
 
