@@ -105,6 +105,12 @@ class WorkerLaunchDescriptorTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_json_invalid"):
             WorkerLaunchDescriptor.from_bytes(encoded)
 
+
+    def test_rejects_pathologically_nested_json_without_leaking_recursion_error(self):
+        encoded = b"[" * 2000 + b"0" + b"]" * 2000
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_json_invalid"):
+            WorkerLaunchDescriptor.from_bytes(encoded)
+
     def test_outbound_descriptor_enforces_wire_size_limit(self):
         specialist_ids = tuple(f"specialist-{index:02d}-" + "x" * 110 for index in range(64))
         manifest_digests = tuple(
