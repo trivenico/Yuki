@@ -235,3 +235,18 @@ This closes one composition hole: an authenticated runtime can no longer mount O
 Scope limitation: the standard `api/launcher.py` currently does not instantiate/mount OAuth connection APIs or an OAuth credential vault. The generic runtime accepts host-provided OAuth dependencies. This check validates the registry's fence database, but does not introspect provider-specific authorization/disconnect services to prove every underlying credential vault uses the same fence. Production OAuth provider composition and vault lifecycle therefore remain separate acceptance items. Remote revocation, durable journal/recovery, post-tombstone cleanup and all-store erasure are still outstanding.
 
 No local test execution was available. Exact-head GitHub Actions status must be checked after the final documentation commit; no test pass is claimed.
+
+
+## Local Brain learning erasure-fence composition — 25 December 2026
+
+Main commits:
+- `0ce27d8d110bf0e7c8b32ae5f1b32e580e865d5c` — inject a durable owner-erasure fence into local specialist worker learning.
+- `5273a62e321201636708440ce3679d5a65668d78` — compose the same workspace fence through the Local Brain application runtime.
+- `680e79242910bb785c0a6e7f24ead5556eeaae23` — test tombstone-denied local learning reads/writes and post-tombstone cleanup.
+- `b90c666a7d68999073198d87f4eb7513f6fcf619` — assert the Local Brain builder passes the shared fence to its worker runtime.
+
+The local worker factory now creates `owner-erasure.sqlite3` under its workspace when no fence is supplied, and accepts a host-supplied fence when one already exists. `build_local_brain_application_runtime` composes and passes the workspace fence into the worker. Thus local task outcome learning, direct consent reads and cleanup use the same tombstone serialization contract as the local runtime's other stores when they share the configured workspace.
+
+Scope limitation: this fences the local worker's learning service; it does not establish that every local/desktop workflow store, specialist audit store, backups, exports, or other process-owned data stores participate in account erasure. The authenticated host must continue to supply a verified owner identity; prompts and workspace files are not identity sources. This is not complete account-wide erasure.
+
+Exact `main` head at implementation: `b90c666a7d68999073198d87f4eb7513f6fcf619`. Exact-head Actions were queued/pending with no completed result at the time checked; combined status had no reported statuses. No local tests were executed and no CI pass is claimed.
