@@ -60,7 +60,7 @@ class WorkerIPCAuthenticator:
     ) -> None:
         if not isinstance(key, bytes) or len(key) < _MIN_KEY_BYTES:
             raise ValueError("worker_ipc_key_too_short")
-        if direction not in _DIRECTIONS:
+        if not isinstance(direction, str) or direction not in _DIRECTIONS:
             raise ValueError("worker_ipc_direction_invalid")
         if type(max_instances) is not int or not 1 <= max_instances <= 65_536:
             raise ValueError("worker_ipc_max_instances_out_of_range")
@@ -124,7 +124,8 @@ class WorkerIPCAuthenticator:
         mac = value["mac"]
         _validate_identity(worker_id, instance_id)
         _validate_sequence(sequence)
-        if direction not in _DIRECTIONS or direction != self._direction:
+        if (not isinstance(direction, str) or direction not in _DIRECTIONS
+                or direction != self._direction):
             raise WorkerIPCError("message_direction_invalid")
         _validate_operation(operation)
         _validate_payload(payload)
