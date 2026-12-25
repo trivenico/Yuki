@@ -62,3 +62,45 @@ No calendar date is committed. A realistic usable-MVP date depends on the target
 Commits and files are implementation evidence, not proof of runtime readiness. Do not mark a gate complete until its tests and acceptance checks pass on the release commit. On 20 November 2026, commit `e3fb7e3085dfe86893d2b8adb484707bd966a9af` passed the full 13-job quality workflow on its second attempt: Python 3.11 unit/quality checks on Windows, Linux and macOS; installed CLI checks on Python 3.10/3.11/3.12 across all three operating systems; and the Ubuntu Qt offscreen smoke test. The first Windows Python 3.11 attempt reported a SQLite `database disk image is malformed` error in the evaluation timeout test; the rerun passed without a code change. The cause is therefore unconfirmed and remains a watch item rather than a resolved defect. The native desktop packaging workflow also completed unsigned bundle builds for Windows, macOS and Linux and its release-build provenance attestation job. These are unsigned developer bundles, not production installers. Local tests were not executed through the GitHub connector workflow.
 
 For commit `161fa8d962f2415cfc0c88337162845bac589fc4`, the full Python 3.11 unit-test jobs on macOS and Windows are still running; the Ubuntu unit-test step was cancelled by the runner without a reported test assertion failure. All nine installed-CLI matrix jobs and the Ubuntu Qt offscreen smoke test passed. The workflow's full-suite timeout was raised from 20 to 45 minutes to reduce premature cancellations. The matching desktop packaging workflow completed unsigned bundle builds for Linux, macOS and Windows, and its provenance-attestation job succeeded. The resulting bundles are CI artifacts for developer evaluation, not signed production installers. The quality workflow is not green yet, and its Ubuntu full-suite job must be rerun after the workflow reaches a terminal state. No release gate is marked complete on the basis of this partial run.
+
+
+## Engineering checkpoint — 25 December 2026
+
+This checkpoint supersedes the dated snapshot above for current engineering blockers. It does not revise the earlier estimated completion percentages because no new reproducible, test-derived scoring exercise was performed.
+
+### Canonical entry point and runtime composition
+
+- The current `main.py` is a lightweight lazy dispatcher for the guarded terminal, CLI, desktop launcher, and web/API launcher. Keep domain logic and service composition in their packages; do not turn `main.py` into a monolithic module.
+- The default branch remains the integration target. No side branch was merged or copied wholesale in this checkpoint.
+- A query for push-triggered Actions runs on the inspected mainline commit `71ee5a520758764ede34b784c9585abbe44169a0` returned no runs. This is not evidence of passing CI; verify the exact release commit's required checks before release.
+
+### Current hard release blockers
+
+1. **Specialist process isolation:** the specialist process manager still passes a nested closure over live runtime state to its injected adapter. Its fake-adapter tests do not prove OS process isolation or spawn compatibility. The bounded launch descriptor, IPC envelope primitives, and provider-specific spawned Ollama executor are useful foundations, but there is not yet a complete specialist child bootstrap, trusted profile reconstruction, parent-owned authorization/result broker, authenticated readiness transport, or OS-enforced per-child/fleet resource limits. Keep specialist process deployment disabled until Windows and Linux spawn tests and the complete host lifecycle pass.
+2. **Inference admission:** reservation-bound claims, exact reservation-generation checks, encrypted operation journaling, cancellation release intents, and revocation reconciliation are present. The owner-authorized queued-job reserve/bind coordinator and crash-safe cross-store recovery are not complete. The production create route must remain fail-closed with `503 reservation_bound_admission_unavailable` until the coordinator and fault-injection acceptance suite exist.
+3. **Desktop distribution:** the packaging workflow produces unsigned developer bundles. Issue #367 still requires tested Windows installer and portable artifacts, a documented Linux distribution artifact, architecture coverage, frozen-app smoke tests, and release gating. Do not describe unsigned CI bundles as production installers.
+4. **Windows local-data security:** issue #269 remains open. POSIX SQLite permission enforcement exists, but the Windows DACL/parent-directory and handle-lifetime guarantees remain incomplete. Do not claim equivalent Windows private-file protection until it is implemented and tested on Windows.
+5. **Owner-controlled learning and memory:** consent, owner-scoped state, and structured learning foundations exist. End-to-end integration across all conversation surfaces, deletion/retention/restore proofs, and a verified offline evaluation loop remain release work. Everyday use may improve retrieval and preferences with explicit consent; it does not silently train or rewrite foundation-model weights.
+
+### Historical branch reconciliation
+
+The following worker branches were compared with `main` and are substantially divergent:
+
+| Branch | Ahead of main | Behind main | Decision |
+|---|---:|---:|---|
+| `feat/posix-worker-host-bootstrap` | 387 | 1,853 | Do not merge wholesale; POSIX/fork assumptions are not a portable spawn implementation. |
+| `feat/specialist-worker-readiness-handshake` | 368 | 1,853 | Recover only independently reviewed contracts after adapting to current APIs. |
+| `feat/worker-fleet-operational-reports` | 391 | 1,853 | Do not merge wholesale; inspect individual reports/audit capabilities against current mainline. |
+
+These are targeted worker-branch comparisons, not a complete audit of every repository branch. The broader open-PR backlog contains overlapping runtime, memory, learning, dependency, and security integrations. Review each against current mainline and its tests; a GitHub `mergeable` flag alone is not acceptance evidence.
+
+### AGI/ASI research boundary
+
+AGI and ASI remain research ambitions, not implemented or verified product capabilities. Track reasoning, adaptation, memory retrieval, latency/resource use, decision quality, problem-solving success, creativity, human benefit, robustness, and oversight as separate reproducible measures. Do not collapse them into an AGI/ASI claim or let benchmark gains grant permissions. Add CUDA, Triton, Rust, JAX, C++, Mojo/MAX, or TypeScript only where profiling and product requirements justify the added build and maintenance burden.
+
+### Verification discipline
+
+- No local test suite was run for this documentation checkpoint.
+- The exact-head Actions lookup above returned no push runs; no passing CI result is claimed.
+- Do not close the release gates or advertise production readiness until supported-platform acceptance and security checks pass on the exact release commit.
+- No PR was created, merged, closed, or retargeted, and no branch was rewritten or deleted for this checkpoint.
