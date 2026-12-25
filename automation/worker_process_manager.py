@@ -66,6 +66,7 @@ class WorkerProcessManager:
         self.readiness_timeout_seconds = float(readiness_timeout_seconds)
         self.readiness_poll_seconds = float(readiness_poll_seconds)
         self._handles: dict[str, tuple[object, object]] = {}
+        self._starting: set[str] = set()
         self._startup_failed: set[str] = set()
         self._lock = RLock()
 
@@ -87,9 +88,18 @@ class WorkerProcessManager:
         self._validate_supervisor(supervisor)
         if supervisor.worker.worker_id != worker_id:
             raise ValueError("worker_id_mismatch")
+
+        # Reserve the identity under the lock, but never hold the manager-wide
+        # lock while waiting for process startup/readiness. Other workers and
+        # health snapshots must remain responsive during a slow bootstrap.
         with self._lock:
-            if worker_id in self._handles:
+            if worker_id in self._handles or worker_id in self._starting:
                 raise ValueError("worker_already_managed")
+            self._starting.add(worker_id)
+
+        handle = None
+        stop_event = None
+        try:
             stop_event = self.process_adapter.create_stop_event()
             ready_event = self.process_adapter.create_ready_event()
             if (not callable(getattr(stop_event, "set", None))
@@ -118,6 +128,10 @@ class WorkerProcessManager:
                 if callable(join):
                     join(self.join_timeout_seconds)
                 raise TypeError("process_handle_invalid")
+
+            with self._lock:
+                self._handles[worker_id] = (handle, stop_event)
+
             try:
                 process_started = bool(handle.is_alive())
             except Exception:
@@ -128,11 +142,9 @@ class WorkerProcessManager:
                     pass
                 raise RuntimeError("worker_process_start_check_failed") from None
             if not process_started:
-                try:
-                    handle.join(0)
-                except Exception:
-                    pass
+                handle.join(0)
                 raise RuntimeError("worker_process_failed_to_start")
+
             deadline = monotonic() + self.readiness_timeout_seconds
             while True:
                 remaining = deadline - monotonic()
@@ -140,23 +152,58 @@ class WorkerProcessManager:
                     if not handle.is_alive():
                         handle.join(0)
                         raise RuntimeError("worker_process_exited_during_startup")
-                    self._handles[worker_id] = (handle, stop_event)
-                    return self.snapshot(worker_id=worker_id)
+                    with self._lock:
+                        self._starting.discard(worker_id)
+                        self._startup_failed.discard(worker_id)
+                        return self.snapshot(worker_id=worker_id)
                 if not handle.is_alive():
                     handle.join(0)
                     raise RuntimeError("worker_process_exited_before_ready")
                 if monotonic() >= deadline:
                     stop_event.set()
                     handle.join(self.join_timeout_seconds)
-                    if handle.is_alive():
-                        self._handles[worker_id] = (handle, stop_event)
-                        self._startup_failed.add(worker_id)
+                    alive = bool(handle.is_alive())
+                    with self._lock:
+                        self._starting.discard(worker_id)
+                        if alive:
+                            self._startup_failed.add(worker_id)
+                        else:
+                            self._handles.pop(worker_id, None)
                     raise TimeoutError("worker_readiness_timeout")
+        except Exception:
+            # Keep a handle only when a child may still be alive: operators
+            # must retain the ability to retry cooperative shutdown.
+            with self._lock:
+                self._starting.discard(worker_id)
+                managed = self._handles.get(worker_id)
+            if handle is not None and stop_event is not None:
+                try:
+                    alive = bool(handle.is_alive())
+                except Exception:
+                    alive = True
+                if alive:
+                    try:
+                        stop_event.set()
+                        handle.join(self.join_timeout_seconds)
+                        alive = bool(handle.is_alive())
+                    except Exception:
+                        alive = True
+                with self._lock:
+                    if alive:
+                        self._handles[worker_id] = (handle, stop_event)
+                        if isinstance(_, type(None)):
+                            pass
+                    else:
+                        self._handles.pop(worker_id, None)
+                        self._startup_failed.discard(worker_id)
+            raise
 
     def request_stop(self, *, worker_id: str) -> dict:
         if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
             raise ValueError("worker_id_invalid")
         with self._lock:
+            if worker_id in self._starting:
+                raise RuntimeError("worker_start_in_progress")
             managed = self._handles.get(worker_id)
             if managed is None:
                 raise KeyError("worker_not_managed")
@@ -178,6 +225,8 @@ class WorkerProcessManager:
             if worker_id is not None:
                 if not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
                     raise ValueError("worker_id_invalid")
+                if worker_id in self._starting:
+                    return {"worker_id": worker_id, "status": "starting"}
                 managed = self._handles.get(worker_id)
                 if managed is None:
                     return {"worker_id": worker_id, "status": "not_managed"}
@@ -186,13 +235,19 @@ class WorkerProcessManager:
                     "worker_id": worker_id,
                     "status": ("starting_failed_stopping" if worker_id in self._startup_failed else "running" if handle.is_alive() else "exited"),
                 }
-            return tuple(
+            snapshots = [
+                {"worker_id": key, "status": "starting"}
+                for key in sorted(self._starting)
+            ]
+            snapshots.extend(
                 {
                     "worker_id": key,
                     "status": ("starting_failed_stopping" if key in self._startup_failed else "running" if handle.is_alive() else "exited"),
                 }
                 for key, (handle, _stop_event) in sorted(self._handles.items())
+                if key not in self._starting
             )
+            return tuple(snapshots)
 
     def prune_exited(self) -> tuple[str, ...]:
         """Forget exited handles only; never restart or replay their work."""
@@ -200,7 +255,7 @@ class WorkerProcessManager:
             exited = tuple(
                 worker_id
                 for worker_id, (handle, _event) in self._handles.items()
-                if not handle.is_alive()
+                if worker_id not in self._starting and not handle.is_alive()
             )
             for worker_id in exited:
                 del self._handles[worker_id]
