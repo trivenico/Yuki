@@ -1,33 +1,35 @@
 # Yuki engineering status — 25 December 2026
 
-This checkpoint records repository facts and release blockers verified against GitHub on 25 December 2026. It is an engineering snapshot, not a claim that Yuki is production-ready.
+This checkpoint records repository facts and release blockers re-verified against GitHub on 25 December 2026. It is an engineering snapshot, not a claim that Yuki is production-ready.
 
 ## Canonical source of truth
 
 - Repository: `trivenico/Yuki`
 - Canonical branch: `main`
-- Verified head at the time of this checkpoint: `9f0468b8ae6e0d33725681d263d7def2d1b0c046`
-- Entry point: `main.py`, intentionally a lightweight dispatcher. Runtime composition belongs in domain/application modules.
-- No PR was created, merged, closed, retargeted or modified during this audit. No side branch was modified.
+- Verified head: `4c15da2cc7348a8587f167c0da20151b33055420`
+- Entry point: `main.py`, intentionally a lightweight dispatcher. Runtime composition stays in domain/application modules; this preserves import safety and keeps business logic out of the entrypoint.
+- This audit did not create, merge, close, retarget or modify any PR, and did not modify any side branch.
 
 ## Current implementation facts
 
 - The 100 bounded specialist profiles are already integrated on `main` in `automation/specialist_catalog.py`; the read-only `agents catalog list` command is present in `yuki_cli.py`. These are task-routing profiles sharing bounded execution families, not 100 continuously running model instances.
 - Worker lifecycle, readiness reporting, an optional authenticated operator API, bounded audit records and lifecycle reports exist. The operator API remains opt-in and is not a general task-execution endpoint.
 - The worker process manager still passes a nested `run_worker` closure that captures live supervisor/runtime objects to a host-injected adapter. The current process-manager tests use a thread-backed fake adapter. They do not prove spawn-safe child reconstruction, authenticated IPC, OS resource limits or sandbox isolation. Do not advertise this as production process isolation.
-- `main.py` dispatches terminal, desktop, web and CLI surfaces lazily; it does not own business logic.
+- `main.py` dispatches terminal, desktop, web and CLI surfaces lazily; it does not own business logic. Making it a monolithic application module would increase import-time coupling and weaken the modular architecture.
 
 ## CI evidence
 
-For the exact head above, GitHub Actions reported 17 push workflow runs: 13 queued and 4 pending. No completed result was available at the audit time. No local test run was performed in this audit. Therefore no test pass or release gate is claimed.
+For the exact head above, GitHub Actions reports 17 push workflow runs: 16 queued and 1 pending, with no completed result available at this check. The quality-gate, engineering-workflow, specialist-worker and specialist-read-tool jobs inspected were queued. No local test run was performed in this audit. Therefore no test pass or release gate is claimed.
 
 ## Legacy PR and branch reconciliation
 
-- Draft PR #1492 proposes the 100-profile catalog, but that catalog and its read-only CLI surface are already on `main`. Its branch `agents/100-specialist-catalog` is 112 commits ahead and 1,564 behind `main`, and its base is an older Brain runtime branch. Do not merge it wholesale or duplicate its catalog.
-- The host-worker integration branch `integration/host-worker-process-manager` is 423 commits ahead and 1,564 behind `main`; its diff spans runtime composition, APIs, skills, knowledge storage, CLI and tests. Do not merge it wholesale. Review and recover isolated contracts only after comparison with current-main behavior and executable tests.
-- PR #1613 changes the OpenAI Python dependency from the 1.x line to 3.x. The optional image/vision integration dynamically imports the SDK and uses the Images API; retain the compatibility gate until supported-version tests cover the actual API calls.
+- Draft PR #1492 proposes the 100-profile catalog, but that catalog and its read-only CLI surface are already on `main`. Its branch is substantially divergent; do not merge it wholesale or duplicate its catalog.
+- PRs #1550–#1555 form a stacked specialist authority, read-tool, audit, console and hosted-control-plane lineage. They remain open and based on one another; they must be reviewed as capability slices against current `main`, not merged as independent snapshots.
+- PR #1555's hosted-control-plane head is 514 commits ahead and 1,565 behind `main`. PR #1578's provider-health/desktop-specialist integration head is 543 commits ahead and 1,565 behind `main`. Their diffs span application runtime, APIs, specialist activation/catalog, provider health, audit, knowledge search, desktop/CLI composition and tests. They contain potentially valuable capabilities, but their scale and divergence make wholesale merging unsafe. Recover only isolated features after current-main contract comparison and targeted CI.
+- The first two pages of branch search already expose a large backlog of architecture, Brain, security, knowledge, provider, UI and annotation branches. A branch's existence or commit count is not evidence that its code is current, safe, or absent from `main`; continue inventorying by capability and compare before any integration.
+- PR #1613 changes the OpenAI Python dependency from the 1.x line to 3.x. Optional image/vision integration dynamically imports the SDK and uses the Images API; retain the compatibility gate until supported-version tests cover the actual API calls.
 - PR #1612 changes the Playwright dependency. Validate browser automation and packaging on supported Python/OS combinations before adopting it.
-- Other open work involving cloud-consent, account erasure, OAuth, Knowledge Core and application-runtime composition remains subject to current-main contract and security review. An open PR or a large diff is not proof that its capability is safe to integrate.
+- No branch was fast-forwarded or merged during this audit.
 
 ## Production blockers that remain release-gated
 
