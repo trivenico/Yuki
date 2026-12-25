@@ -207,6 +207,21 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1")
 
 
+    def test_owner_erasure_cleanup_can_delete_credentials_after_tombstone(self):
+        from core.owner_erasure_fence import OwnerErasureFence
+        self.store(owner="owner-a", account="acct-1")
+        fence = OwnerErasureFence(str(Path(self.tmp.name) / "cleanup-erasure.sqlite3"))
+        fenced = SQLiteOAuthCredentialVault(
+            self.path, cipher=self.cipher, hmac_key=b"h" * 32,
+            clock=lambda: 1000, erasure_fence=fence,
+        )
+        fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
+        self.assertEqual(fenced.delete_owner(owner_id="owner-a"), 1)
+        with fenced._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM oauth_credentials WHERE owner_id='owner-a'"
+            ).fetchone()[0], 0)
+
     def test_shared_owner_erasure_tombstone_blocks_new_credentials(self):
         from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
         fence = OwnerErasureFence(str(Path(self.tmp.name) / "owner-erasure.sqlite3"))
