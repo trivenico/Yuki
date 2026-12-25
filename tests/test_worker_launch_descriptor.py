@@ -90,6 +90,34 @@ class WorkerLaunchDescriptorTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "non_finite_json_number"):
             WorkerLaunchDescriptor.from_bytes(encoded)
 
+
+    def test_rejects_integer_tokens_exceeding_python_json_conversion_limit(self):
+        encoded = (
+            b'{"protocol_version":' + b"9" * 5000 +
+            b',"worker_id":"research-worker",'
+            b'"instance_id":"child-instance-01",'
+            b'"runtime_profile_id":"trusted-runtime",'
+            b'"resource_profile_id":"bounded-profile",'
+            b'"specialist_ids":["research"],'
+            b'"manifest_digests":{"research":"' + b"a" * 64 + b'"},'
+            b'"startup_timeout_ms":15000}'
+        )
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_json_invalid"):
+            WorkerLaunchDescriptor.from_bytes(encoded)
+
+    def test_outbound_descriptor_enforces_wire_size_limit(self):
+        specialist_ids = tuple(f"specialist-{index:02d}-" + "x" * 110 for index in range(64))
+        manifest_digests = tuple(
+            (specialist_id, f"{index:064x}")
+            for index, specialist_id in enumerate(specialist_ids)
+        )
+        descriptor = self.descriptor(
+            specialist_ids=specialist_ids,
+            manifest_digests=manifest_digests,
+        )
+        with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_too_large"):
+            descriptor.to_bytes()
+
     def test_descriptor_does_not_accept_non_bytes_input(self):
         with self.assertRaisesRegex(WorkerLaunchDescriptorError, "descriptor_type_invalid"):
             WorkerLaunchDescriptor.from_bytes("{}")

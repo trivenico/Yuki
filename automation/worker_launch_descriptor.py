@@ -139,7 +139,7 @@ class WorkerLaunchDescriptor:
             )
         except WorkerLaunchDescriptorError:
             raise
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             raise WorkerLaunchDescriptorError("descriptor_json_invalid") from None
 
         if not isinstance(payload, dict) or frozenset(payload) != _FIELDS:

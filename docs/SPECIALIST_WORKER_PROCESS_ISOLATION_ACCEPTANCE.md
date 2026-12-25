@@ -22,7 +22,7 @@ Other historical worker branches are substantially divergent and combine worker 
 Added `automation/worker_launch_descriptor.py` and focused tests in `tests/test_worker_launch_descriptor.py`.
 
 - Defines a frozen, versioned descriptor with validated worker/instance IDs, trusted runtime/resource profile IDs, bounded specialist IDs, exact SHA-256 manifest pins and a bounded startup deadline.
-- Uses canonical bounded JSON; rejects duplicate JSON keys, unknown fields, unsupported versions, malformed identities, duplicate specialists, mismatched manifest pins, invalid digests, non-finite JSON constants and oversized payloads.
+- Uses canonical bounded JSON; rejects duplicate JSON keys, unknown fields, unsupported versions, malformed identities, duplicate specialists, mismatched manifest pins, invalid digests, non-finite JSON constants, oversized payloads and integer tokens that exceed Python JSON conversion limits.
 - The descriptor deliberately excludes arbitrary module/import paths, Python callables, shell commands, environment assignments, database handles/paths, credentials, task payloads and worker claim/lease tokens.
 - Exposes a deterministic SHA-256 digest suitable for binding a future authenticated readiness handshake.
 - This is a data-contract primitive only. It is not yet consumed by a spawn target or process manager; it does not reconstruct runtime dependencies, provide IPC transport/authorization, apply OS resource limits or establish process isolation. Production worker startup remains fail-closed.
