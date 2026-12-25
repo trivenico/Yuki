@@ -48,8 +48,9 @@ class ExperienceStore:
             return
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ExperienceStoreError("experience store must be a regular single-link file")
-        if os.name == "posix":
-            os.chmod(self.path, 0o600)
+        # Do not change permissions through the pathname here: the directory
+        # entry could be swapped after lstat(). _read_store_text() applies the
+        # owner-only mode to the already-open, fstat-validated descriptor.
 
     def _read_store_text(self) -> str | None:
         """Read one opened object and validate it before consuming bytes."""
