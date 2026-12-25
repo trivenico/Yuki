@@ -1,2 +1,0 @@
-# Optional YouTube captions. Caption availability depends on video and API/library support.
-youtube-transcript-api>=1.2.4,<2.0
