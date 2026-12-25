@@ -201,3 +201,21 @@ Branch inventory is still incomplete: targeted branch searches were performed fo
 - PR #1608's OAuth runtime composition patch imports `core.oauth_erasure_service.OAuthErasureService`, which is not present on main. It is stacked on the broad PR #1598 account-erasure lifecycle. Main currently has owner-scoped encrypted OAuth vault/connection adapters and an owner-initiated disconnect service, but that disconnect operation is not an account-wide erasure coordinator. The PR's runtime wiring was not ported without its missing service contract and durable journal dependency.
 - Other targeted branch comparisons (memory intelligence/hybrid retrieval, evaluation integration, first-party model registry, local inference supervisor, learning, and owner-scoped provider defaults) were divergent by hundreds to thousands of commits behind. Their changes were not merged wholesale. Recover individual contracts only after dependency and current-main test review.
 - Five pages of branch search results (up to 500 branch entries) were inspected; inventory remains partial. No branch was deleted, rewritten, or merged. No PR was created, closed, merged, or retargeted.
+
+
+
+## OAuth owner-erasure read fence — 25 December 2026
+
+Main commits:
+- `f706e9a7a2dcd4d0ba6582b44c86547ae5a3d8d7` — fence encrypted credential retrieval and account listing.
+- `b56a3f4997c6f32122e5f802d075ed7cb50aedaa` — add credential read/list tombstone regression coverage.
+- `1acb89941e0e60f65d1b196488c254166a724cdb` — fence OAuth connection metadata reads.
+- `119cf9a79b0c6fa3bc4713fa3033af21fcea238c` — add connection registry read/list tombstone regression coverage.
+
+The shared `OwnerErasureFence.owner_read_guard` now wraps `SQLiteOAuthCredentialVault.get/list_accounts` and `SQLiteOAuthConnectionRegistry.get/list_for_owner`. Constructor validation requires both read and write guard contracts when a fence is supplied. This prevents normal token/connection retrieval after the owner tombstone commits while preserving owner isolation.
+
+Important limitation: these adapters still have optional fence injection for backwards compatibility, and the production OAuth runtime composition has not yet been proven to inject the same fence into every vault and registry instance. The owner-wide cleanup path also needs a deliberately scoped post-tombstone revocation/cleanup capability; do not weaken ordinary reads or the shared fence to make cleanup work. Remote provider revocation, durable outcome journaling, restart recovery, key deletion and cross-store completion remain open.
+
+Targeted historical OAuth branches remain deeply divergent: `privacy/oauth-local-erasure-adapters-clean` is 1,376 ahead / 1,442 behind; `fix/host-owned-oauth-erasure-composition-dec19` is 1,876 ahead / 1,442 behind; `security/oauth-lifecycle-hardening` is 220 ahead / 1,516 behind. No wholesale merge was attempted.
+
+Exact-head Actions lookup for `119cf9a79b0c6fa3bc4713fa3033af21fcea238c` returned zero runs. No local tests were executed; no pass is claimed. This is a focused read-boundary hardening, not a complete OAuth or account-erasure lifecycle.
