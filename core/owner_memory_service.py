@@ -184,6 +184,12 @@ class OwnerMemoryService:
         service = self
 
         class LazyOwnerMemoryContext:
+            @property
+            def context_enabled(self) -> bool:
+                """Expose live consent state to the shared conversation context builder."""
+                with service._owner_guard(owner_id, "read"):
+                    return service.consent.is_enabled(owner_id)
+
             def context_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
                 if not service.consent.is_enabled(owner_id):
                     return []
