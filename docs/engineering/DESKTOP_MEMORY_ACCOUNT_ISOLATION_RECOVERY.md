@@ -49,3 +49,15 @@ This document records an integration blocker and a recovery plan. It does not cl
 ## Current implementation boundary
 
 Portable account-memory key export/import is deliberately blocked in `ui/desktop/controller.py` until the encrypted archive envelope and restore path are updated to authenticate the account namespace. The regular profile backup may preserve encrypted account ciphertext, but it does not make that memory portable to a different keyring. Do not enable memory-key export/import or claim cross-device memory restore until that work and its tests are integrated.
+
+
+## Reconciliation against current main — 25 December 2026
+
+The earlier note above saying portable account-memory key export/import is blocked is stale. Reinspection of the current `main` files confirms that the account-bound backup path has since been implemented:
+
+- `ui/desktop/controller.py` derives the account namespace from the live authenticated session identity. It requires explicit `include_memory_key=True` when account ciphertext exists, refuses legacy profile-wide memory, and passes the authenticated actor ID to the backup service.
+- Restore requires explicit `import_memory_key=True` and passes the live session actor ID; it does not accept an actor ID from the archive or UI.
+- `ui/desktop/backup.py` wraps the account memory key inside the encrypted archive using a domain-separated key and authenticated metadata. The account namespace is verified against the authenticated actor before key installation. A wrong-actor restore is rejected before publication.
+- The current `tests/test_desktop_backup.py` includes account-bound backup/restore, wrong-actor rejection, keyring non-mutation on rejected restore, and keyring rollback/publication-failure coverage. The current `tests/test_desktop_memory.py` covers same-profile account separation, cross-account read/delete isolation, stale-facade invalidation, and legacy-key non-inheritance.
+
+This corrects the historical implementation-boundary paragraph above; it does not close issue #1072. Remaining acceptance gates are exact-head CI on Linux, macOS and Windows; independent review of the account identity and keyring rollback boundaries; fresh-install and upgrade/legacy-profile migration checks; and end-to-end restore/lifecycle verification on each supported OS. The branch for PR #1073 remains highly divergent (129 commits ahead / 1,697 behind at this comparison) and must not be merged wholesale. No PR or issue state was changed and no local tests were run in this audit.
