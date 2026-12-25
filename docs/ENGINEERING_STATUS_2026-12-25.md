@@ -208,3 +208,14 @@ Implementation gate before a production adapter:
 5. Prove resource limits and fleet admission on each supported deployment OS; add crash/ambiguous-outcome tests that prohibit automatic replay.
 
 The existing provider-specific spawn executor remains a useful pattern but is not the specialist runtime. No production adapter was added in this pass because the missing parent broker and child runtime reconstruction are security boundaries, not safe to approximate with a partial implementation. No local tests were run. No PR or branch was modified.
+
+
+## Local inference worker branch reconciliation — 25 December 2026
+
+Re-reviewed `feat/local-inference-worker-v2` against canonical `main` and the still-open issue #562.
+
+- GitHub reports the historical branch as 7 commits ahead / 2,387 behind `main`, with five changed files. The branch is a highly divergent snapshot and is not a safe merge candidate.
+- Its `LocalInferenceWorker` invokes provider readiness and generation inline, without the current mainline spawned provider executor, lease-heartbeat thread, cancellation signal, or deadline enforcement. Its tests use provider subclasses directly.
+- Current `main` already contains the stronger implementation: exact built-in Ollama provider enforcement for production, a fresh `spawn` child per provider operation, bounded JSON IPC, parent-owned claim/lease state, monotonic deadlines, lease renewal, cancellation, and refusal to commit late results. The old branch's basic pull-worker pattern is already superseded by current mainline code; no cherry-pick is warranted.
+- Issue #562 remains open. Its remaining acceptance gates are OS-enforced per-child memory/resource limits, fleet-wide process admission quotas, exact-head cross-platform Actions results, process-start/crash/stale-claim/repeated-lifecycle validation, and verified trusted composition of every production local-inference entrypoint. Bounded IPC and a killable child are not equivalent to a complete resource sandbox.
+- Decision: preserve current mainline inference controls; do not merge the old branch or relax the issue's release gates. No PR or branch was modified, and no local tests were run during this audit.
