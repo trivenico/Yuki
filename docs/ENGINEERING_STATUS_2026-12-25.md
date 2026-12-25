@@ -95,3 +95,14 @@ Reviewed and updated canonical `main` through commit `5273eb5080fceb12e2bd76de73
 - Existing API and desktop conversation memory paths remain separately composed; this change does not claim universal cross-device identity synchronization.
 - No old branch was merged. The inspected Brain/memory branches are heavily divergent from current main (roughly 1,570 commits behind); their useful concepts are already represented by mainline modules or require individual patch adaptation. No PR or branch state was changed, and no PR was created.
 - CI for the exact latest code commit was still 15 queued and 2 pending runs at inspection time, with no completed combined status. Local tests were not run in this session. This change is not represented as CI-verified or production-ready.
+
+
+## Follow-up checkpoint — conversation memory revocation fence
+
+- Follow-up code commit: `fb8afd07f695fba2537d988ef9114187160316a7`.
+- `core/owner_memory_service.py` now exposes a context-lifecycle guard that holds the owner's private lifecycle lock and shared erasure read fence across a model turn.
+- `core/conversation_service.py` resolves memory after request ownership/version/replay checks, then rechecks consent while holding that guard through model dispatch. A turn that acquired consent may finish before revocation; revocation/erasure waits for the turn, and later turns cannot dispatch the stale context.
+- `tests/test_owner_memory_service.py` adds a concurrency regression test proving consent revocation waits for an active context guard.
+- The authenticated API and local CLI already inject the same owner-scoped memory adapter through `ConversationApplicationRuntime`; this change hardens that shared boundary rather than introducing another memory backend.
+- CI for the code commit was queued/pending at the time of this checkpoint; no completed passing workflow result or local test execution is claimed.
+- Brain memory branches were re-compared against current `main`: `brain/memory-context-provenance-integrity` (64 ahead / 1,579 behind), `brain/consent-gated-memory-conversation-integration` (5 ahead / 1,579 behind), and `brain/owner-memory-context-backend` (68 ahead / 1,579 behind). Their divergent snapshots were not merged; only independently validated changes should be recovered.
