@@ -60,6 +60,42 @@ class LocalCliRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(initialized, [])
 
+    def test_runtime_injects_owner_scoped_memory_context_service(self):
+        from core.owner_memory_service import OwnerMemoryService
+
+        class MemoryService:
+            def __init__(self):
+                self.owners = []
+
+            def context_for_owner(self, owner_id):
+                self.owners.append(owner_id)
+                return object()
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = FakeProvider()
+            service = MemoryService()
+            runtime = build_local_conversation_runtime(
+                {"workspace": directory},
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "chat.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                memory_service_factory=lambda config, owner_id: service,
+            )
+            try:
+                self.assertEqual(service.owners, [])
+                conversation = runtime.conversations.create(owner_id=runtime.owner_id)
+                runtime.conversations.reply(
+                    owner_id=runtime.owner_id,
+                    conversation_id=conversation["conversation_id"],
+                    user_text="A memory-free default turn",
+                    request_id="memory-context-wiring",
+                    expected_version=conversation["version"],
+                    tools=[],
+                )
+                self.assertEqual(service.owners, [runtime.owner_id])
+            finally:
+                runtime.close()
+
     def test_runtime_uses_guarded_agent_loop_and_persists_conversation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
