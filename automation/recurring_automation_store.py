@@ -153,6 +153,27 @@ class RecurringAutomationStore:
                     SELECT RAISE(ABORT, 'recurring occurrence owner is immutable');
                 END
             """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS recurring_occurrence_owner_matches_schedule
+                BEFORE INSERT ON recurring_occurrences
+                WHEN NOT EXISTS (
+                    SELECT 1 FROM recurring_schedules
+                    WHERE schedule_id=NEW.schedule_id AND owner_id=NEW.owner_id
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'recurring occurrence owner does not match schedule');
+                END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS recurring_occurrence_schedule_binding_immutable
+                BEFORE UPDATE OF schedule_id, owner_id, scheduled_for ON recurring_occurrences
+                WHEN OLD.schedule_id IS NOT NEW.schedule_id
+                  OR OLD.owner_id IS NOT NEW.owner_id
+                  OR OLD.scheduled_for IS NOT NEW.scheduled_for
+                BEGIN
+                    SELECT RAISE(ABORT, 'recurring occurrence identity is immutable');
+                END
+            """)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

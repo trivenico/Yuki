@@ -90,6 +90,40 @@ class RecurringAutomationStoreTests(unittest.TestCase):
         self.assertEqual(len({item.occurrence_id for item in results}), 3)
         self.assertEqual(len(self.store.list_pending_occurrences(owner_id="alice")), 3)
 
+    def test_database_rejects_occurrence_owner_mismatch(self):
+        schedule = self.store.create(
+            owner_id="alice", name="Daily review", rule=self.rule,
+            now=datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
+        )
+        with self.assertRaisesRegex(Exception, "owner does not match schedule"):
+            with self.store._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""
+                    INSERT INTO recurring_occurrences (
+                        occurrence_id, schedule_id, owner_id, scheduled_for,
+                        state, created_at
+                    ) VALUES (?, ?, ?, ?, 'pending', ?)
+                """, (
+                    "forged-occurrence", schedule.schedule_id, "bob",
+                    "2026-01-01T09:00:00+00:00", "2026-01-01T08:00:00+00:00",
+                ))
+
+    def test_occurrence_identity_cannot_be_rebound(self):
+        schedule = self.store.create(
+            owner_id="alice", name="Daily review", rule=self.rule,
+            now=datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
+        )
+        occurrence = self.store.materialize_due(
+            owner_id="alice", now=datetime(2026, 1, 1, 10, tzinfo=timezone.utc),
+        )[0]
+        with self.assertRaisesRegex(Exception, "identity is immutable"):
+            with self.store._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "UPDATE recurring_occurrences SET scheduled_for=? WHERE occurrence_id=?",
+                    ("2026-01-02T09:00:00+00:00", occurrence.occurrence_id),
+                )
+
     def test_mark_enqueued_is_idempotent_and_owner_bound(self):
         self.store.create(
             owner_id="alice", name="Daily review", rule=self.rule,
