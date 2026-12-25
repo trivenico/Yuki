@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 import json
 import re
 
@@ -85,19 +86,8 @@ class AuthenticatedOAuthConnectionAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
 
     async def _user(self, scope):
-        # ASGI permits repeated header fields. Never collapse Authorization
-        # values into a dict: doing so silently chooses one credential and
-        # makes ambiguous requests dependent on header ordering.
-        authorization_values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-            and isinstance(value, bytes)
-        ]
-        if len(authorization_values) != 1:
-            return None
-        raw = authorization_values[0].decode("latin-1")
-        scheme, separator, token = raw.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not 20 <= len(token) <= 256:
+        token = bearer_token_from_scope(scope, min_length=20)
+        if token is None:
             return None
         return await asyncio.to_thread(self.auth.resolve_session, token)
 

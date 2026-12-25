@@ -7,6 +7,7 @@ No request-supplied owner IDs or tool schemas are trusted.
 from __future__ import annotations
 
 import asyncio
+from core.http_auth import bearer_token_from_scope
 import json
 import re
 import queue
@@ -410,18 +411,8 @@ class YukiConversationAPI:
                 pass
 
     async def _principal(self, scope):
-        # ASGI preserves repeated header fields. Reject ambiguous credentials
-        # instead of silently selecting whichever Authorization value wins.
-        authorization_values = [
-            value for key, value in scope.get("headers", [])
-            if isinstance(key, bytes) and key.lower() == b"authorization"
-            and isinstance(value, bytes)
-        ]
-        if len(authorization_values) != 1:
-            return None, None
-        authorization = authorization_values[0].decode("latin-1")
-        scheme, separator, token = authorization.partition(" ")
-        if not separator or scheme.lower() != "bearer" or not 20 <= len(token) <= 256:
+        token = bearer_token_from_scope(scope, min_length=20)
+        if token is None:
             return None, None
         user = await asyncio.to_thread(self.auth.resolve_session, token)
         return user, token if user is not None else None
