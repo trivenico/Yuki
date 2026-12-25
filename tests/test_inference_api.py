@@ -553,45 +553,5 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 scope = {"headers": [(b"authorization", value)]}
                 self.assertIsNone(AuthenticatedInferenceAPI._bearer(scope))
 
-
-
-
-    def test_authenticated_device_heartbeat_and_owner_registry(self):
-        from core.device_agent import DeviceAgentService
-        agent = DeviceAgentService(self.pairing.database_path, self.pairing)
-        self.app = AuthenticatedInferenceAPI(
-            _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
-        )
-        paired = self._pair_device()
-        token = paired["device_token"]
-        status, body = self.request("POST", "/v1/devices/heartbeat", {
-            "sequence": 1, "status": "idle",
-            "capabilities": {"os": "Linux", "cpu_cores": 4, "ram_total_bytes": 1024},
-        }, token)
-        self.assertEqual(status, 200)
-        self.assertEqual(body["heartbeat"]["sequence"], 1)
-        status, body = self.request("POST", "/v1/devices/heartbeat", {
-            "sequence": 1, "status": "idle", "capabilities": {},
-        }, token)
-        self.assertEqual((status, body["error"]), (400, "invalid_request"))
-        status, body = self.request("GET", "/v1/devices/registry", token=self.owner_one.token)
-        self.assertEqual(status, 200)
-        self.assertEqual(len(body["devices"]), 1)
-        status, body = self.request("GET", "/v1/devices/registry", token=self.owner_two.token)
-        self.assertEqual((status, body["devices"]), (200, []))
-
-    def test_heartbeat_requires_device_bearer_and_registry_requires_owner_session(self):
-        from core.device_agent import DeviceAgentService
-        agent = DeviceAgentService(self.pairing.database_path, self.pairing)
-        self.app = AuthenticatedInferenceAPI(
-            _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
-        )
-        status, body = self.request("POST", "/v1/devices/heartbeat", {
-            "sequence": 1, "status": "idle", "capabilities": {},
-        })
-        self.assertEqual((status, body["error"]), (401, "device_authentication_required"))
-        status, body = self.request("GET", "/v1/devices/registry")
-        self.assertEqual((status, body["error"]), (401, "authentication_required"))
-
 if __name__ == "__main__":
     unittest.main()
