@@ -127,3 +127,9 @@ A focused threaded regression verifies that a health snapshot remains responsive
 
 The exact-head CI must be checked on the resulting main commit. No local test execution or green CI result is claimed. The production adapter, OS resource enforcement, sanitized child environment, secret boundary, real-process integration tests, and crash recovery remain outstanding.
 
+## Worker readiness test fidelity follow-up — 25 December 2026
+
+The worker-process manager regression adapter now starts the supplied worker target in a real test thread for the normal-ready path. This exercises the actual `WorkerSupervisor.run_forever(on_health=...)` callback; readiness is no longer pre-signalled by the fake adapter before the target runs. The non-ready path remains a controlled fake process state for timeout/lock-responsiveness tests.
+
+This improves unit-test fidelity for the readiness callback but is not a real OS child-process integration test and does not validate spawn semantics, environment sanitization, secret isolation, resource limits, or process crash behavior. A production process adapter remains a separate deployment deliverable.
+
