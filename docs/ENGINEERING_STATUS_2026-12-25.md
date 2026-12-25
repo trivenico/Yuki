@@ -434,3 +434,14 @@ No PR or branch state was changed. This was a targeted branch comparison, not a 
 - The current specialist worker manager still passes a nested closure over a live supervisor/runtime to its injected process adapter. That is not a spawn-safe production bootstrap contract by itself; the current tests use thread/fake adapters and do not prove OS-process isolation. No real spawn adapter or production resource-isolation claim is made.
 - Exact code commit: `3b20920a4a83e2796a54e0cd4b143f3f5bef7b4c`. CI and exact-head workflow status must be checked separately; no local tests were run in this connector-only session.
 - No PR or branch state was changed, no PR was created, and no branch was merged or deleted.
+
+
+## Worker branch and CI recheck — 25 December 2026 (main code commit `3b20920a4a83e2796a54e0cd4b143f3f5bef7b4c`)
+
+- Compared `feat/posix-worker-host-bootstrap` (387 ahead / 1,685 behind), `feat/worker-process-startup-verification` (364 ahead / 1,685 behind), and `feat/specialist-worker-readiness-handshake` (368 ahead / 1,685 behind) against the pre-change mainline. Their aggregate diffs contain hundreds of unrelated API, workflow, runtime and authorization changes. No wholesale merge or cherry-pick is safe from this comparison.
+- Compared `feat/supervised-sandbox-worker-process` (1,023 ahead / 2,365 behind). Its broad API, sandbox, OAuth, task-runtime and worker changes are also not a safe wholesale merge candidate.
+- The branch search is paginated (100 returned with continuation cursor); it is not an exhaustive branch inventory.
+- PR #1579 remains open/draft and unmerged, based on `ui/specialist-manifest-governance`; its allowlist portion remains unported pending authoritative config-to-runtime wiring. The narrow fresh-approval invariant was ported directly to main without changing PR state. PR #1492 also remains open/draft and unmerged; the 100 specialist catalog is already on main.
+- Push workflows for code commit `3b20920a4a83e2796a54e0cd4b143f3f5bef7b4c`: 2 queued, 4 in progress, and 11 cancelled at inspection time; no completed successful run was observed. Combined commit status contained no entries. The subsequent documentation commit `a62a52818823e97e7b2b097f412083e281c3a696` had no workflow runs returned.
+- No local tests were run. Do not treat queued/in-progress/cancelled workflows as passing evidence.
+- No PR or branch state was changed.
