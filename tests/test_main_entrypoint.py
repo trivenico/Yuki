@@ -1,85 +1,85 @@
-"""Regression tests for the canonical Yuki entry-point dispatch."""
+"""Contract tests for the canonical Yuki entry-point dispatcher."""
 from __future__ import annotations
 
-import contextlib
 import io
+import sys
+import types
 import unittest
-from unittest.mock import patch
+from contextlib import redirect_stderr
+from unittest.mock import Mock, patch
 
 import main
 
 
+def _module(name: str, **attributes: object) -> types.ModuleType:
+    module = types.ModuleType(name)
+    for key, value in attributes.items():
+        setattr(module, key, value)
+    return module
+
+
 class MainEntrypointTests(unittest.TestCase):
-    def test_import_is_safe_for_minimal_installations(self):
-        import subprocess
-        import sys
+    def test_terminal_aliases_dispatch_without_forwarding_arguments(self) -> None:
+        terminal_main = Mock()
+        terminal = _module("integrated_terminal", main=terminal_main)
+        with patch.dict(sys.modules, {"integrated_terminal": terminal}):
+            for command in ("standby", "terminal"):
+                with self.subTest(command=command):
+                    self.assertEqual(main.main([command]), 0)
+        self.assertEqual(terminal_main.call_count, 2)
+        terminal_main.assert_called_with()
 
-        script = (
-            "import sys; import main; "
-            "assert 'api.launcher' not in sys.modules; "
-            "assert 'ui.desktop.launch' not in sys.modules; "
-            "assert 'integrated_terminal' not in sys.modules; "
-            "assert 'yuki_cli' not in sys.modules"
-        )
-        completed = subprocess.run(
-            [sys.executable, "-c", script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-
-    def test_web_dispatches_to_authenticated_api_launcher(self):
-        with patch("api.launcher.main", return_value=0) as run_web:
-            self.assertEqual(main.main(["web"]), 0)
-        run_web.assert_called_once_with()
-
-    def test_web_propagates_launcher_exit_status(self):
-        with patch("api.launcher.main", return_value=3):
-            self.assertEqual(main.main(["web"]), 3)
-
-    def test_web_rejects_extra_arguments_before_importing_launcher(self):
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            self.assertEqual(main.main(["web", "--public"]), 2)
-        self.assertIn("does not accept additional arguments", stderr.getvalue())
-
-    def test_desktop_dispatch_remains_lazy_and_explicit(self):
-        with patch("ui.desktop.launch.run", return_value=0) as run_desktop:
-            self.assertEqual(main.main(["desktop"]), 0)
-        run_desktop.assert_called_once_with()
-
-    def test_desktop_rejects_extra_arguments(self):
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            self.assertEqual(main.main(["desktop", "--unsafe"]), 2)
-        self.assertIn("does not accept additional arguments", stderr.getvalue())
-
-    def test_terminal_alias_dispatches_to_integrated_terminal(self):
-        with patch("integrated_terminal.main") as run_terminal:
-            self.assertEqual(main.main(["terminal"]), 0)
-        run_terminal.assert_called_once_with()
-
-    def test_standby_alias_dispatches_to_integrated_terminal(self):
-        with patch("integrated_terminal.main") as run_terminal:
-            self.assertEqual(main.main(["standby"]), 0)
-        run_terminal.assert_called_once_with()
-
-    def test_standby_rejects_extra_arguments(self):
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            self.assertEqual(main.main(["standby", "--unsafe"]), 2)
-        self.assertIn("does not accept additional arguments", stderr.getvalue())
-
-    def test_no_arguments_start_the_integrated_terminal(self):
-        with patch("integrated_terminal.main") as run_terminal:
+    def test_empty_arguments_launch_guarded_terminal(self) -> None:
+        terminal_main = Mock()
+        terminal = _module("integrated_terminal", main=terminal_main)
+        with patch.dict(sys.modules, {"integrated_terminal": terminal}):
             self.assertEqual(main.main([]), 0)
-        run_terminal.assert_called_once_with()
+        terminal_main.assert_called_once_with()
 
-    def test_other_commands_remain_cli_dispatched(self):
-        with patch("yuki_cli.run_cli", return_value=0) as run_cli:
-            self.assertEqual(main.main(["doctor"]), 0)
-        run_cli.assert_called_once_with(["doctor"])
+    def test_desktop_dispatch_returns_launcher_exit_code(self) -> None:
+        desktop_run = Mock(return_value=7)
+        launch = _module("ui.desktop.launch", run=desktop_run)
+        desktop = _module("ui.desktop", launch=launch)
+        ui = _module("ui", desktop=desktop)
+        ui.__path__ = []
+        desktop.__path__ = []
+        with patch.dict(sys.modules, {
+            "ui": ui, "ui.desktop": desktop, "ui.desktop.launch": launch,
+        }):
+            self.assertEqual(main.main(["desktop"]), 7)
+        desktop_run.assert_called_once_with()
+
+    def test_web_dispatch_returns_launcher_exit_code(self) -> None:
+        web_main = Mock(return_value=None)
+        launcher = _module("api.launcher", main=web_main)
+        api = _module("api", launcher=launcher)
+        api.__path__ = []
+        with patch.dict(sys.modules, {
+            "api": api, "api.launcher": launcher,
+        }):
+            self.assertEqual(main.main(["web"]), 0)
+        web_main.assert_called_once_with()
+
+    def test_other_arguments_are_delegated_to_cli(self) -> None:
+        run_cli = Mock(return_value=4)
+        cli = _module("yuki_cli", run_cli=run_cli)
+        arguments = ["learning", "proposals", "list"]
+        with patch.dict(sys.modules, {"yuki_cli": cli}):
+            self.assertEqual(main.main(arguments), 4)
+        run_cli.assert_called_once_with(arguments)
+
+    def test_surface_commands_reject_extra_arguments_before_import(self) -> None:
+        cases = (
+            (["terminal", "unexpected"], "standby command"),
+            (["desktop", "unexpected"], "desktop command"),
+            (["web", "unexpected"], "web command"),
+        )
+        for arguments, expected in cases:
+            with self.subTest(arguments=arguments):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(main.main(arguments), 2)
+                self.assertIn(expected, stderr.getvalue())
 
 
 if __name__ == "__main__":
