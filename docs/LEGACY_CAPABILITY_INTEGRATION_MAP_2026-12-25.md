@@ -103,3 +103,24 @@ Compared `learning/task-outcome-integration-v1` against main at `f7f191581ff39b6
 Added `tests/test_task_runtime_learning_reconciliation.py` on main to cover idempotent replay, retry after a learning-ledger outage without cursor advancement, consent-generation changes, dedicated maintenance authorization, and paired learning-service/owner-resolver configuration. Commit: `dc079c0c8a813de7de02a93a43d373a9dfce3ffd`. The focused test suite was not run locally. Exact-head push workflow lookup returned no runs and combined status returned no status checks; CI is therefore unverified, not passing.
 
 No PR was created or modified, and no historical branch was changed or deleted.
+
+## Additional legacy security review — OAuth disconnect and sandbox worker (25 December 2026; main 8f5cded52e3cc46a3d17644b46d0b6fd8fba4109)
+
+### PR #1349 — OAuth lifecycle and request security
+
+- Compared the open security/oauth-lifecycle-hardening branch to main: it is 220 commits ahead and 1,742 behind, with changes spanning authenticated APIs, OAuth vault/registry, inference, rate limiting, and device pairing. It is not a safe wholesale merge target.
+- Main already contains substantial foundations: encrypted owner-scoped OAuth credential storage, owner-erasure read/write fences, private SQLite path preparation, device-pairing rate limits, and a local OAuth disconnect service.
+- A material remaining delta is durable OAuth disconnect coordination. Main's OAuthDisconnectService.disconnect() performs provider revocation and then calls an unfenced vault.disconnect() by owner/provider/account. It does not require a credential-generation precondition or persist a no-replay operation state before remote I/O.
+- PR #1349 proposes a durable disconnect operation with credential-generation/version fencing, an outcome-unknown state before provider I/O, and no automatic replay after an ambiguous response. Its approach is worth adapting, but its vault schema/methods and registry grant-generation changes must be reconciled together with current main's owner-erasure fences and credential encryption/AAD contracts.
+- Do not transplant only the service patch: its required vault APIs (begin_disconnect, mark_disconnect_outcome_unknown, record_disconnect_outcome, finish_disconnect, and recovery reads) are not present in current main. Add crash-boundary, concurrent reauthorization, owner-erasure race, provider-timeout, and exact-generation tests before changing the live disconnect path.
+
+### Specialist sandbox worker branch review
+
+- Reviewed feat/supervised-sandbox-worker-process as a candidate source for the specialist spawn work. The branch is 1,023 commits ahead and 2,414 behind main and modifies broad API, conversation, OAuth, task, provider, and tool-runtime surfaces; it is not a suitable merge/cherry-pick base.
+- Its dedicated scripts/run_sandbox_worker.py is a supervised durable-queue polling process for approval-bound Docker execution, not a specialist worker bootstrap. The corresponding runtime constructs database and Docker objects inside the worker process; it does not implement the specialist launch-descriptor plus parent-owned IPC broker architecture.
+- The retrieved branch bootstrap also contains suspicious literal escaped newline sequences in the worker configuration block. Treat that file as untrusted historical reference until its exact branch contents are independently syntax-checked; do not copy it to main.
+- Main's core/sandbox_runtime.py explicitly treats Docker daemon capability declarations as diagnostic only and refuses to promote them to trusted isolation attestation. Preserve this fail-closed boundary.
+
+### Recovery decision
+
+Recover the OAuth disconnect state machine as a coordinated, narrow change only after adapting the vault and registry contracts. Keep specialist worker process isolation separate from the Docker sandbox queue runner. No PR was created, merged, closed, retargeted, or modified; no side branch was changed or deleted. This is a source-level review, not a test run.
