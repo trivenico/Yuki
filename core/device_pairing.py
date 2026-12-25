@@ -152,6 +152,13 @@ class DevicePairingService:
             (action + "\\x00" + subject).encode("utf-8")
         ).hexdigest()
         stamp = _stamp(now)
+        # Keep this abuse-control table bounded even when attackers rotate source
+        # addresses. Expired windows no longer contribute to admission decisions.
+        retention_cutoff = _stamp(now - timedelta(days=1))
+        db.execute(
+            "DELETE FROM device_pairing_rate_limits WHERE window_started_at<=?",
+            (retention_cutoff,),
+        )
         row = db.execute(
             "SELECT window_started_at, attempts FROM device_pairing_rate_limits "
             "WHERE action=? AND subject_hash=?",
