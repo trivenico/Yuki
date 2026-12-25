@@ -18,7 +18,8 @@ from automation.specialist_catalog import (
     build_specialist_agents,
     build_specialist_handlers,
 )
-from automation.specialist_worker import build_provider_specialist_handlers
+from automation.specialist_worker import build_provider_specialist_handlers, observe_provider_handler
+from automation.provider_health import ProviderHealthStore
 
 
 class _CurrentProviderProxy:
@@ -50,6 +51,7 @@ def build_hosted_agent_activation_registry(
     *,
     provider_manager,
     manifest_store: AgentManifestStore,
+    provider_health_store: ProviderHealthStore | None = None,
 ) -> AgentActivationRegistry:
     """Build the digest-pinned activation registry for all curated profiles.
 
@@ -75,6 +77,8 @@ def build_hosted_agent_activation_registry(
     specialist_agents = build_specialist_agents()
     agents = (*base_agents, *specialist_agents)
 
+    if provider_health_store is not None and not isinstance(provider_health_store, ProviderHealthStore):
+        raise TypeError("provider_health_store_must_be_provider_health_store")
     provider_proxy = _CurrentProviderProxy(provider_manager)
     role_handlers = build_provider_specialist_handlers(provider_proxy)
     handlers = {
@@ -84,6 +88,15 @@ def build_hosted_agent_activation_registry(
     expected_ids = {agent.agent_id for agent in agents}
     if set(handlers) != expected_ids:
         raise RuntimeError("host_specialist_handler_catalog_mismatch")
+    if provider_health_store is not None:
+        handlers = {
+            agent_id: observe_provider_handler(
+                handler, health_store=provider_health_store,
+                provider_id="selected-provider", agent_id=agent_id,
+                probe=provider_proxy.is_available,
+            )
+            for agent_id, handler in handlers.items()
+        }
 
     bindings = {
         agent.agent_id: TrustedHandlerBinding(
