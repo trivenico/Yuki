@@ -57,3 +57,15 @@ The dependent open draft stack #1084 → #1085 → #1087 → #1088 was rechecked
 - Main intentionally returns `503 reservation_bound_admission_unavailable` before job creation when production reservation enforcement is configured. Do not remove this guard until the host-authorized pre-claim coordinator, stable idempotency, exact reservation-generation binding and cross-store fault-injection suite are implemented and exact-head Windows/Linux CI passes.
 
 This is a review of recorded CI evidence and current source, not a new test run. No PR or branch state was changed.
+
+
+## Specialist worker isolation — lineage and implementation gate (25 December 2026; main 21abde8be33ac65a6de1e1985ff1690c99514182)
+
+- Re-read main's `automation/worker_process_manager.py`: it still passes a nested `run_worker` closure over live supervisor/runtime objects to the injected adapter. Its manager tests use a fake adapter backed by `threading.Thread`; these are lifecycle tests, not spawn-process isolation evidence.
+- Main has bounded launch-descriptor validation (`automation/worker_launch_descriptor.py`) and authenticated IPC envelope primitives (`automation/worker_ipc_protocol.py`), but no composed module-level spawn target, trusted child runtime reconstruction, authenticated instance-bound readiness transport or parent authorization broker.
+- The narrow `providers/isolated_ollama.py` spawn executor is a reference for subprocess supervision only. It does not authorize specialist task/lease operations.
+- PRs #1444/#1445/#1446/#1536 remain open drafts. Their manager/deployment/liveness capabilities are substantially represented on main, but do not close the spawn gap. Do not merge their historical stacks wholesale.
+- Historical POSIX fork adapters are not portable spawn solutions. Treat worker branches as references and recover only isolated contracts after current-main security review.
+- Safe sequence: module-level child bootstrap; bounded non-secret descriptor; fixed host-owned runtime profile registry; parent-owned DB/claims/identity; authenticated instance-bound readiness and directional IPC; per-operation parent authorization; OS resource limits and fleet admission; real spawn-context and cross-platform failure tests. Keep startup disabled until all acceptance gates pass.
+
+Detailed acceptance and lineage notes are appended to issue #562. No runtime code, PR or branch state was changed in this review; no local tests were run.
