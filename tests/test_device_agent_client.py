@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -69,6 +70,25 @@ class DeviceAgentClientTests(unittest.TestCase):
         self.sequence.write_text("not-a-number")
         with self.assertRaisesRegex(RuntimeError, "unreadable"):
             self.client.send_heartbeat({})
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks unavailable")
+    def test_sequence_file_rejects_symlink_redirection(self):
+        target = Path(self.temp.name) / "unrelated"
+        target.write_text("7")
+        self.sequence.symlink_to(target)
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            self.client._next_sequence()
+        self.assertEqual(target.read_text(), "7")
+
+    def test_sequence_file_rejects_non_regular_file(self):
+        directory = Path(self.temp.name) / "sequence-directory"
+        directory.mkdir()
+        client = DeviceAgentClient(
+            "https://yuki.example.test", "x" * 32,
+            sequence_path=directory, opener=Mock(),
+        )
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            client._next_sequence()
 
     def test_payload_and_status_are_bounded(self):
         with self.assertRaisesRegex(ValueError, "invalid status"):
