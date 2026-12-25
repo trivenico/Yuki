@@ -95,3 +95,29 @@ The local Brain now builds its worker from the hosted specialist control-plane c
 No profile is activated by this composition. Manifest approval and digest-pinned activation remain separate explicit administrator actions. The local worker still starts no task cycle automatically.
 
 This integration is scoped to the workspace passed to build_local_brain_application_runtime. Cross-process web/desktop approval sharing requires both hosts to use the same protected specialist-state directory and the same underlying manifest/activation SQLite files; a separate workspace means a separate governance ledger. This change does not introduce a multi-host coordination service or production OS process adapter.
+
+## Host-injected specialist worker process lifecycle — 25 December 2026
+
+`automation.worker_process_manager.WorkerProcessManager` now provides an
+explicit process lifecycle boundary for specialist workers. Before launch it
+requires the exact configured activation registry and verifies that every
+configured specialist currently resolves to an active trusted handler. It
+checks immediate process liveness after the adapter returns, rejects duplicate
+starts, supports cooperative stop/join, reports process liveness, and prunes
+exited handles without restarting them or replaying uncertain work.
+
+`automation.specialist_worker_deployment.build_specialist_worker_deployment`
+composes a SpecialistTaskWorker, WorkerSupervisor, shared AgentHealthStore,
+activation registry, and host-injected process adapter. Construction is
+side-effect free. The caller must explicitly call `deployment.start()`.
+
+This is a lifecycle interface and composition factory, **not a production
+process adapter**. No adapter is supplied by the standard launcher, and the
+worker is not automatically started by `main.py` or the web API. A deployment
+must still provide and validate genuine OS process isolation, process-shared
+stop signaling, bounded CPU/memory/process quotas, a sanitized environment,
+secret delivery, startup/readiness reporting, and platform-specific cleanup.
+A test fake or thread adapter does not satisfy production isolation. Worker
+process liveness is not application readiness, provider health, task success,
+or security attestation. No automatic restart or uncertain-task replay is
+performed.
