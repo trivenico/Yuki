@@ -17,7 +17,11 @@ from threading import RLock
 from typing import Callable, Sequence
 from uuid import uuid4
 
+from core.compute import PythonSimilarityBackend
 from core.json_file_store import atomic_write_json, file_lock
+
+
+_SIMILARITY_BACKEND = PythonSimilarityBackend()
 
 
 class MemoryStore:
@@ -173,9 +177,15 @@ class MemoryContextAdapter:
             raise ValueError("memory embedding dimension is outside the supported range.")
         vector = []
         for item in value:
-            if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
                 raise ValueError("memory embedding values must be finite numbers.")
-            vector.append(float(item))
+            try:
+                number = float(item)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise ValueError("memory embedding values must be finite numbers.") from exc
+            if not math.isfinite(number):
+                raise ValueError("memory embedding values must be finite numbers.")
+            vector.append(number)
         if not any(vector):
             raise ValueError("zero memory embeddings cannot be compared.")
         return tuple(vector)
@@ -184,10 +194,11 @@ class MemoryContextAdapter:
     def _cosine(left: tuple[float, ...], right: tuple[float, ...]) -> float:
         if len(left) != len(right):
             raise ValueError("memory embedding dimensions do not match.")
-        dot = sum(a * b for a, b in zip(left, right))
-        left_norm = math.sqrt(sum(a * a for a in left))
-        right_norm = math.sqrt(sum(b * b for b in right))
-        return max(-1.0, min(1.0, dot / (left_norm * right_norm)))
+        # Share the bounded, numerically stable CPU reference with the rest
+        # of the compute layer. Inputs are already validated and owner-scoped.
+        return _SIMILARITY_BACKEND.top_k_cosine(
+            left, [right], k=1
+        )[0].score
 
     @property
     def enabled(self) -> bool:

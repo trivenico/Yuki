@@ -108,6 +108,38 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite numbers"):
             adapter.context_entries(query="private memory")
 
+    def test_semantic_retrieval_handles_extreme_finite_embedding_values(self):
+        vectors = {
+            "query": (1e308, 1e308),
+            "matching deployment memory": (1e308, 1e308),
+            "unrelated recipe memory": (1e308, -1e308),
+        }
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "extreme-memory",
+            MemoryConsentStore(Path(self.temp.name) / "extreme-consent.json"),
+            embedding_provider=lambda text: vectors[text],
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "matching deployment memory")
+        service.remember(self.owner, "unrelated recipe memory")
+        results = service.context_for_owner(self.owner.user_id).context_entries(
+            query="query", limit=2
+        )
+        self.assertEqual(results[0]["text"], "matching deployment memory")
+
+    def test_semantic_retrieval_rejects_integer_embedding_overflow_cleanly(self):
+        service = OwnerMemoryService(
+            Path(self.temp.name) / "overflow-memory",
+            MemoryConsentStore(Path(self.temp.name) / "overflow-consent.json"),
+            embedding_provider=lambda _text: (10**10000, 1),
+        )
+        service.set_enabled(self.owner, True)
+        service.remember(self.owner, "saved memory")
+        with self.assertRaisesRegex(ValueError, "finite numbers"):
+            service.context_for_owner(self.owner.user_id).context_entries(
+                query="query", limit=1
+            )
+
     def test_embedding_dimension_mismatch_aborts_retrieval(self):
         calls = {"count": 0}
         def embed(_text):
