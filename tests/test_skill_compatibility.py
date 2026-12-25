@@ -192,12 +192,12 @@ class SkillCompatibilityReportTests(unittest.TestCase):
 
     def test_direct_skill_markdown_runtime_requirements_are_preserved_and_assessed(self):
         raw = (
-            b"---\\nname: runtime-helper\\ndescription: Runtime helper\\n"
-            b"runtime_requirements:\\n  python: \">=3.10,<3.13\"\\n"
-            b"  platforms:\\n    - linux\\n    - windows\\n"
-            b"  packages:\\n    requests: \">=2.20,<3\"\\n"
-            b"  commands:\\n    - git\\n---\\n"
-            b"Use the declared runtime requirements.\\n"
+            b'---\nname: runtime-helper\ndescription: Runtime helper\n'
+            b'runtime_requirements:\n  python: ">=3.10,<3.13"\n'
+            b'  platforms:\n    - linux\n    - windows\n'
+            b'  packages:\n    requests: ">=2.20,<3"\n'
+            b'  commands:\n    - git\n---\n'
+            b'Use the declared runtime requirements.\n'
         )
         pack = read_skill_pack_bytes(raw, "SKILL.md")
         self.assertEqual(pack["runtime_requirements"]["python"], ">=3.10,<3.13")
@@ -218,9 +218,9 @@ class SkillCompatibilityReportTests(unittest.TestCase):
 
     def test_malformed_direct_runtime_requirements_are_rejected_at_import(self):
         raw = (
-            b"---\\nname: runtime-helper\\ndescription: Runtime helper\\n"
-            b"runtime_requirements: [\"not-a-mapping\"]\\n---\\n"
-            b"Use the declared runtime requirements.\\n"
+            b'---\nname: runtime-helper\ndescription: Runtime helper\n'
+            b'runtime_requirements: ["not-a-mapping"]\n---\n'
+            b'Use the declared runtime requirements.\n'
         )
         with self.assertRaisesRegex(ValueError, "runtime requirements"):
             read_skill_pack_bytes(raw, "SKILL.md")
