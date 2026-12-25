@@ -52,7 +52,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 _Downstream(), self.auth, self.pairing, other_jobs
             )
 
-    def request(self, method, path, payload=None, token=None):
+    def request(self, method, path, payload=None, token=None, peer=('192.0.2.10', 12345)):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -70,7 +70,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 headers.append((b"authorization", f"Bearer {token}".encode()))
             await self.app({
                 "type": "http", "method": method, "path": path,
-                "headers": headers, "query_string": b"",
+                "headers": headers, "query_string": b"", "client": peer,
             }, receive, send)
             return sent[0]["status"], json.loads(sent[1]["body"])
         return asyncio.run(run())
@@ -117,6 +117,20 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual((status, body), (
             429, {"error": "pairing_rate_limited"},
         ))
+
+        challenge_status, challenge = self.request(
+            "POST", "/v1/devices/pairing-challenges", {},
+            self.owner_one.token,
+        )
+        self.assertEqual(challenge_status, 201)
+        other_peer_status, paired = self.request(
+            "POST", "/v1/devices/pair", {
+                "code": challenge["code"], "name": "other-source-worker",
+            },
+            peer=("192.0.2.11", 12345),
+        )
+        self.assertEqual(other_peer_status, 201)
+        self.assertEqual(paired["device"]["name"], "other-source-worker")
 
     def test_owner_authentication_and_one_time_device_pairing(self):
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {})
