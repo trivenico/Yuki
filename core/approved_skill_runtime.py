@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import MappingProxyType
+from collections.abc import Mapping
 from typing import Any, Callable
 
 from core.approved_skill_wiring import ApprovedSkillWiringService, SkillApprovalStore
@@ -47,7 +48,7 @@ class ApprovedSkillRuntime:
         self.trusted_builtin_names = frozenset(trusted_builtin_names)
         trusted_instances = getattr(registry, "trusted_builtin_instances", {})
         self.trusted_builtin_instances = MappingProxyType(
-            dict(trusted_instances) if isinstance(trusted_instances, dict) else {}
+            dict(trusted_instances) if isinstance(trusted_instances, Mapping) else {}
         )
         self.wiring = ApprovedSkillWiringService(registry, approval_store)
         # Track each candidate against the exact root that produced it. A
