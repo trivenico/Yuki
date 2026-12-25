@@ -83,6 +83,20 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         self.assertEqual(results[0].state, "retryable_failure")
         self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
 
+    def test_tombstone_racing_after_schedule_read_blocks_workflow_creation(self):
+        self._schedule(self.definition)
+        self._materialize()
+        original_get = self.recurring.get
+        def tombstone_after_read(**kwargs):
+            schedule = original_get(**kwargs)
+            self.fence.create_tombstone(owner_id="alice", request_id="erase-after-read")
+            return schedule
+        self.recurring.get = tombstone_after_read
+        results = RecurringTaskDispatcher(self.recurring, self.workflows).run_once(owner_id="alice")
+        self.assertEqual(results[0].state, "retryable_failure")
+        self.assertEqual(results[0].error_code, "OwnerErasureTombstoned")
+        self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
+
     def test_limit_is_bounded(self):
         with self.assertRaises(ValueError):
             RecurringTaskDispatcher(self.recurring, self.workflows).run_once(owner_id="alice", limit=0)

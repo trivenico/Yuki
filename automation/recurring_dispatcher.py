@@ -50,6 +50,7 @@ class RecurringTaskDispatcher:
                     workflow_name=schedule.name,
                     definition=schedule.workflow_definition,
                     owner_id=owner_id,
+                    erasure_fence=self.recurring_store.erasure_fence,
                 )
                 acknowledged = self.recurring_store.mark_enqueued(owner_id=owner_id, occurrence_id=occurrence.occurrence_id)
                 results.append(RecurringDispatchResult(acknowledged.occurrence_id, acknowledged.state, workflow_run_id=workflow.run_id))

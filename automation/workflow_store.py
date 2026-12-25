@@ -5,13 +5,14 @@ not schedule work, execute handlers, or automatically replay interrupted runs.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
 
+from core.owner_erasure_fence import OwnerErasureFence
 from core.sqlite_file_security import prepare_private_sqlite_path
 import secrets
 import sqlite3
@@ -234,6 +235,7 @@ class WorkflowRunStore:
     def create(
         self, *, idempotency_key: str, workflow_name: str,
         definition: list[dict[str, Any]], owner_id: str | None = None,
+        erasure_fence: OwnerErasureFence | None = None,
     ) -> WorkflowRun:
         if owner_id is not None and (
             not isinstance(owner_id, str) or not owner_id.strip()
@@ -255,30 +257,40 @@ class WorkflowRunStore:
         digest = hashlib.sha256(
             (name + "\n" + definition_json).encode("utf-8")
         ).hexdigest()
+        if erasure_fence is not None:
+            if not isinstance(erasure_fence, OwnerErasureFence):
+                raise TypeError("erasure_fence_must_be_OwnerErasureFence")
+            if owner is None:
+                raise ValueError("owner_id_required_with_erasure_fence")
         now = _now()
-        with self._connect() as db:
-            # Serialize the read-before-insert path so concurrent retries with
-            # the same key return the same run instead of leaking IntegrityError.
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute(
-                "SELECT * FROM workflow_runs WHERE idempotency_key=?", (key,)
-            ).fetchone()
-            if existing:
-                if existing["request_digest"] != digest:
-                    raise WorkflowConflict("idempotency key was already used for a different workflow.")
-                if existing["owner_id"] != owner:
-                    raise WorkflowConflict("idempotency key belongs to a different task owner.")
-                return self._row(existing)
-            run_id = secrets.token_urlsafe(18)
-            db.execute("""
-                INSERT INTO workflow_runs (
-                    run_id, owner_id, idempotency_key, request_digest, workflow_name,
-                    definition_json, state, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
-            """, (run_id, owner, key, digest, name, definition_json, now, now))
-            return self._row(db.execute(
-                "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
-            ).fetchone())
+        # The owner fence lock spans the complete durable create transaction.
+        # A tombstone therefore either commits first and blocks this write, or
+        # waits until this bounded write has committed.
+        guard = erasure_fence.owner_write_guard(owner_id=owner) if erasure_fence is not None else nullcontext()
+        with guard:
+            with self._connect() as db:
+                # Serialize the read-before-insert path so concurrent retries with
+                # the same key return the same run instead of leaking IntegrityError.
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute(
+                    "SELECT * FROM workflow_runs WHERE idempotency_key=?", (key,)
+                ).fetchone()
+                if existing:
+                    if existing["request_digest"] != digest:
+                        raise WorkflowConflict("idempotency key was already used for a different workflow.")
+                    if existing["owner_id"] != owner:
+                        raise WorkflowConflict("idempotency key belongs to a different task owner.")
+                    return self._row(existing)
+                run_id = secrets.token_urlsafe(18)
+                db.execute("""
+                    INSERT INTO workflow_runs (
+                        run_id, owner_id, idempotency_key, request_digest, workflow_name,
+                        definition_json, state, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                """, (run_id, owner, key, digest, name, definition_json, now, now))
+                return self._row(db.execute(
+                    "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
+                ).fetchone())
 
     @staticmethod
     def _requires_approval(definition: list[dict[str, Any]]) -> bool:
