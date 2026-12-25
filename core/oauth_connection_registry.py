@@ -29,6 +29,21 @@ def _owner_write_fenced(method):
     return wrapped
 
 
+def _owner_read_fenced(method):
+    """Reject OAuth connection metadata reads after owner erasure begins."""
+    from functools import wraps
+
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        owner_id = kwargs.get("owner_id")
+        if owner_id is None:
+            raise ValueError("owner_id_required")
+        with self._owner_read_guard(owner_id):
+            return method(self, *args, **kwargs)
+
+    return wrapped
+
+
 
 
 @dataclass(frozen=True)
@@ -50,8 +65,11 @@ class SQLiteOAuthConnectionRegistry:
         self.database_path = str(Path(database_path).expanduser())
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self._clock = clock
-        if erasure_fence is not None and not callable(getattr(erasure_fence, "owner_write_guard", None)):
-            raise ValueError("erasure_fence must provide owner_write_guard")
+        if erasure_fence is not None and (
+            not callable(getattr(erasure_fence, "owner_write_guard", None))
+            or not callable(getattr(erasure_fence, "owner_read_guard", None))
+        ):
+            raise ValueError("erasure_fence must provide owner_read_guard and owner_write_guard")
         self._erasure_fence = erasure_fence
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -71,6 +89,11 @@ class SQLiteOAuthConnectionRegistry:
         if self._erasure_fence is None:
             return nullcontext()
         return self._erasure_fence.owner_write_guard(owner_id=owner_id)
+
+    def _owner_read_guard(self, owner_id):
+        if self._erasure_fence is None:
+            return nullcontext()
+        return self._erasure_fence.owner_read_guard(owner_id=owner_id)
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -119,6 +142,7 @@ class SQLiteOAuthConnectionRegistry:
             """, (owner_id, provider_id, account_id, json.dumps(scopes), connected_at))
         return OAuthConnectionRecord(provider_id, account_id, scopes, connected_at)
 
+    @_owner_read_fenced
     def list_for_owner(self, *, owner_id):
         owner_id = self._identifier(owner_id, "owner_id")
         with self._connection() as db:
@@ -135,6 +159,7 @@ class SQLiteOAuthConnectionRegistry:
             ))
         return records
 
+    @_owner_read_fenced
     def get(self, *, owner_id, provider_id, account_id):
         owner_id = self._identifier(owner_id, "owner_id")
         provider_id = self._identifier(provider_id, "provider_id")
