@@ -72,6 +72,18 @@ class WorkerIPCProtocolTests(unittest.TestCase):
                 ):
                     self.encode(payload=payload)
 
+    def test_rejects_escaped_lone_surrogates_from_untrusted_wire(self):
+        raw = (
+            b'{"protocol_version":1,"worker_id":"worker-01",'
+            b'"instance_id":"instance-01","sequence":1,'
+            b'"direction":"child_to_parent","operation":"heartbeat",'
+            b'"payload":{"bad":"\\ud800"},"mac":"' + b"0" * 64 + b'"}'
+        )
+        with self.assertRaisesRegex(
+            WorkerIPCError, "message_payload_unicode_invalid",
+        ):
+            self.receiver.decode_and_accept(raw)
+
     def test_rejects_excessively_deep_payloads(self):
         payload = {}
         current = payload
