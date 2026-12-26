@@ -6,6 +6,7 @@ conversation storage, and all saved memory remains untrusted reference data.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import stat
 from pathlib import Path
@@ -220,5 +221,45 @@ class OwnerMemoryService:
                         if not service.consent.is_enabled(owner_id):
                             return []
                         return adapter.context_entries(query=query, limit=limit)
+
+            def contradiction_candidates(
+                self, *, min_overlap: float = 0.5, limit: int = 100
+            ) -> list[dict]:
+                """Return bounded, structured contradiction candidates for this owner.
+
+                Findings are advisory only. The same lifecycle and erasure guards
+                used by memory retrieval protect this read.
+                """
+                if (isinstance(min_overlap, bool)
+                        or not isinstance(min_overlap, (int, float))
+                        or not math.isfinite(min_overlap)
+                        or not 0.0 <= min_overlap <= 1.0):
+                    raise ValueError("memory_contradiction_overlap_invalid")
+                if type(limit) is not int or not 1 <= limit <= 100:
+                    raise ValueError("memory_contradiction_limit_invalid")
+                if not service.consent.is_enabled(owner_id):
+                    return []
+                identity = type("VerifiedOwner", (), {"user_id": owner_id})()
+                store = service._store(identity)
+                from companion.memory_intelligence import analyze_memories
+                with file_lock(store.path.parent / ".lifecycle"):
+                    with service._owner_guard(owner_id, "read"):
+                        if not service.consent.is_enabled(owner_id):
+                            return []
+                        entries = store.list(limit=50)
+                        if not service.consent.is_enabled(owner_id):
+                            return []
+                        findings = analyze_memories(
+                            entries, limit=limit, min_overlap=float(min_overlap),
+                            contradictions_only=True,
+                        )
+                        return [
+                            {
+                                "left_id": item["left_memory_id"],
+                                "right_id": item["right_memory_id"],
+                                "signals": item["signals"],
+                            }
+                            for item in findings
+                        ]
 
         return LazyOwnerMemoryContext()
