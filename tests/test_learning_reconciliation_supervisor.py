@@ -4,7 +4,7 @@ from __future__ import annotations
 from threading import Event
 import tempfile
 from pathlib import Path
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 import unittest
 
 from automation.learning_reconciliation import LearningReconciliationWorker
@@ -128,6 +128,83 @@ class LearningReconciliationSupervisorTests(unittest.TestCase):
         release.set()
         supervisor.stop(timeout_seconds=2)
         self.assertTrue(worker.closed)
+\n
+    def test_lease_heartbeat_keeps_long_batch_exclusive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "leases.sqlite3")
+            store = SQLiteMaintenanceLeaseStore(path)
+            contender = SQLiteMaintenanceLeaseStore(path)
+            entered, release = Event(), Event()
+            calls = []
+
+            class Runtime:
+                def reconcile_learning_events(self, *, actor_id, limit):
+                    calls.append(actor_id)
+                    if actor_id == "first":
+                        entered.set()
+                        release.wait(8)
+                    return {"scanned": 1, "recorded": 1, "skipped": 0, "last_event_id": 1}
+
+            worker = LearningReconciliationWorker(
+                Runtime(), owner_authorizer=lambda _owner: True,
+            )
+            supervisor = LearningReconciliationSupervisor(
+                worker, owner_source=lambda: ["first", "second"],
+                interval_seconds=60, lease_store=store,
+                holder_id="heartbeat-owner", lease_ttl_seconds=5,
+            )
+            supervisor.start()
+            self.assertTrue(entered.wait(2))
+            sleep(6)
+            self.assertIsNone(contender.try_acquire(
+                "learning-reconciliation", "competing-owner", ttl_seconds=30,
+            ))
+            release.set()
+            self._wait_for(lambda: supervisor.health()["last_success_at"] is not None)
+            self.assertEqual(calls, ["first", "second"])
+            supervisor.stop(timeout_seconds=2)
+
+    def test_lease_takeover_cancels_remaining_owners_and_never_reports_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "leases.sqlite3")
+            store = SQLiteMaintenanceLeaseStore(path)
+            takeover_store = SQLiteMaintenanceLeaseStore(path)
+            entered, release = Event(), Event()
+            calls = []
+
+            class Runtime:
+                def reconcile_learning_events(self, *, actor_id, limit):
+                    calls.append(actor_id)
+                    if actor_id == "first":
+                        entered.set()
+                        release.wait(8)
+                    return {"scanned": 1, "recorded": 1, "skipped": 0, "last_event_id": 1}
+
+            worker = LearningReconciliationWorker(
+                Runtime(), owner_authorizer=lambda _owner: True,
+            )
+            supervisor = LearningReconciliationSupervisor(
+                worker, owner_source=lambda: ["first", "second"],
+                interval_seconds=60, lease_store=store,
+                holder_id="original-owner", lease_ttl_seconds=5,
+            )
+            supervisor.start()
+            self.assertTrue(entered.wait(2))
+            takeover = takeover_store.try_acquire(
+                "learning-reconciliation", "takeover-owner",
+                ttl_seconds=30, now=time() + 10,
+            )
+            self.assertIsNotNone(takeover)
+            release.set()
+            self._wait_for(lambda: supervisor.health()["last_failure_at"] is not None)
+            health = supervisor.health()
+            self.assertEqual(calls, ["first"])
+            self.assertIsNone(health["last_success_at"])
+            self.assertEqual(health["totals"]["owners"], 0)
+            self.assertEqual(health["last_error_code"], "reconciliation_cancelled")
+            supervisor.stop(timeout_seconds=2)
+            self.assertTrue(takeover_store.is_current(takeover))
+
 
 
 if __name__ == "__main__":
