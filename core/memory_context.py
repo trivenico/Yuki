@@ -19,7 +19,7 @@ class MemoryContextError(RuntimeError):
 
 _ALLOWED_CATEGORIES = {"note", "preference", "lesson"}
 _ALLOWED_PROVENANCE = {"owner_explicit", "owner_confirmed"}
-_ALLOWED_CONFLICT_SIGNALS = {"opposing_terms", "category_mismatch", "semantic_similarity"}
+_ALLOWED_CONFLICT_SIGNALS = {"opposing_terms", "negation_mismatch", "category_mismatch", "semantic_similarity"}
 
 
 def _valid_timestamp(value: Any) -> bool:
