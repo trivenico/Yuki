@@ -214,7 +214,7 @@ class MemoryContextAdapter:
             return []
         query_terms = [
             token.casefold()
-            for token in re.findall(r"[^\\W_]{2,}", query, flags=re.UNICODE)
+            for token in re.findall(r"[^\W_]{2,}", query, flags=re.UNICODE)
         ]
         query_frequency = Counter(query_terms)
         # Without an embedding provider, an empty lexical query cannot be
@@ -234,7 +234,7 @@ class MemoryContextAdapter:
             content = entry.get("text", "")
             terms = [
                 token.casefold()
-                for token in re.findall(r"[^\\W_]{2,}", content, flags=re.UNICODE)
+                for token in re.findall(r"[^\W_]{2,}", content, flags=re.UNICODE)
             ]
             documents.append((index, entry, terms))
             document_frequency.update(set(terms))
