@@ -5,6 +5,7 @@ from pathlib import Path
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store import ConversationConflict, ConversationNotFound, ConversationStore
+from core.memory_context import MemoryContextError, build_memory_context_system_text
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.structured_tool_protocol import StructuredToolProtocol
 
@@ -189,6 +190,86 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("Use concise answers", model_contexts[0])
         self.assertIn("\n\nThe following JSON", model_contexts[0])
         self.assertNotIn("\\\\n\\\\nThe following JSON", model_contexts[0])
+
+    def test_combined_system_and_memory_budget_rejected_before_persisting_turn(self):
+        class Memory:
+            context_enabled = True
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "note", "text": "m" * 2000}]
+
+        memory = Memory()
+        memory_text = build_memory_context_system_text(memory, "Check prompt budget")
+        self.assertIsNotNone(memory_text)
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=lambda owner_id: memory,
+        )
+        base_without_extra = service._system_guidance("")
+        target_base_length = 10_001 - len(memory_text) - 2
+        padding_length = target_base_length - len(base_without_extra)
+        self.assertGreaterEqual(padding_length, 0)
+        self.assertLessEqual(padding_length, 8000)
+
+        with self.assertRaises(MemoryContextError):
+            service.reply(
+                owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+                user_text="Reject before persistence", request_id="combined-budget-over",
+                expected_version=0, tools=[], system_text="x" * padding_length,
+            )
+
+        self.assertEqual(self.observed, [])
+        self.assertEqual(self.service.history(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"]
+        ), [])
+
+    def test_combined_system_and_memory_budget_accepts_exact_limit(self):
+        class Memory:
+            context_enabled = True
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "note", "text": "m" * 2000}]
+
+        memory = Memory()
+        memory_text = build_memory_context_system_text(memory, "Check exact boundary")
+        self.assertIsNotNone(memory_text)
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=lambda owner_id: memory,
+        )
+        base_without_extra = service._system_guidance("")
+        target_base_length = 10_000 - len(memory_text) - 2
+        padding_length = target_base_length - len(base_without_extra)
+        self.assertGreaterEqual(padding_length, 0)
+        self.assertLessEqual(padding_length, 8000)
+
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Accept exact boundary", request_id="combined-budget-exact",
+            expected_version=0, tools=[], system_text="x" * padding_length,
+        )
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(self.observed[0][0]["content"]), 10_000)
+
+    def test_consent_disabled_memory_does_not_consume_prompt_budget(self):
+        class Memory:
+            context_enabled = False
+
+            def context_entries(self, *, query, limit):
+                raise AssertionError("disabled memory must not be retrieved")
+
+        service = ConversationService(
+            self.store, self.loop, memory_for_owner=lambda owner_id: Memory(),
+        )
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="No memory context", request_id="memory-disabled-budget",
+            expected_version=0, tools=[],
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(self.observed[0][0]["content"]), len(service._system_guidance(None)))
 
     def test_reply_persists_user_and_assistant_and_returns_version(self):
         result = self.send()
