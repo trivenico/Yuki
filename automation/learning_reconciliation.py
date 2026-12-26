@@ -95,10 +95,23 @@ class LearningReconciliationWorker:
             check_continuation()
             reconciliation_failed = False
             try:
-                result = self._task_runtime.reconcile_learning_events(
-                    actor_id=owner_id, limit=batch_size,
+                guarded_reconcile = getattr(
+                    self._task_runtime, "reconcile_learning_events_with_guard", None,
                 )
-            except Exception:
+                if should_continue is not None and callable(guarded_reconcile):
+                    result = guarded_reconcile(
+                        actor_id=owner_id, limit=batch_size,
+                        should_continue=check_continuation,
+                    )
+                else:
+                    result = self._task_runtime.reconcile_learning_events(
+                        actor_id=owner_id, limit=batch_size,
+                    )
+            except Exception as exc:
+                if exc.__class__.__name__ == "LearningReconciliationCancelled":
+                    raise LearningReconciliationWorkerError(
+                        "reconciliation_cancelled",
+                    ) from None
                 # Raise after leaving the except block so the underlying
                 # exception is not retained as __context__ or exposed by a
                 # traceback. Correlation belongs in protected host telemetry.
