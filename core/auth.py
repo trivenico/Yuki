@@ -240,10 +240,30 @@ class BuiltInAuthService:
             return result.rowcount == 1
 
     def list_users(self):
+        """List all accounts for administrative inventory, including disabled accounts."""
         with self._connect() as db:
             return [self._user(row) for row in db.execute(
                 "SELECT user_id,username,role FROM auth_users ORDER BY username COLLATE NOCASE"
             ).fetchall()]
+
+    def list_active_users(self):
+        """List only enabled accounts for trusted background-service scheduling."""
+        with self._connect() as db:
+            return [self._user(row) for row in db.execute(
+                "SELECT user_id,username,role FROM auth_users "
+                "WHERE disabled=0 ORDER BY username COLLATE NOCASE"
+            ).fetchall()]
+
+    def is_active_user(self, user_id):
+        """Revalidate an account immediately before an owner-scoped background action."""
+        if not isinstance(user_id, str) or not user_id or len(user_id) > 200 or "\\x00" in user_id:
+            return False
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT 1 FROM auth_users WHERE user_id=? AND disabled=0",
+                (user_id,),
+            ).fetchone()
+            return row is not None
 
 
 class _Connection:
