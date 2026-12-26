@@ -386,6 +386,19 @@ class OwnerMemoryServiceTests(unittest.TestCase):
                     adapter.contradiction_candidates(limit=limit)
 
 
+    def test_memory_context_uses_owner_scoped_contradiction_metadata(self):
+        from core.memory_context import build_memory_context_system_text
+
+        self.service.set_enabled(self.owner, True)
+        self.service.remember(self.owner, "The feature flag is enabled for production.")
+        self.service.remember(self.owner, "The feature flag is disabled for production.")
+        adapter = self.service.context_for_owner(self.owner.user_id)
+        result = build_memory_context_system_text(
+            adapter, "feature flag production", max_chars=2400
+        )
+        self.assertIn('"conflict_status":"possible_conflict"', result)
+        self.assertIn('"conflict_signals":["opposing_terms"]', result)
+
 
 if __name__ == "__main__":
     unittest.main()
