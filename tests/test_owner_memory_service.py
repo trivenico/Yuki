@@ -332,10 +332,6 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.assertEqual(self.service.status(self.owner), {"enabled": False})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_owner_context_exposes_structured_contradiction_candidates(self):
         self.service.set_enabled(self.owner, True)
         first = self.service.remember(
@@ -388,3 +384,8 @@ if __name__ == "__main__":
             with self.subTest(limit=limit):
                 with self.assertRaisesRegex(ValueError, "memory_contradiction_limit_invalid"):
                     adapter.contradiction_candidates(limit=limit)
+
+
+
+if __name__ == "__main__":
+    unittest.main()
