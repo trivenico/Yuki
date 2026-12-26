@@ -334,3 +334,57 @@ class OwnerMemoryServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_owner_context_exposes_structured_contradiction_candidates(self):
+        self.service.set_enabled(self.owner, True)
+        first = self.service.remember(
+            self.owner, "The feature flag is enabled for production."
+        )
+        second = self.service.remember(
+            self.owner, "The feature flag is disabled for production."
+        )
+        adapter = self.service.context_for_owner(self.owner.user_id)
+        candidates = adapter.contradiction_candidates(min_overlap=0.5, limit=100)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(
+            {candidates[0]["left_id"], candidates[0]["right_id"]},
+            {first["id"], second["id"]},
+        )
+        self.assertIn("opposing_terms", candidates[0]["signals"])
+        self.assertTrue(all("text" not in item for item in candidates))
+
+    def test_owner_context_reports_negation_mismatch_as_structured_signal(self):
+        self.service.set_enabled(self.owner, True)
+        self.service.remember(self.owner, "The deployment is ready for production.")
+        self.service.remember(self.owner, "The deployment is not ready for production.")
+        candidates = self.service.context_for_owner(
+            self.owner.user_id
+        ).contradiction_candidates(min_overlap=0.5, limit=100)
+        self.assertEqual(len(candidates), 1)
+        self.assertIn("negation_mismatch", candidates[0]["signals"])
+
+    def test_owner_context_contradictions_require_consent_and_are_owner_isolated(self):
+        self.service.set_enabled(self.owner, True)
+        self.service.set_enabled(self.other, True)
+        self.service.remember(self.owner, "The feature flag is enabled for production.")
+        self.service.remember(self.owner, "The feature flag is disabled for production.")
+        self.service.remember(self.other, "The feature flag is enabled for production.")
+        self.service.remember(self.other, "The feature flag is disabled for production.")
+        own = self.service.context_for_owner(self.owner.user_id)
+        other = self.service.context_for_owner(self.other.user_id)
+        self.assertEqual(len(own.contradiction_candidates()), 1)
+        self.assertEqual(len(other.contradiction_candidates()), 1)
+        self.service.set_enabled(self.owner, False)
+        self.assertEqual(own.contradiction_candidates(), [])
+
+    def test_owner_context_contradiction_parameters_are_validated(self):
+        adapter = self.service.context_for_owner(self.owner.user_id)
+        for overlap in (True, -0.1, 1.1, float("nan"), float("inf")):
+            with self.subTest(overlap=overlap):
+                with self.assertRaisesRegex(ValueError, "memory_contradiction_overlap_invalid"):
+                    adapter.contradiction_candidates(min_overlap=overlap)
+        for limit in (True, 0, 101):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "memory_contradiction_limit_invalid"):
+                    adapter.contradiction_candidates(limit=limit)
