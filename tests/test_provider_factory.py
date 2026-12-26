@@ -153,6 +153,47 @@ class ProviderFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "YUKI_LOCAL_OPENAI_API_KEY"):
             provider.generate("health check")
 
+    def test_allowlist_and_boolean_consent_do_not_replace_trusted_cloud_authorization(self):
+        class Provider:
+            def __init__(self):
+                self.calls = []
+
+            def is_available(self):
+                return True
+
+            def generate(self, prompt):
+                self.calls.append(prompt)
+                return "generated"
+
+        local, cloud = Provider(), Provider()
+        provider = HybridProvider(
+            local, cloud, cloud_tasks={"research"},
+        )
+        with self.assertRaisesRegex(
+            PermissionError, "trusted_cloud_authorization_unavailable"
+        ):
+            provider.generate_classified(
+                "research", "public research prompt",
+                data_classification="public",
+                cloud_consent=True,
+                cloud_consent_id="consent-123",
+            )
+        self.assertEqual(local.calls, [])
+        self.assertEqual(cloud.calls, [])
+
+    def test_cloud_authorization_dependencies_must_be_complete_and_hybrid_only(self):
+        with self.assertRaisesRegex(TypeError, "gateway, principal and policy revision"):
+            create_provider(
+                {"provider": "hybrid", "ollama_model": "local-model"},
+                environ={}, cloud_authorization_gateway=object(),
+            )
+        with self.assertRaisesRegex(ValueError, "only valid for the hybrid"):
+            create_provider(
+                {"provider": "offline"}, environ={},
+                cloud_authorization_gateway=object(),
+                cloud_principal=object(), cloud_policy_revision="policy-v1",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
