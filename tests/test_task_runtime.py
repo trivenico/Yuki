@@ -439,5 +439,52 @@ class TaskRuntimeTests(unittest.TestCase):
                          ["task.created"])
 
 
+    def test_learning_reconciliation_guard_cancels_before_cursor_advance(self):
+        class Learning:
+            def consent_state_for_owner(self, owner_id):
+                return {"local_learning": True, "model_training": False, "consent_epoch": 0}
+            def record_task_outcome(self, *args, **kwargs):
+                raise AssertionError("no event should be recorded")
+
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: (
+                actor == "alice" and action == "task:learning:reconcile" and task == ""
+            ),
+            learning_service=Learning(),
+            learning_owner_resolver=lambda run: run.owner_id,
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "learning_reconciliation_cancelled",
+        ):
+            runtime.reconcile_learning_events_with_guard(
+                actor_id="alice", should_continue=lambda: False,
+            )
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+
+    def test_learning_reconciliation_guard_fails_closed_on_callback_error(self):
+        class Learning:
+            def consent_state_for_owner(self, owner_id):
+                return {"local_learning": True, "model_training": False, "consent_epoch": 0}
+            def record_task_outcome(self, *args, **kwargs):
+                raise AssertionError("no event should be recorded")
+
+        runtime = TaskRuntime(
+            self.store,
+            authorize=lambda actor, action, task: actor == "alice" and action == "task:learning:reconcile",
+            learning_service=Learning(),
+            learning_owner_resolver=lambda run: run.owner_id,
+        )
+        def broken_guard():
+            raise OSError("private lease state")
+        with self.assertRaisesRegex(RuntimeError, "learning_reconciliation_cancelled") as raised:
+            runtime.reconcile_learning_events_with_guard(
+                actor_id="alice", should_continue=broken_guard,
+            )
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertEqual(self.store.get_learning_reconciliation_cursor("alice"), 0)
+
+
+
 if __name__ == "__main__":
     unittest.main()
