@@ -153,7 +153,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             {active.user_id, disabled.user_id},
         )
         self.assertFalse(self.auth.is_active_user("missing-account"))
-        self.assertFalse(self.auth.is_active_user("bad\\x00identifier"))
+        self.assertFalse(self.auth.is_active_user("bad\x00identifier"))
 
 
 if __name__ == "__main__":
