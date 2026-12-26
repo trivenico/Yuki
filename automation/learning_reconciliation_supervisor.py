@@ -112,28 +112,121 @@ class LearningReconciliationSupervisor:
                 self._thread = None
                 raise
 
+    def _acquire_or_renew_lease(self) -> bool:
+        if self._lease_store is None:
+            return True
+        with self._lock:
+            lease = self._lease
+        if lease is None:
+            renewed = self._lease_store.try_acquire(
+                self._lease_name, self._holder_id,
+                ttl_seconds=self._lease_ttl,
+            )
+        else:
+            renewed = self._lease_store.renew(
+                lease, ttl_seconds=self._lease_ttl,
+            )
+        with self._lock:
+            self._lease = renewed
+            if renewed is None:
+                self._lease_contentions += 1
+                self._last_error_code = "maintenance_lease_unavailable"
+        return renewed is not None
+
+    def _run_batch_with_heartbeat(self) -> dict[str, Any]:
+        if self._lease_store is None:
+            return self._worker.run_once(
+                self._owner_source(), batch_size=self._batch_size,
+            )
+
+        heartbeat_stop = Event()
+        lease_lost = Event()
+        heartbeat_interval = max(0.5, min(self._lease_ttl / 3.0, 30.0))
+
+        def heartbeat() -> None:
+            while not heartbeat_stop.wait(heartbeat_interval):
+                with self._lock:
+                    current = self._lease
+                if current is None:
+                    lease_lost.set()
+                    return
+                try:
+                    renewed = self._lease_store.renew(
+                        current, ttl_seconds=self._lease_ttl,
+                    )
+                except Exception:
+                    lease_lost.set()
+                    return
+                if renewed is None:
+                    lease_lost.set()
+                    return
+                with self._lock:
+                    if self._lease == current:
+                        self._lease = renewed
+                    else:
+                        # A changed lease identity is never silently adopted.
+                        lease_lost.set()
+                        return
+
+        heartbeat_thread = Thread(
+            target=heartbeat,
+            name="yuki-learning-lease-heartbeat",
+            daemon=True,
+        )
+        heartbeat_thread.start()
+
+        def should_continue() -> bool:
+            if self._stop.is_set() or lease_lost.is_set():
+                return False
+            with self._lock:
+                current = self._lease
+            if current is None:
+                lease_lost.set()
+                return False
+            try:
+                current_valid = self._lease_store.is_current(current)
+            except Exception:
+                current_valid = False
+            if not current_valid:
+                lease_lost.set()
+                return False
+            return not self._stop.is_set() and not lease_lost.is_set()
+
+        try:
+            owners = self._owner_source()
+            result = self._worker.run_once(
+                owners,
+                batch_size=self._batch_size,
+                should_continue=should_continue,
+            )
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=max(1.0, heartbeat_interval + 1.0))
+            if heartbeat_thread.is_alive():
+                lease_lost.set()
+
+        with self._lock:
+            final_lease = self._lease
+        try:
+            lease_valid = (
+                final_lease is not None
+                and self._lease_store.is_current(final_lease)
+            )
+        except Exception:
+            lease_valid = False
+        if lease_lost.is_set() or not lease_valid:
+            raise LearningReconciliationWorkerError("maintenance_lease_lost")
+        if self._stop.is_set():
+            raise LearningReconciliationWorkerError("reconciliation_cancelled")
+        return result
+
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                if self._lease_store is not None:
-                    if self._lease is None:
-                        self._lease = self._lease_store.try_acquire(
-                            self._lease_name, self._holder_id,
-                            ttl_seconds=self._lease_ttl,
-                        )
-                    else:
-                        self._lease = self._lease_store.renew(
-                            self._lease, ttl_seconds=self._lease_ttl,
-                        )
-                    if self._lease is None:
-                        with self._lock:
-                            self._lease_contentions += 1
-                            self._last_error_code = "maintenance_lease_unavailable"
-                        self._stop.wait(self._interval)
-                        continue
-                result = self._worker.run_once(
-                    self._owner_source(), batch_size=self._batch_size,
-                )
+                if not self._acquire_or_renew_lease():
+                    self._stop.wait(self._interval)
+                    continue
+                result = self._run_batch_with_heartbeat()
                 with self._lock:
                     self._runs += 1
                     self._last_success_at = time()
