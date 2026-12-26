@@ -192,6 +192,8 @@ class LearningReconciliationSupervisor:
                 return False
             return not self._stop.is_set() and not lease_lost.is_set()
 
+        result = None
+        worker_error: Exception | None = None
         try:
             owners = self._owner_source()
             result = self._worker.run_once(
@@ -199,6 +201,11 @@ class LearningReconciliationSupervisor:
                 batch_size=self._batch_size,
                 should_continue=should_continue,
             )
+        except Exception as exc:
+            # Defer propagation until after the lease is checked and any stale
+            # local handle is cleared. Otherwise cancellation can strand an
+            # expired generation in memory and delay safe reacquisition.
+            worker_error = exc
         finally:
             heartbeat_stop.set()
             heartbeat_thread.join(timeout=max(1.0, heartbeat_interval + 1.0))
@@ -224,6 +231,10 @@ class LearningReconciliationSupervisor:
             raise LearningReconciliationWorkerError("maintenance_lease_lost")
         if self._stop.is_set():
             raise LearningReconciliationWorkerError("reconciliation_cancelled")
+        if worker_error is not None:
+            raise worker_error
+        if not isinstance(result, dict):
+            raise LearningReconciliationWorkerError("reconciliation_result_invalid")
         return result
 
     def _run(self) -> None:
