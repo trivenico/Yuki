@@ -13,7 +13,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_store import ConversationConflict, ConversationStore
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
-from core.memory_context import build_memory_context_system_text
+from core.memory_context import MemoryContextError, build_memory_context_system_text
 
 
 class _GenerationLeaseLost(ConversationConflict):
@@ -279,6 +279,17 @@ class ConversationService:
             if self.memory_for_owner is not None:
                 memory = self.memory_for_owner(owner_id)
                 memory_text = build_memory_context_system_text(memory, user_text)
+                # Validate the exact composed prompt before persisting the user
+                # turn. The execution loop enforces this same 10,000-character
+                # ceiling; checking here prevents a failed turn being committed
+                # when individually valid guidance and memory exceed it together.
+                if memory_text is not None:
+                    combined_length = len(base_system_text or "") + 2 + len(memory_text)
+                    if combined_length > 10_000:
+                        raise MemoryContextError(
+                            "Consented memory exceeds the remaining system-context budget; "
+                            "no model request was sent."
+                        )
 
             user_result = self.store.append_message(
                 owner_id=owner_id, conversation_id=conversation_id,
