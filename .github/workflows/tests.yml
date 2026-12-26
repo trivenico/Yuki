@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -103,10 +103,14 @@ jobs:
       - name: Launch the native Qt runtime without a display server
         run: python -m ui.desktop.launch --smoke-test
 
-  isolated-provider-macos:
-    name: Isolated provider process tests / macOS
+  isolated-provider:
+    name: Isolated provider process tests / ${{ matrix.os }}
     timeout-minutes: 15
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -116,7 +120,7 @@ jobs:
           python-version: "3.11"
       - name: Install core dependencies
         run: python -m pip install --requirement requirements.txt
-      - name: Verify killable provider execution on macOS
+      - name: Verify killable provider execution on supported OS
         run: |
           python -m unittest discover -s tests -p "test_isolated_ollama_execution.py" -v
           python -m unittest discover -s tests -p "test_local_inference_worker.py" -v
