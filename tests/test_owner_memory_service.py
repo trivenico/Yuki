@@ -100,6 +100,16 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         ).context_entries(query="日本語", limit=2)
         self.assertEqual(results[0]["id"], saved["id"])
 
+    def test_lexical_retrieval_splits_punctuation_and_preserves_unicode(self):
+        self.service.set_enabled(self.owner, True)
+        saved = self.service.remember(
+            self.owner, "alpha-beta deployment, 日本語 preference"
+        )
+        results = self.service.context_for_owner(
+            self.owner.user_id
+        ).context_entries(query="deployment 日本語", limit=2)
+        self.assertEqual(results[0]["id"], saved["id"])
+
     def test_hybrid_retrieval_ranks_semantically_related_owner_memory(self):
         vectors = {
             "ship the app": (1.0, 0.0),
