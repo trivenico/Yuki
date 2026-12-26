@@ -57,8 +57,13 @@ class MemoryStore:
             raise ValueError("category must be note, preference, or lesson.")
         with self._lock, file_lock(self.path):
             entries = self._load()
-            item = {"id": uuid4().hex, "created_at": datetime.now(timezone.utc).isoformat(),
-                    "category": category, "text": text.strip()}
+            item = {
+                "id": uuid4().hex,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "category": category,
+                "provenance": "owner_explicit",
+                "text": text.strip(),
+            }
             entries.append(item)
             self._save(entries)
             return dict(item)

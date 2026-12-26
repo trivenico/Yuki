@@ -26,6 +26,20 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "verified_authenticated_user_required"):
             self.service.status(ambiguous_owner)
 
+    def test_new_owner_memory_records_explicit_provenance_in_storage_and_context(self):
+        self.service.set_enabled(self.owner, True)
+        saved = self.service.remember(
+            self.owner, "The deployment checklist requires signed artifacts."
+        )
+        self.assertEqual(saved["provenance"], "owner_explicit")
+
+        context = self.service.context_for_owner(
+            self.owner.user_id
+        ).context_entries(query="deployment signed artifacts", limit=10)
+        self.assertEqual(len(context), 1)
+        self.assertEqual(context[0]["id"], saved["id"])
+        self.assertEqual(context[0]["provenance"], "owner_explicit")
+
     def test_erase_revokes_consent_before_removing_all_owner_entries(self):
         self.service.set_enabled(self.owner, True)
         first = self.service.remember(self.owner, "first private fact")
