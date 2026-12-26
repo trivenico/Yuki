@@ -18,6 +18,9 @@ from automation.provider_health import ProviderHealthStore
 from automation.hosted_agent_activation import build_hosted_agent_activation_registry
 from automation.specialist_catalog import build_specialist_agents
 from automation.task_runtime import TaskRuntime
+from automation.learning_reconciliation import LearningReconciliationWorker
+from automation.learning_reconciliation_supervisor import LearningReconciliationSupervisor
+from automation.maintenance_lease import SQLiteMaintenanceLeaseStore
 from automation.workflow_store import WorkflowRunStore
 
 
@@ -92,4 +95,70 @@ def build_hosted_specialist_runtime(
         health_store=health_store,
         task_runtime=task_runtime,
         provider_health_store=provider_health_store,
+    )
+
+
+def build_learning_reconciliation_supervisor(
+    task_store,
+    *,
+    auth_service,
+    learning_service,
+    lease_database_path: str,
+    interval_seconds: float = 300.0,
+    batch_size: int = 100,
+    lease_ttl_seconds: float = 900.0,
+) -> LearningReconciliationSupervisor:
+    """Compose owner-authorized, consent-gated learning maintenance.
+
+    The task store is shared with the hosted control plane, but this runtime
+    receives a narrow service authorization that permits only reconciliation
+    for the authenticated owner currently being processed. Disabled accounts
+    are excluded at enumeration and rechecked immediately before each owner.
+    """
+    if not callable(getattr(auth_service, "list_active_users", None)):
+        raise TypeError("auth_service_must_list_active_users")
+    if not callable(getattr(auth_service, "is_active_user", None)):
+        raise TypeError("auth_service_must_check_active_users")
+    if not callable(getattr(learning_service, "consent_state_for_owner", None)):
+        raise TypeError("learning_service_must_expose_consent_state")
+    if not callable(getattr(learning_service, "record_task_outcome", None)):
+        raise TypeError("learning_service_must_record_task_outcomes")
+    if not isinstance(lease_database_path, str) or not lease_database_path.strip():
+        raise ValueError("learning_reconciliation_lease_path_required")
+
+    def authorize(actor_id: str, action: str, task_id: str) -> bool:
+        return (
+            action == "task:learning:reconcile"
+            and task_id == ""
+            and auth_service.is_active_user(actor_id) is True
+        )
+
+    def resolve_owner(run) -> str:
+        owner_id = getattr(run, "owner_id", None)
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("learning_task_owner_missing")
+        return owner_id
+
+    task_runtime = TaskRuntime(
+        task_store,
+        authorize=authorize,
+        learning_service=learning_service,
+        learning_owner_resolver=resolve_owner,
+    )
+    worker = LearningReconciliationWorker(
+        task_runtime,
+        owner_authorizer=auth_service.is_active_user,
+    )
+
+    def active_owner_ids():
+        users = auth_service.list_active_users()
+        return tuple(user.user_id for user in users)
+
+    return LearningReconciliationSupervisor(
+        worker,
+        owner_source=active_owner_ids,
+        interval_seconds=interval_seconds,
+        batch_size=batch_size,
+        lease_store=SQLiteMaintenanceLeaseStore(lease_database_path),
+        lease_ttl_seconds=lease_ttl_seconds,
     )
