@@ -18,10 +18,24 @@ _OPPOSITES = (
 )
 
 
-def analyze_memories(entries: Iterable[Mapping[str, object]], *, limit: int = 50) -> list[dict]:
-    """Return bounded duplicate/conflict candidates without exposing memory text."""
+def analyze_memories(
+    entries: Iterable[Mapping[str, object]], *, limit: int = 50,
+    min_overlap: float | None = None, contradictions_only: bool = False,
+) -> list[dict]:
+    """Return bounded duplicate/conflict candidates without exposing memory text.
+
+    Optional contradiction filtering and overlap thresholds support the
+    conversation adapter without changing the existing insights API.
+    """
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("memory_insight_limit_invalid")
+    if min_overlap is not None and (
+        isinstance(min_overlap, bool) or not isinstance(min_overlap, (int, float))
+        or not __import__("math").isfinite(min_overlap) or not 0.0 <= min_overlap <= 1.0
+    ):
+        raise ValueError("memory_insight_overlap_invalid")
+    if type(contradictions_only) is not bool:
+        raise ValueError("memory_insight_filter_invalid")
     records = list(islice(entries, 51))
     if len(records) > 50:
         raise ValueError("memory_insight_candidate_limit_exceeded")
@@ -51,16 +65,27 @@ def analyze_memories(entries: Iterable[Mapping[str, object]], *, limit: int = 50
                     for positive, negative in _OPPOSITES
                 )
                 negation_differs = bool(left_tokens & _NEGATION) != bool(right_tokens & _NEGATION)
-                if opposed or (negation_differs and overlap >= 0.35):
+                is_contradiction = (
+                    (opposed or negation_differs)
+                    and overlap >= min_overlap
+                ) if min_overlap is not None else (
+                    opposed or (negation_differs and overlap >= 0.35)
+                )
+                if is_contradiction:
                     kind, confidence = "possible_contradiction", round(min(0.95, max(0.55, overlap + 0.25)), 4)
                     explanation = "Shared terminology with opposing terms or negation; review context and dates."
+                    signals = (
+                        (["opposing_terms"] if opposed else [])
+                        + (["negation_mismatch"] if negation_differs else [])
+                    )
                 elif overlap >= 0.85:
                     kind, confidence = "possible_duplicate", round(overlap, 4)
                     explanation = "High lexical overlap; review provenance before consolidation."
-            if kind:
+            if kind and (not contradictions_only or kind == "possible_contradiction"):
                 findings.append({
                     "kind": kind, "confidence": confidence,
                     "left_memory_id": left_id, "right_memory_id": right_id,
+                    "signals": signals if kind == "possible_contradiction" else [],
                     "explanation": explanation, "requires_human_review": True,
                 })
     findings.sort(key=lambda item: (item["confidence"], item["kind"]), reverse=True)
