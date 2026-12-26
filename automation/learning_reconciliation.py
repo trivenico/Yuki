@@ -33,6 +33,7 @@ class LearningReconciliationWorker:
 
     def run_once(
         self, owner_ids: Iterable[str], *, batch_size: int = 100,
+        should_continue: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Process one bounded pass for explicitly supplied authenticated owners.
 
@@ -46,10 +47,25 @@ class LearningReconciliationWorker:
             raise ValueError("batch_size_out_of_range")
         if isinstance(owner_ids, (str, bytes)):
             raise TypeError("owner_ids_must_be_an_iterable_of_owner_identifiers")
+        if should_continue is not None and not callable(should_continue):
+            raise TypeError("should_continue_must_be_callable")
+
+        def check_continuation() -> None:
+            if should_continue is None:
+                return
+            try:
+                keep_running = should_continue()
+            except Exception:
+                raise LearningReconciliationWorkerError(
+                    "reconciliation_cancellation_check_failed",
+                ) from None
+            if keep_running is not True:
+                raise LearningReconciliationWorkerError("reconciliation_cancelled")
         totals = {"owners": 0, "scanned": 0, "recorded": 0, "skipped": 0}
         seen: set[str] = set()
         inspected = 0
         for owner_id in owner_ids:
+            check_continuation()
             inspected += 1
             if inspected > self._max_owners * 10:
                 raise LearningReconciliationWorkerError("owner_input_scan_limit_exceeded")
@@ -74,6 +90,9 @@ class LearningReconciliationWorker:
             if authorization_failed:
                 raise LearningReconciliationWorkerError("owner_authorization_failed")
 
+            # Recheck after authorization so a lease loss or shutdown that
+            # happened during the authorization call cannot start new work.
+            check_continuation()
             reconciliation_failed = False
             try:
                 result = self._task_runtime.reconcile_learning_events(
