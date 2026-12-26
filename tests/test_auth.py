@@ -136,5 +136,25 @@ class BuiltInAuthServiceTests(unittest.TestCase):
             service.approve(run.run_id, request_context="forged-user-token", expected_version=approved.version)
 
 
+    def test_active_account_enumeration_excludes_disabled_users(self):
+        active = self.auth.create_account("active.user", "A sufficiently long password 3!")
+        disabled = self.auth.create_account("disabled.user", "Another secure password 4!")
+        self.assertTrue(self.auth.is_active_user(active.user_id))
+        self.assertIn(disabled.user_id, {user.user_id for user in self.auth.list_users()})
+        self.assertIn(disabled.user_id, {user.user_id for user in self.auth.list_active_users()})
+        self.assertTrue(self.auth.disable_user(disabled.user_id))
+        self.assertFalse(self.auth.is_active_user(disabled.user_id))
+        self.assertEqual(
+            {user.user_id for user in self.auth.list_active_users()},
+            {active.user_id},
+        )
+        self.assertEqual(
+            {user.user_id for user in self.auth.list_users()},
+            {active.user_id, disabled.user_id},
+        )
+        self.assertFalse(self.auth.is_active_user("missing-account"))
+        self.assertFalse(self.auth.is_active_user("bad\\x00identifier"))
+
+
 if __name__ == "__main__":
     unittest.main()
