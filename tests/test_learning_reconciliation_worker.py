@@ -139,5 +139,47 @@ class LearningReconciliationWorkerTests(unittest.TestCase):
             worker.run_once(["alice"])
 
 
+    def test_cooperative_cancellation_stops_before_next_owner(self):
+        class Runtime:
+            def __init__(self):
+                self.calls = []
+            def reconcile_learning_events(self, *, actor_id, limit):
+                self.calls.append(actor_id)
+                return {"scanned": 1, "recorded": 1, "skipped": 0, "last_event_id": 1}
+
+        runtime = Runtime()
+        checks = iter((True, True, False))
+        worker = LearningReconciliationWorker(
+            runtime, owner_authorizer=lambda owner: owner in {"alice", "bob"},
+        )
+        with self.assertRaisesRegex(
+            LearningReconciliationWorkerError, "reconciliation_cancelled",
+        ):
+            worker.run_once(
+                ["alice", "bob"],
+                should_continue=lambda: next(checks),
+            )
+        self.assertEqual(runtime.calls, ["alice"])
+
+    def test_cancellation_check_failure_fails_closed(self):
+        class Runtime:
+            def reconcile_learning_events(self, *, actor_id, limit):
+                raise AssertionError("reconciliation must not start")
+
+        def broken_check():
+            raise OSError("private supervisor state")
+
+        worker = LearningReconciliationWorker(
+            Runtime(), owner_authorizer=lambda owner: True,
+        )
+        with self.assertRaisesRegex(
+            LearningReconciliationWorkerError, "cancellation_check_failed",
+        ) as raised:
+            worker.run_once(["alice"], should_continue=broken_check)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertIsNone(raised.exception.__context__)
+
+
+
 if __name__ == "__main__":
     unittest.main()
