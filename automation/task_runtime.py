@@ -57,6 +57,10 @@ class TaskRecord:
     lease_expires_at: str | None
 
 
+class LearningReconciliationCancelled(RuntimeError):
+    """Cooperative cancellation before a learning event page is committed."""
+
+
 class TaskRuntime:
     """Task-oriented API with idempotent enqueue and versioned progress events."""
 
@@ -413,7 +417,10 @@ class TaskRuntime:
         return self._record(failed)
 
 
-    def reconcile_learning_events(self, *, actor_id: str, limit: int = 100) -> dict[str, int]:
+    def reconcile_learning_events(
+        self, *, actor_id: str, limit: int = 100,
+        should_continue: Callable[[], bool] | None = None,
+    ) -> dict[str, int]:
         """Replay committed terminal events into consented owner learning.
 
         This is a host-maintenance capability, not a user-facing task action.
@@ -429,7 +436,24 @@ class TaskRuntime:
             raise PermissionError("learning reconciliation is not authorized.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
+        if should_continue is not None and not callable(should_continue):
+            raise TypeError("should_continue_must_be_callable")
 
+        def check_continuation() -> None:
+            if should_continue is None:
+                return
+            try:
+                allowed = should_continue()
+            except Exception:
+                raise LearningReconciliationCancelled(
+                    "learning_reconciliation_cancelled",
+                ) from None
+            if allowed is not True:
+                raise LearningReconciliationCancelled(
+                    "learning_reconciliation_cancelled",
+                )
+
+        check_continuation()
         cursor = self.store.get_learning_reconciliation_cursor(actor)
         events = self.store.list_task_events_after_event_id(
             after_event_id=cursor, limit=limit,
@@ -437,6 +461,7 @@ class TaskRuntime:
         recorded = skipped = 0
         last_event_id = cursor
         for event in events:
+            check_continuation()
             last_event_id = event.event_id
             # Only committed terminal outcomes are eligible learning signals.
             # Filter ordinary task/progress/artifact events before database or
@@ -488,6 +513,7 @@ class TaskRuntime:
                 continue
             outcome = "success" if event.kind == "task.completed" else "failure"
             source_event_id = f"task:{run.run_id}:{outcome}:{state_version}"
+            check_continuation()
             try:
                 accepted = self.learning_service.record_task_outcome(
                     actor, outcome, source_event_id=source_event_id,
@@ -503,6 +529,7 @@ class TaskRuntime:
                 # intact, but this event must not be promoted into learning.
                 skipped += 1
 
+        check_continuation()
         if events:
             self.store.advance_learning_reconciliation_cursor(
                 actor, expected_event_id=cursor, next_event_id=last_event_id,
@@ -515,6 +542,15 @@ class TaskRuntime:
         }
 
 
+
+    def reconcile_learning_events_with_guard(
+        self, *, actor_id: str, limit: int = 100,
+        should_continue: Callable[[], bool],
+    ) -> dict[str, int]:
+        """Reconcile with cancellation checks inside the durable event page."""
+        return self.reconcile_learning_events(
+            actor_id=actor_id, limit=limit, should_continue=should_continue,
+        )
 
     def retry_failed(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
         """Explicitly enqueue a fresh task from failed/interrupted work; never replay in place.
