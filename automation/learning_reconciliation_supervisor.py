@@ -215,6 +215,12 @@ class LearningReconciliationSupervisor:
         except Exception:
             lease_valid = False
         if lease_lost.is_set() or not lease_valid:
+            with self._lock:
+                if self._lease == final_lease:
+                    # A stale generation must never be renewed again. Clear
+                    # only our local handle; a later loop may safely contend
+                    # for a fresh lease after the current holder releases it.
+                    self._lease = None
             raise LearningReconciliationWorkerError("maintenance_lease_lost")
         if self._stop.is_set():
             raise LearningReconciliationWorkerError("reconciliation_cancelled")
