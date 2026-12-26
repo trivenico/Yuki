@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any, Callable
 
+from automation.task_runtime import LearningReconciliationCancelled
+
 
 class LearningReconciliationWorkerError(RuntimeError):
     """A bounded learning reconciliation batch could not be completed."""
@@ -107,11 +109,11 @@ class LearningReconciliationWorker:
                     result = self._task_runtime.reconcile_learning_events(
                         actor_id=owner_id, limit=batch_size,
                     )
-            except Exception as exc:
-                if exc.__class__.__name__ == "LearningReconciliationCancelled":
-                    raise LearningReconciliationWorkerError(
-                        "reconciliation_cancelled",
-                    ) from None
+            except LearningReconciliationCancelled:
+                raise LearningReconciliationWorkerError(
+                    "reconciliation_cancelled",
+                ) from None
+            except Exception:
                 # Raise after leaving the except block so the underlying
                 # exception is not retained as __context__ or exposed by a
                 # traceback. Correlation belongs in protected host telemetry.
