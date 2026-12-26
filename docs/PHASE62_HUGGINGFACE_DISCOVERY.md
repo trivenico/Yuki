@@ -1,9 +1,34 @@
 # Phase 62 — Hugging Face model discovery
 
-Yuki's discovery feature searches public Hugging Face Hub metadata only. It never downloads model weights, installs dependencies, executes repository code, or changes the active provider. Candidate models require human review of the model card, license, security posture, hardware requirements, context window, and task-specific evaluation before use.
+This document is the original Phase 62 discovery-policy note. The more complete
+operational interface, supported task list, output schema, and test coverage are
+documented in [PHASE62_HUGGINGFACE_MODEL_DISCOVERY.md](PHASE62_HUGGINGFACE_MODEL_DISCOVERY.md).
+Both files describe the same Phase 62 capability; they are complementary records,
+not separate phase deliveries.
 
-Search source: https://huggingface.co/models
+## Canonical implementation
 
-Run the discovery command after implementation with `python -m providers.huggingface_discovery --query "instruction model" --task text-generation --limit 10`.
+- Discovery client: `providers.huggingface_discovery.HuggingFaceDiscovery`
+- CLI entry point: `yuki_model_discovery.py`
+- Regression tests: `tests/test_huggingface_discovery.py`
 
-Discovery results are not endorsements or benchmark scores. Missing license metadata is a review blocker; gated models require separate access review. Credentials, if configured, are sent only to the official Hugging Face Hub API endpoint. The model catalog should not auto-enable or auto-download new models.
+Run discovery with:
+
+```bash
+python yuki_model_discovery.py --task text-generation --sort downloads --limit 10
+```
+
+The client queries public Hugging Face Hub model metadata only. It does not
+download model weights, install dependencies, execute repository code, or change
+the active provider. Results require human review of the model card, license,
+security posture, hardware requirements, context window, and task-specific
+evaluation before use.
+
+Discovery results are not endorsements or benchmark scores. Missing license
+metadata is a review blocker; gated models require separate access review.
+Optional credentials are read from `HF_TOKEN` and sent only to the official
+Hugging Face Hub API endpoint. Never put tokens in command-line arguments,
+source code, YAML, or committed files.
+
+See the companion document for request bounds, output fields, review flags,
+security limitations, and mocked test coverage.
