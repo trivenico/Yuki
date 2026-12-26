@@ -256,7 +256,7 @@ class BuiltInAuthService:
 
     def is_active_user(self, user_id):
         """Revalidate an account immediately before an owner-scoped background action."""
-        if not isinstance(user_id, str) or not user_id or len(user_id) > 200 or "\\x00" in user_id:
+        if not isinstance(user_id, str) or not user_id or len(user_id) > 200 or "\x00" in user_id:
             return False
         with self._connect() as db:
             row = db.execute(
