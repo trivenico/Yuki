@@ -68,7 +68,7 @@ Before enabling a real listener in the desktop UI:
 6. Wake detection only opens the existing bounded conversation path. It does
    not itself authorize tool execution or computer control.
 7. Hardware tests measure false activations per hour, missed activations,
-   CPU/RAM use, and recovery from microphone errors on Windows, macOS and Linux.
+   CPU/RAM use, and recovery from microphone errors on the supported desktop targets: Windows and Linux.
 
 The user has no desktop hardware available for microphone acceptance testing
 yet, so CI tests validate lifecycle contracts only—not real acoustic quality.
