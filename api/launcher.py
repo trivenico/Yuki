@@ -32,6 +32,7 @@ from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from learning.service import OwnerLearningService
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
+from automation.hosted_specialist_runtime import build_learning_reconciliation_supervisor
 from companion.memory import MemoryConsentStore
 from companion.secure_memory import EncryptedMemoryStore
 from core.owner_memory_service import OwnerMemoryService
@@ -144,6 +145,17 @@ def create_app():
         specialist_control_plane = build_hosted_specialist_runtime(
             profile_root, provider_manager=provider_manager,
         )
+        # Learning reconciliation is a narrow owner-scoped maintenance service:
+        # it reads committed task outcomes, checks active accounts and consent,
+        # and is stopped before provider resources during application shutdown.
+        learning_reconciliation_supervisor = build_learning_reconciliation_supervisor(
+            specialist_control_plane.task_runtime.store,
+            auth_service=auth,
+            learning_service=learning_service,
+            lease_database_path=str(profile_root / "learning-reconciliation-leases.sqlite3"),
+        )
+        owned_resources = (*owned_resources, learning_reconciliation_supervisor)
+        learning_reconciliation_supervisor.start()
         memory_consent = MemoryConsentStore(profile_root / "memory-consent.json")
         def encrypted_owner_memory_store(path: Path, owner_id: str):
             owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
