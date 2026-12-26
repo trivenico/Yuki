@@ -32,7 +32,7 @@ def analyze_memories(
         raise ValueError("memory_insight_limit_invalid")
     if min_overlap is not None and (
         isinstance(min_overlap, bool) or not isinstance(min_overlap, (int, float))
-        or not math.isfinite(min_overlap) or not 0.0 <= min_overlap <= 1.0
+        or not 0.0 <= min_overlap <= 1.0 or not math.isfinite(min_overlap)
     ):
         raise ValueError("memory_insight_overlap_invalid")
     if type(contradictions_only) is not bool:
