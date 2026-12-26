@@ -202,6 +202,7 @@ class LearningReconciliationSupervisorTests(unittest.TestCase):
             self.assertIsNone(health["last_success_at"])
             self.assertEqual(health["totals"]["owners"], 0)
             self.assertEqual(health["last_error_code"], "reconciliation_cancelled")
+            self.assertIsNone(health["lease_generation"])
             supervisor.stop(timeout_seconds=2)
             self.assertTrue(takeover_store.is_current(takeover))
 
