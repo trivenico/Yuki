@@ -208,3 +208,40 @@ The following refs were compared against current `main`; all are substantially d
 - Its 17 push workflows were queued (16) or pending (1); combined status had no entries.
 - The repository connector cannot run the Python test suite locally. No test pass, exact-head CI pass, or production-readiness claim is made.
 - No PR was created, merged, closed, retargeted or modified. No branch was deleted, rewritten or force-updated.
+
+
+## Follow-up PR, branch and CI triage — 27 Dec 2026
+
+### Latest CI observation for the current mainline documentation commit
+
+For `02b186c75ba740634a118910f0e4dbd9c67e173a`, GitHub returned 17 push workflow runs: 9 queued and 8 pending at the time of this observation; all had null conclusions. The combined commit status endpoint returned no status entries. These are not passing checks. Re-query before any release decision.
+
+### Additional historical PR review
+
+- PR #1498's description confirms the terminal integration is part of a much broader stack: canonical CLI/terminal consolidation, capability inventory, skill discovery/audit, specialist catalog and intent routing, provider readiness/health, operator-supervised task controls and request-scoped tool authorization. A number of these foundations are already present on current main. The PR remains draft/open and targets `cli/brain-command-surface`; its reported mergeability does not validate its base or stack.
+- PR #1545 proposes POSIX worker-fleet readiness and lifecycle work, but explicitly does not provide OS sandboxing, resource limits, filesystem confinement or secret isolation. Treat it as a later optional host-specific adapter, not a substitute for spawn-safe cross-platform worker isolation.
+- PR #1595 documents owner-consented preference learning and separate model-training eligibility. Its own safety notes correctly state that it does not retrain model weights and that learning-ledger deletion is not account-wide erasure. Reconcile implementation against current main before recovering anything; do not imply daily conversations update foundation-model weights.
+
+### Additional branch inventory
+
+A further 100 branch names were inspected after the previously recorded 600-entry inventory (700 names observed across those searches; GitHub pagination remains incomplete). This page surfaced additional families for:
+- terminal composition, memory consent and provider lifecycle;
+- shared resource lifecycle and local Brain composition;
+- authenticated terminal entrypoints and atomic task/worker transitions;
+- Knowledge Core schema/repository design and source-scoped authorization;
+- extensive security audits covering API tenancy, memory provenance, worker isolation, provider routing, tool execution, secrets, and supply-chain controls;
+- AGI/agentic intelligence roadmap and capability documentation.
+
+Branch names alone do not establish code quality, test status, or integration. No branch was merged, deleted, rewritten, or force-updated during this review.
+
+### Updated execution order
+
+1. Terminal runtime ownership seam: borrow the shared provider manager and workers; preserve legacy commands, skill approvals, dashboard and Brain plan/status.
+2. Verify existing CI and remove duplicate/conflicting workflows only through a separately reviewed, evidence-backed maintenance change; do not assume the queued workflows are healthy.
+3. Complete the inference admission coordinator (issues #576 and #568) without weakening exact worker-claim fencing.
+4. Finish worker isolation and effective resource limits (issues #562 and #567); POSIX fork-based fleet work alone is not cross-platform production isolation.
+5. Finish owner-wide erasure, persistence concurrency and backup/recovery semantics (issues #339/#338, #345, #1072).
+6. Complete Linux/Windows packaging and security acceptance (issues #367, #327, #331).
+7. Only then evaluate GPU/accelerator backends. Add CUDA C++, Triton, JAX, Rust, C++, Mojo/MAX or TypeScript where measured workloads justify them; keep Python as orchestration and avoid speculative multi-language complexity.
+
+No source-code change was made in this follow-up because the repository connector cannot run the focused terminal test suite. The current source seam is well understood, but a safe implementation requires tests for dynamic provider resolution, terminal-owned resource cleanup, dashboard/Brain continuity, startup rollback and legacy command compatibility before switching the default terminal.
