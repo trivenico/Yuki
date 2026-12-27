@@ -148,3 +148,9 @@ The current provider factory, HybridProvider classified dispatch, durable single
 PR #1611 remains draft/open and PR #1610 remains draft/open. Both are stacked/divergent; neither was merged. PR #1611's useful forwarding behavior was selectively reconciled, but its broader test/host integration gaps remain. No branch was deleted or rewritten.
 
 Validation on exact latest source commit `39d64229cc44967f2b0dc5921854130e368b0884`: 16 push workflows observed (queued/pending), no combined status entries. Tests were not run locally. No CI pass or production-readiness claim is made.
+
+
+### Compatibility follow-up
+
+- `f911601` and `33b9b82` preserve the existing injectable Brain factory contract: trusted cloud arguments are forwarded only when the complete explicit dependency set is supplied. With no cloud authorization, no new keyword arguments are passed to existing custom factories.
+- Latest exact source/test commit is `33b9b82b6233129acdccf3e2a7409eb82d1bc565`. Its 16 push workflows are pending/queued and combined status is empty. No local test execution is available in this connector session.
