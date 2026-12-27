@@ -90,7 +90,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         renewed = self.jobs.renew_job_lease(
             self.device.token, claimed.job_id, lease_token=claimed.lease_token,
         )
-        with sqlite3.connect(self.reservations.path) as db:
+        with closing(sqlite3.connect(self.reservations.path)) as db, db:
             expiry = db.execute(
                 "SELECT expires_at FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
@@ -143,7 +143,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             self.reservations, limit=10,
         )
         self.assertEqual(reconciled, {"processed": 1, "remaining": 0})
-        with sqlite3.connect(self.reservations.path) as db:
+        with closing(sqlite3.connect(self.reservations.path)) as db, db:
             state = db.execute(
                 "SELECT status FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
@@ -193,7 +193,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
     def test_expired_worker_claim_journals_and_reconciles_reservation_release(self):
         reservation, _ = self._reserve_and_bind()
         claimed = self.jobs.claim_next(self.device.token)
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.execute(
                 "UPDATE inference_jobs SET lease_expires_at=? WHERE job_id=?",
                 ("2000-01-01T00:00:00+00:00", claimed.job_id),
@@ -212,7 +212,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             self.reservations, limit=10,
         )
         self.assertEqual(reconciled, {"processed": 1, "remaining": 0})
-        with sqlite3.connect(self.reservations.path) as db:
+        with closing(sqlite3.connect(self.reservations.path)) as db, db:
             ledger = db.execute(
                 "SELECT status FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
