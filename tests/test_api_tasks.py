@@ -45,15 +45,16 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
 
-    def request(self, path, token=None, method="GET", query=b""):
+    def request(self, path, token=None, method="GET", query=b"", body=b"", extra_headers=None):
         sent = []
         headers = [] if token is None else [(b"authorization", ("Bearer " + token).encode("ascii"))]
+        headers.extend(extra_headers or [])
         scope = {
             "type": "http", "method": method, "path": path,
             "query_string": query, "headers": headers,
         }
         async def receive():
-            return {"type": "http.request", "body": b"", "more_body": False}
+            return {"type": "http.request", "body": body, "more_body": False}
         async def send(message):
             sent.append(message)
         asyncio.run(self.app(scope, receive, send))
@@ -108,6 +109,65 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
             query=b"&".join([b"limit=1"] * 9),
         )
         self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
+    def test_authenticated_owner_can_create_queued_task_idempotently(self):
+        body = json.dumps({
+            "name": "Summarize a local document",
+            "steps": [{"name": "inspect", "action": "emit", "argument": "summary"}],
+        }).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json"),
+            (b"idempotency-key", b"create-task-001"),
+        ]
+        status, created = self.request(
+            "/v1/tasks", self.session_a.token, method="POST",
+            body=body, extra_headers=headers,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(created["state"], "queued")
+        self.assertEqual(created["name"], "Summarize a local document")
+        self.assertIsNone(created["lease_owner"])
+        status, repeated = self.request(
+            "/v1/tasks", self.session_a.token, method="POST",
+            body=body, extra_headers=headers,
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(repeated["task_id"], created["task_id"])
+        status, listed = self.request("/v1/tasks", self.session_a.token)
+        self.assertEqual(status, 200)
+        self.assertIn(created["task_id"], [item["task_id"] for item in listed["tasks"]])
+
+    def test_task_creation_requires_idempotency_key_and_strict_json(self):
+        headers = [(b"content-type", b"application/json")]
+        status, body = self.request(
+            "/v1/tasks", self.session_a.token, method="POST",
+            body=b'{"name":"x","steps":[{"name":"s","action":"emit","argument":"x"}]}',
+            extra_headers=headers,
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+        headers.append((b"idempotency-key", b"bad-key"))
+        status, body = self.request(
+            "/v1/tasks", self.session_a.token, method="POST",
+            body=b'{"name":"x","name":"y","steps":[]}',
+            extra_headers=headers,
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
+    def test_task_creation_rejects_cross_owner_payload_fields(self):
+        body = json.dumps({
+            "name": "attempted owner override",
+            "steps": [{"name": "inspect", "action": "emit", "argument": "x"}],
+            "owner_id": self.user_b.user_id,
+        }).encode("utf-8")
+        headers = [
+            (b"content-type", b"application/json"),
+            (b"idempotency-key", b"owner-override"),
+        ]
+        status, response = self.request(
+            "/v1/tasks", self.session_a.token, method="POST",
+            body=body, extra_headers=headers,
+        )
+        self.assertEqual((status, response["error"]), (400, "invalid_task_definition"))
 
     def test_task_route_length_is_bounded(self):
         status, body = self.request(
