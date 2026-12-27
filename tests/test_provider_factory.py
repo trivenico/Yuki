@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from providers.factory import create_provider
 from providers.gemini_cli import GeminiCLIProvider
@@ -43,8 +44,9 @@ class ProviderFactoryTests(unittest.TestCase):
         self.assertIsInstance(provider, HybridProvider)
         self.assertEqual(provider.cloud_tasks, frozenset({"summarize_public_page"}))
         self.assertFalse(provider.cloud_routing_enabled)
-        with self.assertRaisesRegex(RuntimeError, "task-bound owner consent"):
-            provider.generate_for("summarize_public_page", "public text")
+        with patch.object(provider.local_provider, "generate", return_value="local result") as local_generate:
+            self.assertEqual(provider.generate_for("summarize_public_page", "public text"), "local result")
+        local_generate.assert_called_once_with("public text")
 
     def test_openai_factory_uses_configured_model_and_timeout(self):
         provider = create_provider(
