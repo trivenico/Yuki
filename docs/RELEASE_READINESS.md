@@ -137,3 +137,11 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - Desktop launcher composition uses the lazy adapter; regression tests were added for concurrency, shutdown races, streaming and initialization/close failures.
 - Exact-head GitHub Actions were queued at the time of this update. No local test execution, CI pass, packaged-app acceptance or production readiness is claimed.
 - The feature was selectively ported from the divergent historical desktop lazy-provider branch; no PR or branch state was changed.
+
+## 27 December 2026 — desktop onboarding integration audit
+
+- The durable `DesktopOnboarding` state machine exists and has unit coverage for sequential acceptance, persistence, invalid state, symlink rejection and private-file permissions.
+- The current Qt launcher does not import or instantiate `DesktopOnboarding`; its visible first-run path is still local-account sign-in. The six-step onboarding state machine is therefore **not yet connected to the actual desktop UI**.
+- The existing launcher also does not yet present a guided provider-selection and connectivity-validation flow before the first conversation. Lazy provider construction is in place, but it is not a substitute for onboarding.
+- Next implementation must compose the UI with the existing state machine, use real readiness/provider probes, keep credentials in OS secret storage, and preserve explicit privacy/skill-permission review. Do not mark issue #347 complete until fresh-profile Windows/Linux acceptance covers the full path.
+- The integration test commit `c6fb900e031be4fd576b994a3426c644215f6361` is present on `main`. Its inspected push workflow snapshot had 16 queued runs and one pending run, with no completed conclusions; no test or CI pass is claimed.
