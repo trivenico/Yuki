@@ -6,6 +6,7 @@ import os
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from companion.memory import MemoryStore
@@ -29,6 +30,39 @@ class JsonFileStoreTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
                 self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+
+    def test_atomic_write_fsync_failure_preserves_previous_file_and_cleans_temp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"stable": True}), encoding="utf-8")
+
+            with patch("core.json_file_store.os.fsync", side_effect=OSError("simulated I/O failure")):
+                with self.assertRaises(OSError):
+                    atomic_write_json(path, {"replacement": True})
+
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")),
+                {"stable": True},
+            )
+            self.assertEqual(list(path.parent.glob("*.tmp")), [])
+
+    def test_memory_add_surfaces_persistence_failure_without_reporting_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            store = MemoryStore(path)
+            store.add("previously committed entry")
+
+            with patch(
+                "companion.memory.atomic_write_json",
+                side_effect=OSError("simulated disk full"),
+            ):
+                with self.assertRaisesRegex(OSError, "simulated disk full"):
+                    store.add("must not be reported as saved")
+
+            self.assertEqual(
+                [entry["text"] for entry in store.list(limit=10)],
+                ["previously committed entry"],
+            )
 
     def test_independent_memory_instances_do_not_lose_concurrent_updates(self):
         with tempfile.TemporaryDirectory() as directory:
