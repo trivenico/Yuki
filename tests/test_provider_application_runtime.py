@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from core.authorization import Principal
 from core.provider_application_runtime import (
     ProviderApplicationRuntime,
     build_provider_application_runtime,
@@ -49,6 +50,7 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
 
     def test_cloud_authority_reaches_initial_and_switched_hybrid_providers(self):
         gateway, revision = object(), "policy-v1"
+        principal = Principal(principal_id="owner-1", kind="human", permissions=frozenset({"provider:cloud_generate"}))
         provider = Mock()
         manager = Mock()
         adapter = Mock(provider=provider, stream_model=Mock())
@@ -64,11 +66,13 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
                 state_path=Path(directory) / "selection.json",
                 environ={},
                 cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
                 cloud_policy_revision=revision,
             )
             create.assert_called_once_with(
                 {"provider": "hybrid"}, environ={},
                 cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
                 cloud_policy_revision=revision,
             )
             manager_type.call_args.kwargs["provider_factory"](
@@ -95,6 +99,7 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
                 state_path=Path(directory) / "selection.json",
                 environ={},
                 cloud_authorization_gateway=object(),
+                cloud_principal=Principal(principal_id="owner-1", kind="human", permissions=frozenset({"provider:cloud_generate"})),
                 cloud_policy_revision="policy-v1",
             )
             switched_factory = manager_type.call_args.kwargs["provider_factory"]
