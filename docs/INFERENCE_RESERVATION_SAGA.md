@@ -2,7 +2,7 @@
 
 ## Mainline revalidation — 27 December 2026
 
-This section supersedes older baseline statements below where they describe the current implementation. Rechecked against canonical `main` at `0f852df79a20296e11f50b6aac2f11c62baba83e`.
+This section supersedes older baseline statements below where they describe the current implementation. Rechecked against canonical `main` at `17d9ad3c4b4248ba4d400deffa62491a362a14ff`.
 
 Implemented on current `main`:
 
@@ -250,3 +250,10 @@ The current LocalInferenceWorker owns only a job-lease heartbeat. It does not re
 In addition to the existing matrix, explicitly test: crashes between jobs intent, reservation-ledger mutation, jobs binding and acknowledgement; reserve retry after a lost response; exact job/task identity mismatch; stale reservation generation at provider start and at publication; job heartbeat succeeds while reservation heartbeat fails and vice versa; cancellation and device revocation races; duplicate release; startup with partially migrated schema; worker shutdown with either heartbeat blocked; and coordinator identity mismatch in API/runtime composition.
 
 Until this complete path and all tests are implemented, do not enable reservation-backed dispatch or claim issue #576 is resolved. No cross-file atomicity or exactly-once external provider execution should be claimed. This clarification is an implementation contract, not evidence that the lifecycle is complete.
+
+
+## Follow-up verification — 27 December 2026
+
+A subsequent read of canonical `main` reconfirmed that the owner-facing `POST /v1/inference/jobs` and retry route still return HTTP 503 `reservation_bound_admission_unavailable` whenever the production reservation service is configured. The guard is intentional: the current encrypted operation journal and worker-claim-bound reserve/bind/renew/release lifecycle do not yet constitute an owner-session-authorized pre-claim admission saga. No dispatch-enabling change is made by this verification.
+
+The remaining implementation must establish an owner-authenticated coordinator, durable encrypted intent before reservation mutation, stable idempotency across retries, exact reservation outcome persistence, queued-job binding, and bounded reconciliation for ambiguous cross-store outcomes. It must be covered by restart, concurrency, cancellation/revocation race, owner-isolation, expiry and fault-injection tests on supported platforms. Until that evidence exists, keep the fail-closed API response and do not claim production inference admission is ready.
