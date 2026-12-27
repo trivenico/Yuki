@@ -222,6 +222,56 @@ def build_yuki_application_runtime(
 
 
 
+def handle_local_memory_command(
+    runtime: YukiApplicationRuntime,
+    command: str,
+    *,
+    input_fn=input,
+    output_fn=print,
+) -> bool:
+    """Handle explicit, owner-scoped memory-context consent commands.
+
+    Enabling requires a second direct confirmation. Disabling immediately
+    revokes future retrieval; it does not erase saved notes.
+    """
+    if not isinstance(command, str) or not command.strip().startswith("/memory context"):
+        return False
+    parts = command.strip().split()
+    if len(parts) != 3 or parts[:2] != ["/memory", "context"] or parts[2] not in {
+        "status", "enable", "disable",
+    }:
+        output_fn("Usage: /memory context status|enable|disable")
+        return True
+
+    from types import SimpleNamespace
+
+    owner = SimpleNamespace(user_id=runtime.owner_id)
+    try:
+        if parts[2] == "status":
+            enabled = runtime.memory_service.status(owner)["enabled"]
+            output_fn("Yuki memory context: " + ("enabled" if enabled else "disabled"))
+        elif parts[2] == "enable":
+            try:
+                confirmation = input_fn(
+                    "Enable saved-memory retrieval in future chat turns? [y/N] "
+                )
+            except (EOFError, KeyboardInterrupt):
+                confirmation = ""
+            if not isinstance(confirmation, str) or confirmation.strip().casefold() not in {
+                "y", "yes",
+            }:
+                output_fn("Yuki memory context remains unchanged.")
+                return True
+            runtime.memory_service.set_enabled(owner, True)
+            output_fn("Yuki memory context enabled. Existing notes were not changed.")
+        else:
+            runtime.memory_service.set_enabled(owner, False)
+            output_fn("Yuki memory context disabled. Saved notes were retained.")
+    except (PermissionError, RuntimeError, ValueError, OSError) as exc:
+        output_fn("Yuki memory consent change failed safely (" + type(exc).__name__ + ").")
+    return True
+
+
 def run_local_chat() -> int:
     """Run the persistent, owner-scoped chat surface from the canonical launcher."""
     from uuid import uuid4
@@ -229,7 +279,7 @@ def run_local_chat() -> int:
     runtime = build_yuki_application_runtime()
     try:
         conversation = runtime.conversations.create(owner_id=runtime.owner_id)
-        print("Yuki is ready. Type /quit to end this conversation.")
+        print("Yuki is ready. Use /memory context status|enable|disable to manage memory; /quit exits.")
         while True:
             try:
                 user_text = input("You > ")
@@ -237,6 +287,8 @@ def run_local_chat() -> int:
                 print()
                 break
             if not user_text.strip():
+                continue
+            if handle_local_memory_command(runtime, user_text):
                 continue
             if user_text.strip().casefold() in {"/quit", "/exit"}:
                 break
@@ -255,4 +307,4 @@ def run_local_chat() -> int:
     return 0
 
 
-__all__ = ["YukiApplicationRuntime", "build_yuki_application_runtime", "run_local_chat"]
+__all__ = ["YukiApplicationRuntime", "build_yuki_application_runtime", "handle_local_memory_command", "run_local_chat"]
