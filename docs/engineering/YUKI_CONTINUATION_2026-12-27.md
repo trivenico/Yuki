@@ -436,3 +436,23 @@ Freshly re-read the current `main` implementation and regression fixtures for op
 - The three legacy branches `fix/cgroup-mountinfo-resolution`, `fix/cgroup-mountinfo-resolution-v2`, and `fix/cgroup-mountinfo-resolution-v3` are all highly divergent (30/2940, 16/2940, and 19/2940 ahead/behind respectively) and include duplicated device-agent/pairing/scheduler modules. No wholesale merge is justified.
 
 Disposition: the core cgroup mount-resolution and fractional-capacity source paths are present on main, but issues #567/#570/#573 should remain open until exact-current-head CI and supported-host evidence pass. Do not close based on source presence alone. The independent reservation/dispatch gaps remain #568/#576.
+
+
+### Supervised evolution and terminal composition branch audit — 27 December
+
+A fresh parallel comparison covered the self-evolution and terminal/runtime branch families.
+
+**Evolution branches**
+- `phase125-safe-self-evolution-core` is 256 commits ahead / 3,192 behind and changes 100+ paths across provider factories, config, approval, execution journals, sandboxing, recovery, release gates, workflows and tests. `phase126-self-evolution-inventory-ci-fix` is 255 / 3,192; `phase111-durable-evolution-operations` is 215 / 3,192. These are historical platform snapshots, not safe merge candidates.
+- `feat/evolution-execution-gate` is only 3 commits ahead but adds a preparation-only gate and tests. The gate returns an immutable sandbox spec after a callback returns literal `True`; it does not launch a sandbox or execute generated code. The callback is not wired to Yuki's persistent owner/session approval store, so the module alone does not establish authenticated one-shot approval.
+- `feat/evolution-review-verification-contracts` is 3 commits ahead and provides useful commit-bound review/CI data shapes. However, reviewer identity and evidence IDs are caller-supplied fields; this module does not authenticate reviewers or fetch/verify GitHub CI evidence. Its decision only permits a merge proposal, not a merge.
+- Main already has `core/self_improvement.py`, which validates reviewable proposals and explicitly does not apply patches, execute generated code, commit or deploy. A safe future integration should compose the current proposal digest with the persistent owner approval/audit system and exact-head CI evidence. Test execution and deployment must remain separate approval scopes.
+
+**Terminal/runtime branches**
+- `fix/terminal-planner-in-unified-runtime` is 336 / 2,121 and changes the terminal, provider, skill, API, conversation, worker, CLI and desktop composition paths. It is not a narrow terminal adapter and must not be merged wholesale.
+- `feat/shared-companion-application-runtime` is 6 / 2,870 and adds a separate companion runtime/capability-manifest surface; current main already has persistent conversation and owner-memory services. Reconcile only behavior not already covered, avoiding a second memory or conversation owner.
+- `architecture/shared-yuki-application-runtime` is 1,058 / 2,121 and is a broad divergent platform tree. No wholesale merge.
+- Current `integrated_terminal.py::_build_terminal_brain_components` still calls `create_provider()` and `build_local_worker_runtime()` separately. The terminal's rich command/dashboard surface must be preserved while migrating it to the existing `YukiApplicationRuntime`; simply routing terminal to `run_local_chat()` would drop those commands and dashboard semantics.
+- Current `main.py` remains a lazy dispatcher and should stay that way.
+
+**Disposition:** no branch or PR was merged or modified. The small evolution branches are useful design references, but need integration against the current authenticated approval and CI evidence services plus regression tests before source recovery. The next source milestone remains a terminal adapter that borrows the shared Brain/provider/worker lifecycle and preserves terminal commands, with one deterministic shutdown owner.
