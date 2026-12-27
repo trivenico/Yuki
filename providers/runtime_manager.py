@@ -51,6 +51,9 @@ class _SelectedProviderAdapter:
     def probe(self) -> bool:
         """Probe one pinned provider and retain its exact identity for telemetry."""
         provider, provider_id = self._manager._acquire_provider_call_with_identity()
+        # Pin attribution before invoking provider code: is_available() may
+        # raise, but telemetry must still identify the provider we actually probed.
+        self._generation_context.probed_provider_id = provider_id
         try:
             check = getattr(provider, "is_available", None)
             if not callable(check):
