@@ -410,7 +410,7 @@ def run() -> int:
             QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
             QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
             QStackedWidget, QVBoxLayout, QWidget, QTabWidget,
-            QListWidget, QListWidgetItem, QTextEdit, QFileDialog, QInputDialog,
+            QListWidget, QListWidgetItem, QTextEdit, QFileDialog, QInputDialog, QComboBox,
         )
     except ImportError as exc:
         raise RuntimeError(
@@ -940,6 +940,22 @@ def run() -> int:
             self.onboarding_detail = QLabel("")
             self.onboarding_detail.setWordWrap(True)
             onboarding_layout.addWidget(self.onboarding_detail, 1)
+            self.onboarding_provider = QComboBox()
+            self.onboarding_provider.addItem("OpenAI API", "openai")
+            self.onboarding_provider.addItem("Ollama (local)", "ollama")
+            self.onboarding_provider.addItem("Gemini CLI", "gemini")
+            self.onboarding_provider.addItem("Configure later", "defer")
+            self.onboarding_provider.currentIndexChanged.connect(self._onboarding_provider_changed)
+            onboarding_layout.addWidget(QLabel("Provider"))
+            onboarding_layout.addWidget(self.onboarding_provider)
+            self.onboarding_model = QLineEdit("gpt-4.1-mini")
+            self.onboarding_model.setMaxLength(120)
+            self.onboarding_model.setPlaceholderText("Model name (required for OpenAI and Ollama)")
+            onboarding_layout.addWidget(QLabel("Model"))
+            onboarding_layout.addWidget(self.onboarding_model)
+            self.onboarding_provider_status = QLabel("")
+            self.onboarding_provider_status.setWordWrap(True)
+            onboarding_layout.addWidget(self.onboarding_provider_status)
             self.onboarding_continue = QPushButton("Continue")
             self.onboarding_continue.clicked.connect(self._advance_onboarding)
             onboarding_layout.addWidget(self.onboarding_continue)
@@ -999,10 +1015,29 @@ def run() -> int:
             heading, detail = content[step]
             self.onboarding_heading.setText(heading)
             self.onboarding_detail.setText(detail)
+            provider_step = step == "provider"
+            self.onboarding_provider.setVisible(provider_step)
+            self.onboarding_model.setVisible(provider_step)
+            self.onboarding_provider_status.setVisible(provider_step)
+            if provider_step:
+                self._onboarding_provider_changed()
             self.onboarding_continue.setText(
-                "Defer provider setup and continue" if step == "provider" else "I understand — continue"
+                "Save provider and continue" if provider_step else "I understand — continue"
             )
             self.pages.setCurrentIndex(2)
+
+        def _onboarding_provider_changed(self, *_args):
+            provider = self.onboarding_provider.currentData()
+            needs_model = provider in {"openai", "ollama"}
+            self.onboarding_model.setEnabled(needs_model)
+            if provider == "openai" and not self.onboarding_model.text().strip():
+                self.onboarding_model.setText("gpt-4.1-mini")
+            self.onboarding_provider_status.setText({
+                "openai": "The API key is never collected here. Set OPENAI_API_KEY in your environment or OS secret manager. A saved key's presence does not prove account access.",
+                "ollama": "Install Ollama and pull the selected model first. This setup does not contact the local server.",
+                "gemini": "The Gemini CLI must be installed and authenticated. Authentication is not verified during setup.",
+                "defer": "No provider configuration will be changed. You can complete setup later.",
+            }.get(provider, ""))
 
         def _advance_onboarding(self):
             if self.onboarding is None:
@@ -1013,11 +1048,29 @@ def run() -> int:
                 self._refresh_onboarding_page()
                 return
             try:
+                provider_choice = None
+                if step == "provider":
+                    provider_choice = self.onboarding_provider.currentData()
+                    if provider_choice != "defer":
+                        from core.provider_setup import save_provider_preferences
+                        from core.portable_paths import config_path, user_config_path
+                        import os
+                        model = self.onboarding_model.text().strip()
+                        target = (
+                            config_path() if os.environ.get("YUKI_CONFIG", "").strip()
+                            else user_config_path()
+                        )
+                        saved_path = save_provider_preferences(target, provider_choice, model)
+                        self.onboarding_provider_status.setText(
+                            f"Non-secret provider preferences saved to {saved_path}. "
+                            "Credentials remain outside configuration."
+                        )
                 self.onboarding.complete_step(
-                    step, accepted=True,
-                    provider="defer" if step == "provider" else None,
+                    step, accepted=True, provider=provider_choice,
                 )
                 self._refresh_onboarding_page()
+                if self.onboarding.current_step == "first_conversation":
+                    self._initialize_services()
             except Exception as exc:
                 self.onboarding_detail.setText(
                     "Setup progress could not be saved safely ("
@@ -1321,6 +1374,8 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 profile_root = ensure_private_directory(desktop_data_root())
                 self.onboarding = DesktopOnboarding(profile_root / "onboarding.json")
                 self._refresh_onboarding_page()
+                if self.onboarding.current_step not in {None, "first_conversation"}:
+                    return
             except Exception as exc:
                 # Onboarding metadata is not an authentication credential. Do not
                 # reset corrupt progress, but keep the existing sign-in path usable.
@@ -1330,6 +1385,9 @@ MIGRATION COMPLETE — verified manifest written to destination."
                     "Guided setup is unavailable (" + type(exc).__name__
                     + "). Existing account sign-in remains available."
                 )
+            self._initialize_services()
+
+        def _initialize_services(self):
             try:
                 (
                     self.auth, self.sessions, self.provider,
