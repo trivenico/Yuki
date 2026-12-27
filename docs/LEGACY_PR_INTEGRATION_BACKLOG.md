@@ -3380,3 +3380,16 @@ If a scheduler is recovered, it must:
 - Keep scheduler startup opt-in; the web/API runtime must not silently start a background scheduler.
 
 **Decision:** preserve the current mainline recurrence implementation and its security properties. Recover scheduler orchestration only as a new adapter over the existing store/dispatcher after trusted owner enumeration and lifecycle contracts are available. No source changes or tests are claimed in this review.
+
+
+## Private SQLite parent-directory PR reconciliation — 2026-12-27
+
+PR #1514 (`security/private-sqlite-parent-permissions`) was compared with current main at `b0a2eb98e1dd8f51875aa1050cf5e934616b36f4`. It is only 3 commits ahead but 2,052 behind and diverged; the patch changes two files.
+
+**Do not port its chmod behavior.** The PR changes an existing permissive parent directory to mode 0700. Current main deliberately rejects a permissive or foreign-owned parent without modifying it. Automatically chmod'ing an existing directory can unexpectedly break a shared application directory or alter permissions for unrelated files. The current behavior fails closed and has regression tests asserting the directory remains unchanged and no database is created.
+
+Current main also has broader sidecar/security coverage: it checks parent ownership and privacy, opens the final database component without following symlinks where supported, rejects non-regular and hard-linked files, tightens the database inode, and tests SQLite WAL/SHM permissions and sensitive store constructors. The PR's two added tests for tightening a permissive parent and private parent setup are superseded by the safer current contract.
+
+**Decision:** PR #1514's proposed parent chmod is not a missing capability; it conflicts with the mainline fail-closed contract. Keep current main. If a caller needs a private database, require a dedicated private application directory at the caller/deployment boundary rather than silently changing permissions on an existing directory.
+
+No source changes or tests are claimed. No PR state or branch was changed.
