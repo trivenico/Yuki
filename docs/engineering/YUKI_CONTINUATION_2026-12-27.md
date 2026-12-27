@@ -167,3 +167,44 @@ Selective recovery from the draft shared-runtime PR #1498 adds owner-scoped memo
 This makes the existing consent service manageable from the canonical persistent chat without introducing a second memory store or changing default consent (still disabled unless explicitly enabled). It is not a full terminal migration: the legacy integrated terminal still uses its separate provider/Brain composition and rich skill command surface. The safe next integration must preserve those commands and reuse one provider lifecycle; replacing the legacy terminal with the reduced chat loop would be a regression.
 
 Validation: latest source/test commit `b930c10653b27f239554963b72f29f46e97d22db` has not been run locally. CI must be checked on the exact documentation commit after this record is committed. No test pass is claimed.
+
+
+## Legacy terminal consolidation review — 27 Dec 2026
+
+The next shared-runtime integration was reviewed against the current `main` source rather than replacing the terminal with the reduced persistent-chat loop.
+
+### Verified current ownership split
+
+- `main.py` already lazily dispatches the default/explicit terminal, `chat`, CLI, desktop and web surfaces. Keep it as the canonical lightweight dispatcher; do not move composition logic into it.
+- `integrated_terminal.py::_build_terminal_brain_components` currently calls `create_provider(config)`, constructs `YukiAgent` and `ApprovedTaskAgent`, creates a second `build_local_worker_runtime(...)`, then constructs a separate `Planner` and `BrainRuntime`.
+- The terminal closes `ai.provider` directly in its `finally` block. Its rich command surface also uses the local worker runtime for Brain plan/status and the supervision dashboard.
+- `core/yuki_application_runtime.py` already composes the Brain-owned provider manager, local workers, persistent conversation store and owner memory. It exposes `provider`, `brain`, `workers`, `conversations`, `owner_id` and an application-level `close()` lifecycle.
+- `core/local_brain_application_runtime.py` constructs the provider runtime, hosted/local specialist workers and Brain once. Rebuilding any of these from the terminal would duplicate provider/worker ownership.
+
+### Safe migration contract
+
+The terminal migration must preserve every existing explicit command and keep the separate approval boundaries. The intended seam is an injected `YukiApplicationRuntime` (or a narrowly typed runtime protocol) consumed by the terminal composition helper:
+
+1. Build the shared application runtime once from the same validated config and normalized workspace.
+2. Construct the terminal's `YukiAgent` and `ApprovedTaskAgent` against the shared runtime's currently selected provider; do not call `create_provider` or `build_local_worker_runtime` again.
+3. Reuse the shared Brain and worker runtime for `/brain plan`, `/brain status` and dashboard supervision. Keep the legacy standalone `Planner` only where the existing `/plan` command requires its separate proposal/memory behavior.
+4. On startup failure and normal exit, close the application runtime exactly once; never close the borrowed provider directly. Ensure all terminal-owned auxiliary resources (memory, audit, voice, network/security helpers) have deterministic cleanup where their APIs require it.
+5. Add focused tests for one provider/worker construction, provider-switch behavior between tasks, startup rollback, terminal command compatibility, dashboard wiring and close ordering. Keep chat tools deny-all and existing per-action approvals intact.
+6. Only after these tests and exact-head CI pass should the default terminal be switched. Do not remove the explicit `chat` surface or make `main.py` a domain-logic container.
+
+### Historical terminal branches checked
+
+The following refs were compared against current `main`; all are substantially divergent and are discovery sources, not safe merge candidates:
+
+- `runtime/terminal-provider-shutdown`: 49 commits ahead / 2,106 behind; includes an older integrated terminal, dispatcher rewrite and provider-manager changes.
+- `brain/terminal-memory-consent-gating`: 82 ahead / 2,106 behind; includes terminal memory-consent work and broad conversation/runtime changes.
+- `fix/terminal-planner-in-unified-runtime`: 336 ahead / 2,106 behind; includes the shared runtime lineage plus many unrelated specialist, knowledge and API changes.
+- `fix/integrated-terminal-plan-command`: 232 ahead / 2,106 behind; includes a large unrelated Knowledge Core and runtime stack.
+- PR #1498 remains draft/open and targets `cli/brain-command-surface`, not `main`. Its reported mergeability is not evidence that its very broad stack is compatible or validated. Memory-consent controls have already been selectively recovered on `main`; the remaining terminal integration should be implemented against the current mainline contracts, not by merging its branch.
+
+### Validation snapshot
+
+- Latest reviewed commit before this documentation follow-up: `988b7d439ee43096b13103b978e7bc417fcf378e`.
+- Its 17 push workflows were queued (16) or pending (1); combined status had no entries.
+- The repository connector cannot run the Python test suite locally. No test pass, exact-head CI pass, or production-readiness claim is made.
+- No PR was created, merged, closed, retargeted or modified. No branch was deleted, rewritten or force-updated.
