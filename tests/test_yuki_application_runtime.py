@@ -68,7 +68,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
 
             runtime = build_yuki_application_runtime(
                 {"workspace": str(Path(directory) / "workspace"), "max_agent_steps": 3},
-                brain_runtime_factory=lambda config, workspace: brain,
+                brain_runtime_factory=lambda config, workspace, **kwargs: brain,
                 memory_service_factory=lambda config, owner_id: memory,
             )
             try:
@@ -107,7 +107,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             memory = make_memory_service(directory)
             runtime = build_yuki_application_runtime(
                 {"workspace": str(Path(directory) / "workspace")},
-                brain_runtime_factory=lambda config, workspace: brain,
+                brain_runtime_factory=lambda config, workspace, **kwargs: brain,
                 memory_service_factory=lambda config, owner: memory,
                 conversation_runtime_factory=lambda *args, **kwargs: conversation,
             )
@@ -126,7 +126,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "memory startup failed"):
                 build_yuki_application_runtime(
                     {"workspace": str(Path(directory) / "workspace")},
-                    brain_runtime_factory=lambda config, workspace: brain,
+                    brain_runtime_factory=lambda config, workspace, **kwargs: brain,
                     memory_service_factory=fail_memory,
                 )
             self.assertEqual(events, ["provider"])
