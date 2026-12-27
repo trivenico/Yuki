@@ -99,10 +99,10 @@ class HybridProvider:
 
     def _require_cloud_authorization(self, principal: Principal, task: str, prompt: str, classification: str, consent_id: str | None) -> None:
         gateway = self._cloud_authorization_gateway
-        if not isinstance(principal, Principal):
-            raise PermissionError("authenticated_request_principal_required")
         if gateway is None:
             raise PermissionError("trusted_cloud_authorization_unavailable")
+        if not isinstance(principal, Principal):
+            raise PermissionError("authenticated_request_principal_required")
         if not isinstance(consent_id, str) or not consent_id.strip() or consent_id != consent_id.strip() or len(consent_id) > 128:
             raise PermissionError("trusted_cloud_consent_reference_required")
         prompt_digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
