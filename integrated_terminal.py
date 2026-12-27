@@ -150,8 +150,9 @@ def _close_terminal_resources(local_workers, provider, output_fn=print):
 
 
 def _build_terminal_brain_components(config, workspace, agent):
-    """Compose terminal AI/Brain dependencies and roll back provider ownership on failure."""
+    """Compose terminal AI/Brain dependencies and roll back owned resources on failure."""
     provider = create_provider(config)
+    local_workers = None
     try:
         ai = YukiAgent(provider)
         task_agent = ApprovedTaskAgent(
@@ -162,9 +163,9 @@ def _build_terminal_brain_components(config, workspace, agent):
         brain_runtime = BrainRuntime(planner, local_workers)
         return ai, task_agent, local_workers, planner, brain_runtime
     except BaseException:
-        # Provider creation transfers ownership immediately. A later startup
-        # failure must not leave sockets, subprocesses or model handles alive.
-        _close_owned_provider(provider)
+        # Workers may already own processes, leases or provider references if a
+        # later composition step fails. Stop them before releasing the provider.
+        _close_terminal_resources(local_workers, provider)
         raise
 
 
