@@ -268,3 +268,17 @@ These tests were committed but could not be executed through the GitHub connecto
 ### Remaining terminal integration
 
 This change closes a concrete resource leak in the current terminal but does not yet consolidate its provider and worker construction into `YukiApplicationRuntime`. The migration remains blocked on preserving legacy command semantics while reusing manager-backed dynamic provider adapters, persistent conversation behavior, existing skill registration/approval, and the shared worker/Brain instance. Do not claim terminal consolidation complete.
+
+
+## Legacy PR #1592 reconciliation — 27 Dec 2026
+
+A file-by-file check confirms that the principal skill-improvement governance implementation proposed by draft PR #1592 is already present on canonical `main`. The checked modules and tests include:
+
+- `core/skill_improvement_proposals.py`: versioned, owner-scoped, metadata-only proposal ledger with append-only audit events and independent review.
+- `core/authorized_skill_proposals.py`: session-derived owner/author identities, authenticated reads, reviewer permissions and author/reviewer separation.
+- `core/skill_proposal_evidence.py` and `core/skill_artifact_store.py`: bounded read-only evidence verification and immutable artifact staging.
+- `core/skill_proposal_promotion_gate.py`: digest-bound preflight; it does not install, activate or execute proposed code.
+- `api/skill_proposals.py` and `api/runtime.py`: authenticated API composition.
+- Regression suites: `tests/test_skill_improvement_proposals.py`, `tests/test_authorized_skill_proposals.py`, `tests/test_skill_proposal_promotion_gate.py`, and `tests/test_skill_proposals_api.py`.
+
+This is selective implementation already on main, not a reason to merge the entire draft PR. The HTTP rollback route deliberately remains fail-closed until exact trusted-registry revocation is composed. The current proposal workflow is advisory and human-reviewed; it does not grant Yuki autonomous permission to modify or activate skills. These tests were inspected but not executed in this audit.
