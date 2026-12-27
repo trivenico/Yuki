@@ -24,16 +24,13 @@ from voice.stt import FasterWhisperSTT, STTError
 from voice.tts import LocalTTS, TTSError
 from voice.wakeword import WakeWordDetector, WakeWordError
 from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
-from providers.factory import create_provider
-from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
+from core.yuki_application_runtime import build_yuki_application_runtime
 from core.readiness import build_readiness_report
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
-from automation.local_worker_runtime import build_local_worker_runtime
-from core.brain_runtime import BrainRuntime
 
 
 def _ask_approval(request):
@@ -170,22 +167,27 @@ def _stop_terminal_voice(tts, output_fn=print):
 
 
 def _build_terminal_brain_components(config, workspace, agent):
-    """Compose terminal AI/Brain dependencies and roll back owned resources on failure."""
-    provider = create_provider(config)
-    local_workers = None
+    """Borrow the canonical application runtime for terminal-owned interactions."""
+    application_runtime = build_yuki_application_runtime(config)
     try:
-        ai = YukiAgent(provider)
+        # Provider, workers and Brain are borrowed from one composition root.
+        # The terminal must never construct or close a second provider/worker set.
+        ai = YukiAgent(application_runtime.provider)
         task_agent = ApprovedTaskAgent(
             ai.provider, agent, max_steps=config["max_agent_steps"]
         )
-        local_workers = build_local_worker_runtime(workspace, ai.provider)
+        # Keep the terminal's proposal-only /plan behavior separate from the
+        # durable specialist Brain planner used by /brain plan and /brain status.
         planner = Planner(max_steps=config["max_agent_steps"])
-        brain_runtime = BrainRuntime(planner, local_workers)
-        return ai, task_agent, local_workers, planner, brain_runtime
-    except BaseException:
-        # Workers may already own processes, leases or provider references if a
-        # later composition step fails. Stop them before releasing the provider.
-        _close_terminal_resources(local_workers, provider)
+        return (
+            ai, task_agent, application_runtime.workers, planner,
+            application_runtime.brain, application_runtime,
+        )
+    except BaseException as startup_error:
+        try:
+            application_runtime.close()
+        except Exception as cleanup_error:
+            raise startup_error from cleanup_error
         raise
 
 
@@ -194,9 +196,9 @@ def main():
     workspace = Path(config["workspace"])
     workspace.mkdir(parents=True, exist_ok=True)
     agent = build_agent(config)
-    ai, task_agent, local_workers, planner, brain_runtime = (
-        _build_terminal_brain_components(config, workspace, agent)
-    )
+    (
+        ai, task_agent, local_workers, planner, brain_runtime, application_runtime,
+    ) = _build_terminal_brain_components(config, workspace, agent)
     tts = None
     try:
         memory_path = workspace / "yuki_memory.json"
@@ -653,7 +655,10 @@ def main():
     
     finally:
         _stop_terminal_voice(tts)
-        _close_terminal_resources(local_workers, ai.provider)
+        try:
+            application_runtime.close()
+        except Exception:
+            print("Yuki: Application runtime cleanup failed; resources were retained for safe recovery.")
 
 if __name__ == "__main__":
     main()
