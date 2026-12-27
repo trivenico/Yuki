@@ -267,6 +267,38 @@ class BuiltInAuthService:
             ).fetchone()
             return row is not None
 
+    def task_runtime_authorizer(self):
+        """Return a fail-closed permission check for owner-scoped task reads.
+
+        The actor is the authenticated account ID supplied by the host, never a
+        request-provided owner claim. TaskRuntime independently constrains every
+        read to that actor's owner_id in the durable workflow store.
+        """
+        def authorize(actor_id, action, task_id):
+            if (
+                not isinstance(actor_id, str) or not actor_id.strip()
+                or len(actor_id) > 200 or "\x00" in actor_id
+            ):
+                return False
+            if action == "task:list":
+                if task_id != "":
+                    return False
+            elif action == "task:read":
+                if (
+                    not isinstance(task_id, str) or not task_id.strip()
+                    or len(task_id) > 200 or "\x00" in task_id
+                ):
+                    return False
+            else:
+                return False
+            with self._connect() as db:
+                row = db.execute(
+                    "SELECT role FROM auth_users WHERE user_id=? AND disabled=0",
+                    (actor_id.strip(),),
+                ).fetchone()
+            return row is not None and action in _ROLE_PERMISSIONS.get(row["role"], frozenset())
+        return authorize
+
 
 class _Connection:
     def __init__(self, connection):
