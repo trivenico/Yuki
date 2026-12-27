@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 
+from core.authorization import Principal
+
 from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
@@ -34,6 +36,8 @@ def create_provider(
     cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
         raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+    if cloud_principal is not None and not isinstance(cloud_principal, Principal):
+        raise TypeError("cloud_principal must be an authenticated Principal.")
     if any(value is not None for value in cloud_auth) and selected != "hybrid":
         raise ValueError("cloud authorization dependencies are only valid for the hybrid provider.")
     if selected == "mock":
