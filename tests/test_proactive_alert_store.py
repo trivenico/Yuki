@@ -157,3 +157,57 @@ def test_expired_final_lease_is_terminalized_after_attempt_limit(tmp_path):
         delivered=True,
         now=start + timedelta(seconds=10),
     ) is False
+
+
+
+def test_live_claim_can_be_released_without_consuming_attempt(tmp_path):
+    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
+    start = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+    item = store.observe(
+        owner_id="owner-a",
+        category="specialist.incident",
+        subject="worker needs review",
+        message="A worker needs review.",
+        notifications_enabled=True,
+        now=start,
+    )
+    claim = store.claim_notification(owner_id="owner-a", now=start)
+    assert claim is not None
+    assert store.release_notification(
+        owner_id="owner-a",
+        notification_id=item["notification_id"],
+        lease_token=claim["lease_token"],
+        now=start + timedelta(seconds=1),
+    )
+    history = store.notification_history(owner_id="owner-a")
+    assert history[0]["status"] == "pending"
+    assert history[0]["attempts"] == 0
+    assert store.claim_notification(
+        owner_id="owner-a", now=start + timedelta(seconds=2)
+    ) is not None
+
+
+def test_expired_or_replaced_claim_cannot_be_released(tmp_path):
+    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
+    start = datetime(2026, 12, 7, 12, tzinfo=timezone.utc)
+    item = store.observe(
+        owner_id="owner-a",
+        category="specialist.incident",
+        subject="worker lease expired",
+        message="A worker lease expired.",
+        notifications_enabled=True,
+        now=start,
+    )
+    claim = store.claim_notification(
+        owner_id="owner-a", lease_seconds=1, now=start
+    )
+    assert claim is not None
+    assert not store.release_notification(
+        owner_id="owner-a",
+        notification_id=item["notification_id"],
+        lease_token=claim["lease_token"],
+        now=start + timedelta(seconds=1),
+    )
+    history = store.notification_history(owner_id="owner-a")
+    assert history[0]["status"] == "claimed"
+    assert history[0]["attempts"] == 1
