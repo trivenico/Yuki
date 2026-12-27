@@ -127,6 +127,18 @@ class AuthenticatedRecurringAutomationAPITests(unittest.IsolatedAsyncioTestCase)
         )
         self.assertEqual((status, conflict["error"]), (409, "schedule_version_conflict"))
 
+    async def test_recurring_workflow_cannot_disable_per_run_approval(self):
+        definition = [{"name": "review", "action": "note",
+                       "argument": "Review report", "requires_approval": False}]
+        status, body = await self.request(
+            "/v1/recurring/schedules", "POST",
+            self.payload(workflow_definition=definition), self.one.token,
+        )
+        self.assertEqual((status, body["error"]), (
+            400, "recurring_workflows_require_approval",
+        ))
+        self.assertEqual(self.store.list_schedules(owner_id=self.one.user.user_id), [])
+
     async def test_invalid_rule_and_duplicate_json_keys_are_rejected(self):
         status, body = await self.request(
             "/v1/recurring/schedules", "POST",
