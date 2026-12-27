@@ -29,6 +29,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         user = self.auth.create_account("normal.user", "Another secure password 4!")
         self.assertEqual(user.role, "user")
         self.assertNotIn("workflow:approve", user.permissions)
+        self.assertIn("task:create", user.permissions)
         self.assertIn("task:list", user.permissions)
         self.assertIn("task:read", user.permissions)
 
@@ -36,11 +37,12 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         user = self.auth.create_account("normal.user", "Another secure password 4!")
         authorize = self.auth.task_runtime_authorizer()
 
+        self.assertTrue(authorize(user.user_id, "task:create", ""))
         self.assertTrue(authorize(user.user_id, "task:list", ""))
         self.assertTrue(authorize(user.user_id, "task:read", "task-123"))
         self.assertFalse(authorize(user.user_id, "task:list", "task-123"))
         self.assertFalse(authorize(user.user_id, "task:read", ""))
-        self.assertFalse(authorize(user.user_id, "task:create", ""))
+        self.assertFalse(authorize(user.user_id, "task:create", "task-123"))
         self.assertFalse(authorize("forged-owner", "task:list", ""))
         self.assertFalse(authorize(user.user_id, "task:read", "bad\x00task"))
 
