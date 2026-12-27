@@ -1,5 +1,27 @@
 # Inference ↔ resource-reservation lifecycle
 
+## Mainline revalidation — 27 December 2026
+
+This section supersedes older baseline statements below where they describe the current implementation. Rechecked against canonical `main` at `0f852df79a20296e11f50b6aac2f11c62baba83e`.
+
+Implemented on current `main`:
+
+- The launcher constructs one shared pairing service, encrypted inference-job service and device reservation service; the exact reservation service is injected into inference jobs and device-agent revocation handling.
+- Queued jobs can be bound only to an exact active owner/device/job reservation ID and fencing generation. Reservation-enforced `claim_next()` rejects unbound jobs and stale generations.
+- Job lease renewal is performed under the reservation ledger's fenced renewal callback when a reservation is bound. Completion validates the active reservation fence.
+- The operation journal stores encrypted reservation credentials and completion payloads with operation-specific authenticated associated data; plaintext legacy journal schemas are rejected.
+- Cancellation, terminal completion, expired-lease handling and device revocation persist fenced release/recovery work. Startup reconciliation runs before worker/API traffic is accepted and fails closed when required recovery is deferred.
+
+Still blocking production inference admission:
+
+1. There is no separate owner-session-authorized pre-claim coordinator. The current reserve/bind operation journal requires a live worker claim, so it cannot safely authorize the initial reservation for a queued job.
+2. The coordinator must persist an immutable encrypted intent before ledger mutation, use a stable provider idempotency key and secret across recovery, persist the exact reservation outcome, and bind that exact generation to the still-queued job.
+3. Every ambiguous cross-database boundary must be reconciled without guessing, blindly replaying a provider mutation, or releasing by device alone. Cancellation and revocation must win safely against late reservation outcomes.
+4. Add fault-injection, concurrency, cross-owner/device isolation, cancellation/revocation race, expiry and restart-recovery tests, then pass exact-head supported-platform CI.
+
+The authenticated `POST /v1/inference/jobs` route deliberately returns HTTP 503 `reservation_bound_admission_unavailable` when the production reservation service is configured. Keep this guard until the coordinator and acceptance evidence are complete. Do not weaken worker claim-token, reservation-generation, encryption, device-revocation or no-uncertain-replay fences. `main.py` remains a lightweight lazy dispatcher.
+
+
 **Status:** integration contract; implementation is not yet complete.  
 **Canonical branch:** `main`  
 **Related work:** PR #1088 and issue #576.
@@ -8,7 +30,7 @@
 
 The current inference-job service stores jobs in the pairing/jobs SQLite database. The resource reservation service stores capacity and reservation leases in a separate SQLite database. A transaction cannot atomically commit across these two stores. A direct call to `reserve()` from `claim_next()` would therefore create crash windows in which a reservation exists without a bound job, or a job is runnable without a live reservation.
 
-The current local worker renews only the job lease. Its constructor requires the job lease to exceed the provider timeout by 15 seconds; it does not renew a resource reservation while provider execution is in progress. The current `cancel_job()` revokes the job claim token but has no reservation-service binding. These are real lifecycle gaps, not reasons to weaken the existing encrypted-payload boundary.
+The mainline implementation has since advanced beyond this original baseline. `InferenceJobService` now accepts the shared reservation service, binds queued jobs to an exact active reservation ID/fencing generation, validates that binding before claims, renews the reservation alongside the job lease, and persists encrypted operation intents/outcomes. Cancellation, terminal completion, expired-lease handling and device revocation have durable release/reconciliation fences. The remaining blocker is narrower but still release-critical: the authenticated owner-facing pre-claim coordinator that creates the job, journals reserve intent, reserves capacity with stable idempotency, records the encrypted exact outcome, binds the generation and recovers every cross-store crash boundary. Production API admission therefore remains fail-closed with HTTP 503 `reservation_bound_admission_unavailable`.
 
 ## Non-negotiable invariants
 
