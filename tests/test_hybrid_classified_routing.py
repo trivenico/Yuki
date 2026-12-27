@@ -240,5 +240,32 @@ class HybridClassifiedRoutingTests(unittest.TestCase):
             )
 
 
+    def test_per_call_principal_cannot_replace_host_injected_identity(self):
+        caller_principal = Principal(
+            principal_id="attacker-controlled-owner", kind="human",
+            permissions=frozenset({"provider:cloud_generate"}),
+        )
+        with self.assertRaisesRegex(PermissionError, "authenticated_request_principal_mismatch"):
+            self.provider.generate_classified(
+                "summarize", "hello", data_classification="public",
+                cloud_consent=True, cloud_consent_id="consent-opaque-1",
+                principal=caller_principal,
+            )
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(self.local.calls, [])
+        self.assertEqual(self.policy.requests, [])
+
+    def test_call_time_principal_cannot_replace_missing_host_authorization(self):
+        provider = HybridProvider(self.local, self.cloud, cloud_tasks=["summarize"])
+        with self.assertRaisesRegex(PermissionError, "trusted_cloud_authorization_unavailable"):
+            provider.generate_classified(
+                "summarize", "hello", data_classification="public",
+                cloud_consent=True, cloud_consent_id="consent-opaque-1",
+                principal=self.principal,
+            )
+        self.assertEqual(self.cloud.calls, [])
+        self.assertEqual(self.local.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
