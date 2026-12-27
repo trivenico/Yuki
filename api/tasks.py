@@ -53,6 +53,8 @@ class AuthenticatedTaskAPI:
             if any(len(values) != 1 for values in query.values()):
                 return await self._respond(send, 400, {"error": "invalid_query"})
             if path == "/v1/tasks":
+                if "task:list" not in user.permissions:
+                    return await self._respond(send, 403, {"error": "task_access_denied"})
                 if set(query) - {"limit", "state"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
                 limit = self._limit(query.get("limit", ["50"])[0])
@@ -67,6 +69,10 @@ class AuthenticatedTaskAPI:
                 return await self._respond(send, 404, {"error": "task_not_found"})
             if suffix.endswith("/events"):
                 task_id = suffix[:-len("/events")].rstrip("/")
+                if "task:read" not in user.permissions:
+                    return await self._respond(send, 403, {"error": "task_access_denied"})
+                if not self._valid_task_id(task_id):
+                    return await self._respond(send, 404, {"error": "task_not_found"})
                 if query.keys() - {"limit"}:
                     return await self._respond(send, 400, {"error": "invalid_query"})
                 limit = self._limit(query.get("limit", ["100"])[0])
@@ -77,6 +83,10 @@ class AuthenticatedTaskAPI:
                 return await self._respond(send, 200, {"events": [asdict(item) for item in events]})
             if query:
                 return await self._respond(send, 400, {"error": "invalid_query"})
+            if "task:read" not in user.permissions:
+                return await self._respond(send, 403, {"error": "task_access_denied"})
+            if not self._valid_task_id(suffix):
+                return await self._respond(send, 404, {"error": "task_not_found"})
             record = await asyncio.to_thread(
                 self.tasks.get, actor_id=user.user_id, task_id=suffix,
             )
@@ -89,6 +99,14 @@ class AuthenticatedTaskAPI:
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 503, {"error": "task_service_unavailable"})
+
+    @staticmethod
+    def _valid_task_id(task_id: str) -> bool:
+        return (
+            isinstance(task_id, str) and 1 <= len(task_id) <= 200
+            and "/" not in task_id
+            and all(ord(char) >= 32 and ord(char) != 127 for char in task_id)
+        )
 
     @staticmethod
     def _limit(raw: str) -> int:
