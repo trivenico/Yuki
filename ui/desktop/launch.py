@@ -1336,7 +1336,10 @@ MIGRATION COMPLETE — verified manifest written to destination."
                     self.coordinator, self.runtime, self.lifecycle,
                 ) = _build_services()
                 identity = self.sessions.current_identity()
-                if identity is not None:
+                onboarding_step = (
+                    self.onboarding.current_step if self.onboarding is not None else None
+                )
+                if identity is not None and onboarding_step in {None, "first_conversation"}:
                     self._open_session(identity)
             except Exception as exc:
                 startup_cleanup_failures = getattr(
