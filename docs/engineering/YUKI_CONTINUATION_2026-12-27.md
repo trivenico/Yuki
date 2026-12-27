@@ -131,3 +131,20 @@ The divergent `architecture/shared-yuki-application-runtime` branch is a design 
 - `df32fd0` normalizes the configured workspace to one absolute path before composing Brain, owner identity and memory, preventing relative-path configuration from splitting their durable state roots.
 
 This makes the new shared runtime reachable from the canonical `main.py` entrypoint as the explicit `chat` surface. The legacy standby terminal, desktop launcher and authenticated API still retain their existing composition roots; migrating those surfaces to the same runtime remains a separate integration task and is not claimed complete.
+
+
+## Request-bound cloud authorization composition — mainline reconciliation (27 Dec 2026)
+
+Selective recovery from the still-draft PR #1611 has been committed directly to `main`; neither #1610 nor #1611 was merged:
+
+- `f80dc3c` — expose optional trusted `cloud_authorization_gateway`, authenticated `cloud_principal`, and explicit `cloud_policy_revision` injection on `build_yuki_application_runtime()`, forwarding the values only to the Brain/provider composition root.
+- `69ac8a9` — test top-level forwarding of the exact injected dependencies.
+- `1117c72` — update injected Brain factory fixtures for the explicit dependency parameters.
+- `9a07c80` — reject partial dependency sets, malformed gateway interfaces, untrusted Principal shapes and invalid policy revisions before Brain/provider startup. These values are not read from YAML/config or user prompts.
+- `39d6422` — test partial-context rejection, malformed principal rejection and the fact that config-supplied authorization-shaped values are ignored.
+
+The current provider factory, HybridProvider classified dispatch, durable single-use consent store and audited AuthorizationGateway already exist on `main`. This recovery adds only the missing top-level composition seam. It does **not** create an authenticated host session, issue a cloud consent grant, or enable cloud inference by default. The normal local chat launcher supplies no cloud authorization context, so cloud generation remains fail-closed. A future authenticated host integration must resolve the current session principal and issue/consume a one-shot grant bound to the exact invocation, task, public classification, prompt digest and provider destination; it must also test retries, streaming, provider switching, logout/account switching and audit failure.
+
+PR #1611 remains draft/open and PR #1610 remains draft/open. Both are stacked/divergent; neither was merged. PR #1611's useful forwarding behavior was selectively reconciled, but its broader test/host integration gaps remain. No branch was deleted or rewritten.
+
+Validation on exact latest source commit `39d64229cc44967f2b0dc5921854130e368b0884`: 16 push workflows observed (queued/pending), no combined status entries. Tests were not run locally. No CI pass or production-readiness claim is made.
