@@ -3393,3 +3393,15 @@ Current main also has broader sidecar/security coverage: it checks parent owners
 **Decision:** PR #1514's proposed parent chmod is not a missing capability; it conflicts with the mainline fail-closed contract. Keep current main. If a caller needs a private database, require a dedicated private application directory at the caller/deployment boundary rather than silently changing permissions on an existing directory.
 
 No source changes or tests are claimed. No PR state or branch was changed.
+
+
+## Branch inventory and latest CI snapshot — 2026-12-27
+
+- Completed branch-name pagination through the final page: 1,606 branch refs were enumerated across 17 pages (16 pages of 100 plus a final page of 6). This is a complete name inventory for the repository state returned by this query, not a source-level audit of all 1,606 branch contents. Branches must still be triaged by PR relevance, base ancestry, changed-file overlap and exact-head tests before selective recovery.
+- Mainline review in this pass covered the recurring automation branch (#1429) and private SQLite parent-permission branch (#1514), in addition to the earlier desktop worker, intelligence, provider health, consent, erasure and Knowledge Core workstreams.
+- PR #1429 received a focused review comment explaining why its second schedule schema and unscoped scheduler cannot be merged over the owner-scoped mainline store/dispatcher.
+- PR #1514 received a focused review comment explaining why mainline's fail-closed rejection of permissive directories is safer than chmod'ing an existing parent.
+- The latest documentation commit before this inventory update, `7c5c700f1d57fb8550c93e310fb58d07d7bdce74`, had 17 push workflow runs: 15 queued and 2 pending at query time. The combined commit-status endpoint returned no status entries. No CI pass is claimed.
+- `main.py` was rechecked and remains the lightweight lazy dispatcher. It was not modified.
+
+No source code or tests were changed/run in this pass. No PR was created, merged, closed, retargeted or otherwise mutated; no branch was deleted or rewritten.
