@@ -362,3 +362,21 @@ Historical PR #1545 (`8dbab7f84b292266609a023b9377b2c5b9c659d0`) was re-reviewed
 Required next design: a cross-platform allowlisted child bootstrap that reconstructs trusted dependencies from bounded non-secret descriptors, authenticates parent/child IPC, keeps task authorization and durable state parent-owned, and applies OS resource/isolation controls. Do not serialize live runtime objects or credentials into a launch descriptor. Do not enable specialist production dispatch until Windows/Linux/macOS startup, revocation, cancellation, crash recovery, resource enforcement and isolation acceptance pass.
 
 This re-audit is not a claim of production readiness and does not change runtime code.
+
+
+## Inference admission implementation boundary — 27 December 2026
+
+Canonical main at the start of this review was `ae0ee75e4dd5c53c1e499ba559088b8970700e4d`. Exact-source review covered `core/inference_jobs.py`, `core/device_resource_reservations.py`, `api/runtime.py` and existing reservation tests.
+
+Existing primitives:
+- `create_job()` writes an owner/device-bound queued job in the pairing/jobs database.
+- `DeviceResourceReservationService.reserve()` authenticates an owner session and enforces capacity and idempotency in the separate reservation ledger.
+- `bind_reservation()` accepts only a queued, unbound job and checks the exact active owner/device/job reservation generation.
+- `begin_reservation_operation()` persists encrypted, immutable idempotent operation intents. It deliberately requires a live worker claim for reserve/bind/renew; do not weaken this globally.
+- Operation outcomes remain tied to the original operation/claim. Terminal release and device-revocation recovery are already bounded and journaled.
+
+The missing component is a distinct trusted pre-claim admission coordinator. It must derive owner identity from the authenticated owner session; validate device/model/resource policy; persist a stable immutable intent before provider mutation; use a stable idempotency key; persist the encrypted exact reservation identity, fencing generation and secret outcome; bind only that generation to the still-queued job; and recover every interrupted stage without replaying ambiguous provider mutations. It needs a separate host-authorization contract and journal transitions rather than bypassing worker-claim authentication.
+
+Historical PRs #1087 and #1088 remain reference material, not safe merge units: their API/service contracts predate the current encrypted journal and release/revocation recovery. Keep the production HTTP 503 admission guard and explicit non-production legacy-mode requirement until cross-store fault-injection, concurrency, idempotency-conflict and owner/device-isolation acceptance passes.
+
+No runtime code was changed in this checkpoint; no test pass or production readiness is claimed.
