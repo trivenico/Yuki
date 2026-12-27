@@ -257,3 +257,11 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - Provider selection is validated before Ollama construction; `tests/test_provider_factory.py` includes an unknown-provider regression test.
 - Posted the exact source-level revalidation to issue #9 (comment 8114279610). This resolves the old reported source signatures on main but does not prove full Phase 9 acceptance. At the last Actions snapshot, all 17 workflows were queued/pending; no completed passing result was available. A local clone/test run was unavailable because the environment could not resolve github.com. Keep issue #9 open until supported CI and Phase 9 acceptance pass.
 - No PR or branch state was changed.
+
+
+## Inference reservation historical PR patch audit — 27 December 2026
+
+- Reviewed the actual four-file patch for PR #1087 against current main. Its exact reservation-service identity check and active-reservation guards are useful historical invariants, but current main already has stronger reservation-bound claim/renew/completion fencing, allowlisted public job serialization, encrypted inference payloads and an encrypted reservation-operation journal.
+- PR #1087's older job shape and direct reserve-then-bind tests do not implement the current owner-authorized pre-claim saga, encrypted durable intent/outcome, ambiguous provider mutation recovery, or cancellation/revocation crash reconciliation. It is not safe to merge or cherry-pick wholesale.
+- Posted the patch-level reconciliation to issue #576 (comment 8114296069). The remaining work is a host-authorized pre-claim coordinator integrated with current encrypted journal contracts. Keep HTTP 503 `reservation_bound_admission_unavailable` until the complete crash/concurrency matrix and exact-head CI pass.
+- No source code was changed because the existing APIs do not yet provide a safe pre-claim authorization/recovery contract. No PR or branch state was changed.
