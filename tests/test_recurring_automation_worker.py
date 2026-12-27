@@ -72,6 +72,17 @@ class RecurringAutomationWorkerTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             worker.run_once("alice")
 
+    def test_owner_authorization_is_rechecked_before_dispatch(self):
+        decisions = iter([True, False])
+        worker = RecurringAutomationWorker(
+            self.store, self.dispatcher,
+            owner_authorizer=lambda owner: next(decisions),
+        )
+        with self.assertRaisesRegex(RecurringAutomationWorkerError, "owner_not_authorized"):
+            worker.run_once(["alice"])
+        self.assertEqual(len(self.store.list_pending_occurrences(owner_id="alice")), 1)
+        self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
+
     def test_cancellation_is_checked_before_side_effects(self):
         worker = self.worker()
         with self.assertRaisesRegex(RecurringAutomationWorkerError, "maintenance_cancelled"):
