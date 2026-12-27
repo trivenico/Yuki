@@ -14,7 +14,7 @@ from automation.recurring_automation_worker import (
 )
 from automation.recurring_dispatcher import RecurringTaskDispatcher
 from automation.workflow_store import WorkflowRunStore
-from core.owner_erasure_fence import OwnerErasureFence
+from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
 
 
 class RecurringAutomationWorkerTests(unittest.TestCase):
@@ -91,9 +91,9 @@ class RecurringAutomationWorkerTests(unittest.TestCase):
     def test_tombstoned_owner_cannot_be_materialized_or_dispatched(self):
         self.fence.create_tombstone(owner_id="alice", request_id="erase-recurring-worker")
         worker = self.worker()
-        result = worker.run_once(["alice"])
-        self.assertEqual(result[0].materialized_count, 0)
-        self.assertEqual(result[0].dispatch_results, ())
+        with self.assertRaises(OwnerErasureTombstoned):
+            worker.run_once(["alice"])
+        self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
 
     def test_bounds_and_close_are_enforced(self):
         with self.assertRaises(ValueError):
