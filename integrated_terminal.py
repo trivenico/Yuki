@@ -135,18 +135,22 @@ def _close_owned_provider(provider, output_fn=print):
             pass
 
 def _close_terminal_resources(local_workers, provider, output_fn=print):
-    """Stop borrowed specialist workers before releasing their provider."""
+    """Release the provider only after every borrowing worker shuts down."""
     close_workers = getattr(local_workers, "close", None)
     if callable(close_workers):
         try:
             close_workers()
         except Exception:
             try:
-                output_fn("Yuki: Specialist worker cleanup failed.")
+                output_fn("Yuki: Specialist worker cleanup failed; provider retained for safe recovery.")
             except Exception:
                 # Cleanup diagnostics must not mask the terminal shutdown path.
                 pass
+            # Workers may still be using provider resources. Fail closed rather
+            # than releasing their dependency underneath a live borrower.
+            return False
     _close_owned_provider(provider, output_fn)
+    return True
 
 
 def _stop_terminal_voice(tts, output_fn=print):
