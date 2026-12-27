@@ -6,7 +6,7 @@ from pathlib import Path
 
 from automation.workflow_approval import WorkflowApprovalService
 from automation.workflow_store import WorkflowRunStore
-from core.auth import AuthenticationError, BuiltInAuthService, workflow_principal_resolver
+from core.auth import AuthenticationError, BuiltInAuthService, task_permission_authorizer, workflow_principal_resolver
 
 
 class BuiltInAuthServiceTests(unittest.TestCase):
@@ -54,6 +54,39 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertFalse(authorize("bad\x00actor", "task:list", ""))
         self.assertFalse(authorize("missing-user", "task:read", "task-1"))
         self.assertFalse(authorize("missing-user", "task:list", ""))
+
+    def test_task_permission_authorizer_binds_actions_to_live_session(self):
+        user = self.auth.create_account("session.user", "A sufficiently long password 3!")
+        session = self.auth.authenticate("session.user", "A sufficiently long password 3!")
+        current_token = [session.token]
+        authorize = task_permission_authorizer(
+            self.auth, session_token_provider=lambda: current_token[0],
+        )
+
+        self.assertTrue(authorize(user.user_id, "task:create", ""))
+        self.assertTrue(authorize(user.user_id, "task:list", ""))
+        self.assertTrue(authorize(user.user_id, "task:read", "task-1"))
+        self.assertFalse(authorize("forged-owner", "task:read", "task-1"))
+        self.assertFalse(authorize(user.user_id, "task:approve", "task-1"))
+        self.assertFalse(authorize(user.user_id, "agent:read", ""))
+        self.assertFalse(authorize(user.user_id, "task:recover", ""))
+        self.assertFalse(authorize(user.user_id, "task:lease:renew", "task-1"))
+
+        current_token[0] = "invalid-session-token"
+        self.assertFalse(authorize(user.user_id, "task:list", ""))
+        current_token[0] = session.token
+        self.assertTrue(self.auth.revoke_session(session.token))
+        self.assertFalse(authorize(user.user_id, "task:list", ""))
+
+    def test_task_permission_authorizer_fails_closed_on_provider_errors(self):
+        user = self.auth.create_account("provider.user", "Another secure password 4!")
+        authorize = task_permission_authorizer(
+            self.auth,
+            session_token_provider=lambda: (_ for _ in ()).throw(RuntimeError("session unavailable")),
+        )
+        self.assertFalse(authorize(user.user_id, "task:list", ""))
+        with self.assertRaises(TypeError):
+            task_permission_authorizer(self.auth, session_token_provider=None)
 
     def test_specialist_permissions_are_role_scoped(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
