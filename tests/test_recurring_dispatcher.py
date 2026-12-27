@@ -75,6 +75,23 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
         self.assertEqual(len(self.recurring.list_pending_occurrences(owner_id="alice")), 1)
 
+    def test_dispatcher_blocks_legacy_schedule_without_per_run_approval(self):
+        unsafe_definition = [{
+            "name": "review", "action": "emit",
+            "argument": "Run unattended", "requires_approval": False,
+        }]
+        self._schedule(unsafe_definition)
+        self._materialize()
+        results = RecurringTaskDispatcher(self.recurring, self.workflows).run_once(
+            owner_id="alice",
+        )
+        self.assertEqual(results[0].state, "blocked_configuration")
+        self.assertEqual(
+            results[0].error_code, "recurring_workflow_approval_required",
+        )
+        self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
+        self.assertEqual(len(self.recurring.list_pending_occurrences(owner_id="alice")), 1)
+
     def test_erasure_tombstone_blocks_dispatch_before_queue_creation(self):
         self._schedule(self.definition)
         self._materialize()
