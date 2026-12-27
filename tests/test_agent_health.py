@@ -75,7 +75,7 @@ class AgentHealthStoreTests(unittest.TestCase):
 
 
     def test_worker_snapshot_projects_one_redacted_row_per_worker(self):
-        now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
         self.store.heartbeat(
             worker_id="worker-a", agent_ids=("research", "writer"), status="running"
         )
