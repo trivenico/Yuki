@@ -1,7 +1,8 @@
 """Authenticated owner-scoped task creation and inspection API.
 
-Task execution, approval, cancellation, retries and worker lifecycle operations
-are deliberately not exposed by this surface.
+Task execution, cancellation, retries and worker lifecycle operations are
+deliberately not exposed by this surface. Approval is explicit, version-checked
+and bound to the authenticated session and exact persisted definition.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ _MAX_BODY_CHUNKS = 32
 
 
 class AuthenticatedTaskAPI:
-    """ASGI wrapper exposing bounded task creation, summaries, details and events."""
+    """ASGI wrapper for bounded task creation, explicit approval and inspection."""
 
     def __init__(self, app: Any, auth_service: BuiltInAuthService, task_runtime: TaskRuntime):
         if not callable(app):
