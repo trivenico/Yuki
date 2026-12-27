@@ -260,6 +260,71 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             device_id=self.device.device.device_id, input_text="hello",
         )
 
+    def test_preclaim_reserve_bind_and_renew_require_a_live_worker_claim(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=TestCipher(),
+        )
+        for operation_kind in ("reserve", "bind", "renew"):
+            with self.subTest(operation_kind=operation_kind):
+                with self.assertRaisesRegex(
+                    ValueError, "reservation_operation_requires_live_job_claim",
+                ):
+                    jobs.begin_reservation_operation(
+                        "owner", self.job.job_id,
+                        device_id=self.device.device.device_id,
+                        idempotency_key=f"preclaim-{operation_kind}",
+                        operation_kind=operation_kind,
+                        memory_bytes=1, cpu_millicores=1, gpu_memory_bytes=0,
+                        reservation_secret="preclaim-secret-with-sufficient-entropy",
+                    )
+
+        with closing(sqlite3.connect(self.database)) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM inference_reservation_operations"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_queued_job_cannot_use_a_fabricated_worker_lease_for_reservation(self):
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=TestCipher(),
+        )
+        with self.assertRaisesRegex(ValueError, "job_lease_expired_or_not_owned"):
+            jobs.begin_reservation_operation(
+                "owner", self.job.job_id,
+                device_id=self.device.device.device_id,
+                idempotency_key="fabricated-preclaim-lease",
+                operation_kind="reserve",
+                memory_bytes=1, cpu_millicores=1, gpu_memory_bytes=0,
+                reservation_secret="preclaim-secret-with-sufficient-entropy",
+                lease_token="a" * 40,
+            )
+
+        with closing(sqlite3.connect(self.database)) as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM inference_reservation_operations"
+            ).fetchone()[0]
+        self.assertEqual(count, 0)
+
     def test_reservation_operation_journal_schema_stores_only_ciphertext_fields(self):
         with closing(sqlite3.connect(self.database)) as db:
             columns = {
