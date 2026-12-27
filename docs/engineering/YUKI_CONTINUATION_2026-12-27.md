@@ -66,3 +66,20 @@ Use Python for orchestration. Add Rust, CUDA C++, Triton, JAX, C++, Mojo/MAX or 
 - No branch was deleted, rewritten or force-updated.
 - No source code was changed in this pass. Tests could not be executed through the available GitHub repository connector; no test pass is claimed.
 - This documentation update is a traceable engineering checkpoint, not a production-readiness claim.
+
+
+## Follow-up verification — consent-epoch replay boundary
+
+A deeper read of `api/learning.py`, `learning/service.py`, `learning/consent.py` and `tests/test_learning_api.py` corrected an earlier integration-gap hypothesis: current main already exposes authenticated, owner-scoped explicit feedback at `POST /v1/learning/feedback`, pairwise preferences at `POST /v1/learning/preferences`, consent controls, insights and proposal APIs. Do not duplicate this surface or import PR #1595 wholesale.
+
+A narrower security/reliability gap remains in the feedback path:
+
+- `OwnerLearningService.consent_state_for_owner()` exposes a monotonically changing `consent_epoch`.
+- `record_task_outcome()` can require `expected_consent_epoch` and rejects stale events after consent revocation/re-enable.
+- `record_user_feedback()` currently checks only the current local-learning flag while holding the owner lifecycle lock; it does not accept/verify an expected consent epoch.
+- `GET /v1/learning/consent` currently returns the two consent booleans, not the epoch, and `POST /v1/learning/feedback` does not accept an epoch.
+- Existing tests cover feedback opt-in, owner isolation, idempotent event replay and revocation erasure, but the inspected feedback tests do not cover replay of a pre-revocation event after consent is re-enabled.
+
+**Safe next patch:** expose the current epoch in the authenticated consent response (additive field); require the feedback client to send the epoch it observed when the feedback event was created; add `expected_consent_epoch` to `record_user_feedback()` and compare it under the same per-owner lifecycle lock before writing. Decide compatibility explicitly (prefer rejecting feedback without an epoch after a versioned transition rather than silently accepting stale clients). Add tests for stale epoch rejection after revoke/re-enable, current epoch acceptance, same-epoch idempotent replay, cross-owner isolation, and concurrent revocation. Keep event IDs content-free and never add conversation text to the ledger.
+
+This is a code-review finding only. No source implementation or test execution is claimed in this follow-up.
