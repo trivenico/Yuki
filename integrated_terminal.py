@@ -149,6 +149,21 @@ def _close_terminal_resources(local_workers, provider, output_fn=print):
     _close_owned_provider(provider, output_fn)
 
 
+def _stop_terminal_voice(tts, output_fn=print):
+    """Interrupt any in-flight local speech before the terminal exits."""
+    stop = getattr(tts, "stop", None)
+    if not callable(stop):
+        return
+    try:
+        stop()
+    except Exception:
+        try:
+            output_fn("Yuki: Voice playback cleanup failed.")
+        except Exception:
+            # Cleanup diagnostics must not mask the terminal shutdown path.
+            pass
+
+
 def _build_terminal_brain_components(config, workspace, agent):
     """Compose terminal AI/Brain dependencies and roll back owned resources on failure."""
     provider = create_provider(config)
@@ -177,6 +192,7 @@ def main():
     ai, task_agent, local_workers, planner, brain_runtime = (
         _build_terminal_brain_components(config, workspace, agent)
     )
+    tts = None
     try:
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
@@ -631,6 +647,7 @@ def main():
                 _respond_to_plain_text(ai, command)
     
     finally:
+        _stop_terminal_voice(tts)
         _close_terminal_resources(local_workers, ai.provider)
 
 if __name__ == "__main__":
