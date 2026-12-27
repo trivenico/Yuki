@@ -699,22 +699,31 @@ class AuthenticatedReservationTests(unittest.TestCase):
                 gpu_memory_bytes=90,
             )
 
-    def test_capacity_safety_margin_is_not_reservable(self):
-        service = DeviceResourceReservationService(
-            Path(self.tmp.name) / "margin.sqlite", self.auth, self.pairing,
-            capacity_safety_margin_ratio=0.10,
+    def test_capacity_safety_margin_is_not_reservable_for_any_resource(self):
+        resource_cases = (
+            ("memory", 901, 0, 0),
+            ("cpu", 0, 901, 0),
+            ("gpu", 0, 0, 901),
         )
-        service.publish_capacity(
-            self.device.token, memory_bytes=1000, cpu_millicores=1000,
-            gpu_memory_bytes=1000,
-        )
-        with self.assertRaises(CapacityUnavailable):
-            service.reserve(
-                self.session.token, self.device.device.device_id, "margin",
-                memory_bytes=901, cpu_millicores=1, gpu_memory_bytes=1,
-                idempotency_key="margin",
-                reservation_secret="margin-secret-with-enough-entropy-12345",
-            )
+        for name, memory_bytes, cpu_millicores, gpu_memory_bytes in resource_cases:
+            with self.subTest(resource=name):
+                service = DeviceResourceReservationService(
+                    Path(self.tmp.name) / f"margin-{name}.sqlite",
+                    self.auth, self.pairing, capacity_safety_margin_ratio=0.10,
+                )
+                service.publish_capacity(
+                    self.device.token, memory_bytes=1000, cpu_millicores=1000,
+                    gpu_memory_bytes=1000,
+                )
+                with self.assertRaises(CapacityUnavailable):
+                    service.reserve(
+                        self.session.token, self.device.device.device_id,
+                        f"margin-{name}", memory_bytes=memory_bytes,
+                        cpu_millicores=cpu_millicores,
+                        gpu_memory_bytes=gpu_memory_bytes,
+                        idempotency_key=f"margin-{name}",
+                        reservation_secret=f"margin-secret-{name}-with-enough-entropy-12345",
+                    )
 
     def test_active_reservation_quotas_are_enforced(self):
         service = DeviceResourceReservationService(
