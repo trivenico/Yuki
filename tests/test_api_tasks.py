@@ -197,13 +197,21 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
             extra_headers=headers,
         )
         self.assertEqual(status, 200)
-        self.assertEqual(approved["approved_by"], self.admin.user_id)
-        self.assertEqual(approved["state"], "queued")
-        self.assertEqual(approved["approval_digest"], task.request_digest)
+        self.assertEqual(approved["approval"]["approved_by"], self.admin.user_id)
+        self.assertTrue(approved["approval"]["approved"])
+        self.assertEqual(approved["task"]["state"], "queued")
+        persisted = self.store.get(task.run_id)
+        self.assertEqual(persisted.approved_by, self.admin.user_id)
         self.assertEqual(
-            approved["approved_session_hash"],
+            persisted.approved_session_hash,
             __import__("hashlib").sha256(self.admin_session.token.encode()).hexdigest(),
         )
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT request_digest, approval_digest FROM workflow_runs WHERE run_id=?",
+                (task.run_id,),
+            ).fetchone()
+        self.assertEqual(row["approval_digest"], row["request_digest"])
         status, stale = self.request(
             "/v1/tasks/" + task.run_id + "/approve",
             self.admin_session.token, method="POST", body=body,
