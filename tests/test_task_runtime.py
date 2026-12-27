@@ -57,6 +57,21 @@ class TaskRuntimeTests(unittest.TestCase):
                 name="same-task", steps=self.steps,
             )
 
+    def test_approval_is_rejected_for_task_without_approval_requirement(self):
+        task = self.runtime.enqueue(
+            actor_id="alice", idempotency_key="no-approval-required",
+            name="low-risk-task",
+            steps=[{"name": "inspect", "action": "emit", "argument": "x",
+                    "requires_approval": False}],
+        )
+        with self.assertRaisesRegex(WorkflowTransitionError, "does not require approval"):
+            self.runtime.approve(
+                actor_id="alice", task_id=task.task_id,
+                session_id="opaque-session-token-123456789",
+                expected_version=task.version,
+            )
+        self.assertIsNone(self.store.get(task.task_id).approved_by)
+
     def test_owner_cannot_mutate_another_owners_leased_task(self):
         bob_task = self.runtime.enqueue(
             actor_id="bob", idempotency_key="bob-lease-owner",
