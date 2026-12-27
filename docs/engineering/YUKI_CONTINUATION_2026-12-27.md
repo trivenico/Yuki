@@ -1,0 +1,68 @@
+# Yuki engineering continuation — 2026-12-27
+
+This report records a verified repository review. It is not a production-readiness declaration.
+
+## Canonical main and CI snapshot
+
+- Canonical branch: `main`.
+- Reviewed HEAD: `b5374fd68def13579439cae5c9a7158d7301705b`.
+- Exact-HEAD push workflows: 17 observed; 16 queued and 1 pending at review time.
+- Combined commit status returned no status entries.
+- No completed exact-HEAD CI pass was available in this snapshot. Recheck before any release decision.
+
+## Current application composition
+
+- `main.py` is the canonical lightweight dispatcher for terminal, desktop, web/API and CLI. It lazily imports the selected surface. Keep it as the single entry point; do not move domain logic into this file.
+- `core/conversation_application_runtime.py` owns shared conversation service/store composition and lifecycle.
+- `core/conversation_service.py` provides owner-scoped persistent conversations, generation leases and optional consented memory-context injection.
+- `core/local_cli_runtime.py` composes persistent local chat, owner identity, encrypted memory, and a deny-all local tool runtime.
+- `core/local_brain_application_runtime.py` composes provider selection, local/hosted specialist workers and Brain planning. It currently remains a separate composition root from the conversation runtime.
+- `core/brain_runtime.py` persists bounded plans and delegates task dispatch to the specialist coordinator.
+- `learning/service.py` already provides owner-isolated consent, consent epochs, structured experience/preferences and advisory improvement proposals. These signals do not automatically retrain foundation-model weights.
+- `core/production_release_gate.py` is a read-only checklist and currently reports blocked/not verified; it is not release attestation.
+
+## Historical PR and branch review
+
+### PR #1498 — shared Brain and persistent chat application runtime
+
+This draft proposes one application composition root that reuses the Brain-owned provider for conversation generation, routes CLI/terminal chat through the shared runtime, exposes explicit memory-consent controls, and rolls back partial startup. This is a coherent integration candidate because current main has separate Brain and conversation composition roots. Do not merge the full stack based only on `mergeable=true`: its tests have not been executed in this environment, and its complete changed-file/dependency set still needs review against the current main head.
+
+### PR #1484 — memory provenance and conflict integrity
+
+Current main already has `core/memory_context.py` with source identity, provenance, bounded confidence/timestamps, correction lineage, duplicate handling and conflict metadata validation. `ConversationService` already supports optional owner-specific memory injection. The historical branch is highly divergent (the comparison returned 990 commits ahead and 2,821 behind, with a very broad diff), so do not merge it wholesale. Identify any exact missing behavior and port only a narrow, independently tested change.
+
+### PR #1388 — consent-aware experience ledger
+
+Main already has owner-scoped learning and structured task experience foundations. The PR's optional TaskRuntime hook is not proof that the lifecycle is wired in the production host. Verify the actual composition and consent-generation semantics before recovering any part; preserve privacy-minimizing structured signals and fail-closed consent.
+
+### PR #800 — Yuki-Core training and local inference
+
+The PR describes a small byte-tokenizer/decoder training prototype and bounded Safetensors local inference. Its own scope states it is not a capable general assistant or production model. It may be useful as an isolated research runtime, but it must not replace the current provider-backed assistant or be presented as AGI/ASI. Promotion requires licensed dataset provenance, signed artifacts, quality/safety evaluations, resource limits, performance benchmarks and deployment lifecycle evidence.
+
+### Other inspected branches
+
+Branch pages 3–4 contain memory provenance, retention, management API, memory intelligence, owner-scoped memory, model catalog/routing, native desktop, MCP/OAuth, and provider transport work. Branch presence is only a discovery signal. Several lineages are hundreds or thousands of commits divergent; compare dependency and test contracts before selective recovery.
+
+## Priority engineering sequence
+
+1. **Shared application composition:** reconcile Brain/provider and conversation lifecycles into one owner-scoped application runtime; preserve one provider lifecycle, explicit shutdown ordering, startup rollback, authenticated identity boundaries and deny-by-default tools.
+2. **Inference admission:** complete the trusted queued-job reservation coordinator and crash/restart reconciliation before enabling reservation-backed admission. Keep API admission fail-closed until dual ownership/fencing and idempotency tests pass (issues #576 and #568).
+3. **Worker isolation:** replace closure-captured worker targets with spawn-safe reconstruction and authenticated bounded IPC; prove OS resource limits, cancellation, lease fencing, crash recovery and no uncertain-task replay.
+4. **Memory and learning:** finish owner-wide retention/export/erasure and consent-revocation races; keep memory text untrusted and learning structured, opt-in and auditable.
+5. **Provider and tool governance:** complete request-bound cloud consent, OAuth revocation, tool approvals, action journaling and audit; preserve local-only/fail-closed defaults until verified.
+6. **Release evidence:** exact-commit CI, Linux/Windows packaging smoke tests, fresh install/upgrade/rollback, backup restore, security review, SBOM/provenance and independent sandbox acceptance.
+
+## AGI/ASI capability contract
+
+Treat AGI/ASI as product capability targets measured through evaluations, not as a marketing label or achieved state. Build and measure reasoning, long-context retrieval, consented preference adaptation, planning, specialist collaboration, evidence-grounded decisions, creative task performance, tool-use reliability, calibration and recovery. Everyday improvement should use owner-approved memory, retrieval, explicit feedback and evaluated outcomes; it does not mean silently training model weights from private conversations. Recursive self-improvement remains proposal-only: approval must be explicit and bound to the exact proposal/scope, with separate authorization for tests and deployment. No automatic code application, commit, merge or deploy.
+
+Use Python for orchestration. Add Rust, CUDA C++, Triton, JAX, C++, Mojo/MAX or TypeScript only when a measured bottleneck or product requirement justifies the extra build/runtime surface.
+
+## Actions and limitations in this pass
+
+- Reviewed the current main commit, exact-head CI/status, main entrypoint, conversation runtime, memory context and local CLI composition.
+- Reviewed current open PR and issue search results (100 PR results and 34 open issues returned) and additional branch pages. Search results are bounded; this is not a claim that every PR/branch in the repository has been exhaustively audited.
+- No PR was created, merged, closed, retargeted or modified.
+- No branch was deleted, rewritten or force-updated.
+- No source code was changed in this pass. Tests could not be executed through the available GitHub repository connector; no test pass is claimed.
+- This documentation update is a traceable engineering checkpoint, not a production-readiness claim.
