@@ -44,6 +44,14 @@ class AuthenticatedMemoryAPI:
                     return await self._respond(send, 400, {"error": "explicit_consent_confirmation_required"})
                 result = await asyncio.to_thread(self.memory.set_enabled, user, payload["enabled"])
                 return await self._respond(send, 200, result)
+            if path == "/v1/memory/contradictions" and method == "GET":
+                candidates = await asyncio.to_thread(
+                    self.memory.context_for_owner(user.user_id).contradiction_candidates,
+                    min_overlap=0.5, limit=50,
+                )
+                return await self._respond(send, 200, {
+                    "candidates": candidates, "requires_human_review": True,
+                })
             if path == "/v1/memory/insights" and method == "GET":
                 findings = await asyncio.to_thread(self.memory.insights, user, limit=50)
                 return await self._respond(send, 200, {"findings": findings, "requires_human_review": True})

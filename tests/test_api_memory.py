@@ -110,6 +110,51 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
         self.assertEqual(status, 413)
         self.assertEqual(body, {"error": "request_too_large"})
 
+    def test_contradiction_endpoint_returns_owner_scoped_review_candidates(self):
+        status, _ = asyncio.run(self._request(
+            "PUT", "/v1/memory/consent", token=self.token_one,
+            payload={"enabled": True, "confirm": True},
+        ))
+        self.assertEqual(status, 200)
+        owner = self.auth.resolve_session(self.token_one)
+        first = self.memory.remember(owner, "The feature flag is enabled for production.")
+        second = self.memory.remember(owner, "The feature flag is disabled for production.")
+        status, body = asyncio.run(self._request(
+            "GET", "/v1/memory/contradictions", token=self.token_one,
+        ))
+        self.assertEqual(status, 200)
+        self.assertTrue(body["requires_human_review"])
+        self.assertEqual(len(body["candidates"]), 1)
+        candidate = body["candidates"][0]
+        self.assertEqual(
+            {candidate["left_id"], candidate["right_id"]},
+            {first["id"], second["id"]},
+        )
+        self.assertIn("opposing_terms", candidate["signals"])
+        self.assertNotIn("text", candidate)
+
+    def test_contradiction_endpoint_is_empty_without_consent_and_owner_isolated(self):
+        status, body = asyncio.run(self._request(
+            "GET", "/v1/memory/contradictions", token=self.token_one,
+        ))
+        self.assertEqual((status, body), (200, {
+            "candidates": [], "requires_human_review": True,
+        }))
+        status, _ = asyncio.run(self._request(
+            "PUT", "/v1/memory/consent", token=self.token_one,
+            payload={"enabled": True, "confirm": True},
+        ))
+        self.assertEqual(status, 200)
+        owner = self.auth.resolve_session(self.token_one)
+        self.memory.remember(owner, "The deployment is ready for production.")
+        self.memory.remember(owner, "The deployment is not ready for production.")
+        status, body = asyncio.run(self._request(
+            "GET", "/v1/memory/contradictions", token=self.token_two,
+        ))
+        self.assertEqual((status, body), (200, {
+            "candidates": [], "requires_human_review": True,
+        }))
+
 
 if __name__ == "__main__":
     unittest.main()
