@@ -3437,3 +3437,35 @@ Main has the durable erasure ledger, but the presence of the ledger alone is not
 - #1599 is draft and non-mergeable against the integration base. Preserve current account-scoped encrypted memory and owner-erasure fence semantics; do not infer full memory erasure from local key deletion alone.
 
 No source code or tests were changed/run in this reconciliation. No PR was merged, closed, retargeted or otherwise mutated; no branch was deleted or rewritten.
+
+
+## Shared Brain runtime and desktop-worker branch reconciliation — 2026-12-27
+
+### PR #1498 — Compose local Brain and persistent chat under one application runtime
+
+Exact head reviewed: `2c0074bd198f8035bd52ba9b2d3e2c877ceeacd6`. It is draft, targets `cli/brain-command-surface` rather than `main`, and the comparison against current main is **diverged: 1,058 commits ahead and 2,061 behind**. The compare reports a very large cross-cutting change set spanning API, providers, workers, task storage, execution gates, skills, memory, knowledge, desktop, migrations, workflows and tests. GitHub's `mergeable: true` flag is not a safe integration signal for this dependency graph.
+
+Current-main overlap verified:
+- `automation/specialist_catalog.py` already contains the curated 100 bounded specialist definitions.
+- `core/local_brain_application_runtime.py` already composes provider lifecycle, hosted specialist activation, local workers, planner and Brain with startup rollback and reverse-order cleanup.
+- `main.py` already dispatches CLI, web, desktop and terminal lazily and should remain the stable lightweight entry point.
+- The proposed `core/yuki_application_runtime.py` is not present on current main. That missing facade is not sufficient reason to merge the PR's entire dependency graph.
+
+**Decision:** do not merge or cherry-pick #1498 wholesale. Extract a dependency map and compare each genuinely missing contract against main. If a unified application runtime is still needed, introduce it only after the current local Brain and desktop/web composition boundaries are mapped, with one provider owner, one task-store authority per supported surface, deterministic startup rollback, reverse-order close, and contract tests for every entry point. Do not create a parallel application runtime or duplicate the 100-profile catalog.
+
+### PR #1492 — 100 bounded specialist profiles
+
+The PR description itself says its catalog/worker registration/CLI command were ported into #1498's shared-runtime branch. The catalog file is already on current main. This PR is therefore not a separate merge candidate; verify CLI command parity and tests on main before considering any missing CLI-only slice. Keep the bounded-profile distinction explicit: 100 profiles do not mean 100 permanent agents or autonomous processes.
+
+### PR #1580 — desktop approved-task worker
+
+A fresh exact-head workflow snapshot for `13b83cdc57ba06b74c78c390b9d4a71dcaae6871` returned 21 completed jobs: 10 succeeded and 11 failed. Failures include approved specialist activation, host worker process manager, authorized retries, unified task runtime, quality gates, supervised recovery, approved workspace changes, authentication, coordinator, specialist worker and read-tool integration. Attempts to retrieve the corresponding job logs returned GitHub 404 responses, so the individual failing assertions are not verified in this review.
+
+The PR remains draft, targets `integration/provider-health-hosted-control-plane`, and is non-mergeable. Existing review comments already document its provider-runtime name mismatch, missing lifecycle ownership, worker/session fencing requirements and the need to retain the existing desktop `tasks.sqlite3` store. **Decision:** keep it blocked; reconcile the worker API and tests against current main before another CI attempt. Do not wire a second task database or start a worker automatically.
+
+### Current-main verification snapshot
+
+- Current main commit at the start of this review: `71ee5a520758764ede34b784c9585abbe44169a0`; subsequent backlog-only commit is recorded by the GitHub update result.
+- Exact-head push workflow query and combined status for that starting commit returned no entries. This is unknown/no reported check, not a pass.
+- No local test runner or repository checkout is available through the GitHub connector in this session; no local tests are claimed.
+- No PR was created, merged, closed or retargeted. No branch was deleted or rewritten.
