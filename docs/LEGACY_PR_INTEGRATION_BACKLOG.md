@@ -3405,3 +3405,35 @@ No source changes or tests are claimed. No PR state or branch was changed.
 - `main.py` was rechecked and remains the lightweight lazy dispatcher. It was not modified.
 
 No source code or tests were changed/run in this pass. No PR was created, merged, closed, retargeted or otherwise mutated; no branch was deleted or rewritten.
+
+
+## Account-erasure and conversation-deletion PR reconciliation — 2026-12-27
+
+### Confirmed current-main implementation
+
+- `core/conversation_store.py` already implements owner-scoped `delete_conversation()` under `BEGIN IMMEDIATE`, checks the durable owner-work erasure fence, refuses deletion while any generation lease or running generation exists, and deletes only the authenticated owner's conversation.
+- `api/conversations.py` already exposes authenticated `DELETE /v1/conversations/{conversation_id}`, derives owner identity from the bearer principal, rejects malformed/foreign/missing IDs without disclosure, and maps erasure/generation conflicts to 409.
+- The same store includes `delete_all_owner_conversations(owner_id, request_id)`, which requires the exact durable owner-work fence and proves no owner generation work remains before deleting.
+- `core/account_erasure_ledger.py` is present on main. It records ordered stages, owner/idempotency binding, explicit stage leases, non-stealable running leases, and requires a trusted injected one-time evidence verifier before stage completion.
+
+### PR #1597 — owner-scoped conversation deletion
+
+The principal conversation deletion capability is already implemented on main, including the durable store transaction and API route. PR #1597 is draft, targets `integration/approval-bound-sandbox-execution-foundation`, and is non-mergeable against that base. Its patch also includes unrelated approved-skill-runtime changes and broad test/fixture changes.
+
+**Decision:** do not merge #1597 wholesale. The deletion feature is already recovered on main. Review any remaining differences in its skill-runtime hardening separately; do not revert main's persistent-approval fail-closed behavior to satisfy branch-specific tests.
+
+### PR #1598 — account-erasure coordinator/worker
+
+Main has the durable erasure ledger, but the presence of the ledger alone is not end-to-end account erasure. The open draft #1598 targets the same integration foundation and is non-mergeable. Its file set proposes API, launcher/runtime, coordinator, supervisor, worker, memory, OAuth, knowledge, backup and device integration.
+
+**Remaining mainline gap:** a trusted host-composed coordinator and stage adapters are not yet proven to execute all required effects. The ledger explicitly does not delete data, revoke remote credentials, purge backups or claim completion by itself. Current stage receipts are evidence contracts; the host must provision/rotate their signing keys and each trusted adapter must verify its actual side effect before issuing a one-time receipt. The release path must also cover session revocation, active-work drain, conversations, memory, learning, knowledge, local and remote OAuth credentials, device credentials, encryption keys, exports, logs/audit, backups/replicas and final verification.
+
+**Recovery decision:** #1598 is a valuable integration reference but not a wholesale merge candidate. Recover one vertical slice at a time over the existing ledger and current owner-erasure fences. Preserve fail-closed behavior whenever an adapter, key, remote revocation confirmation, backup inventory or evidence verifier is unavailable. Never mark the request completed merely because all ledger rows have been advanced.
+
+### Related erasure PRs
+
+- #1606 is draft and targets `fix/knowledge-runtime-protocol-contracts-dec19`, not main. Its reported mergeable flag is not sufficient for merging across this dependency base.
+- #1600 is draft and targets `integration/approval-bound-sandbox-execution-foundation`, not main. Local OAuth erasure adapters must be checked against current `core/oauth_erasure_service.py`, credential-vault and connection-registry contracts; remote revocation and ambiguous outcomes must remain blocking.
+- #1599 is draft and non-mergeable against the integration base. Preserve current account-scoped encrypted memory and owner-erasure fence semantics; do not infer full memory erasure from local key deletion alone.
+
+No source code or tests were changed/run in this reconciliation. No PR was merged, closed, retargeted or otherwise mutated; no branch was deleted or rewritten.
