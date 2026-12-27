@@ -1,4 +1,4 @@
-"""Authenticated, read-only owner-scoped task inspection API.
+"""Authenticated owner-scoped task creation and inspection API.
 
 Task execution, approval, cancellation, retries and worker lifecycle operations
 are deliberately not exposed by this surface.
@@ -24,7 +24,7 @@ _MAX_BODY_CHUNKS = 32
 
 
 class AuthenticatedTaskAPI:
-    """ASGI wrapper exposing bounded task summaries, details and event history."""
+    """ASGI wrapper exposing bounded task creation, summaries, details and events."""
 
     def __init__(self, app: Any, auth_service: BuiltInAuthService, task_runtime: TaskRuntime):
         if not callable(app):
