@@ -202,3 +202,21 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - Added a regression test requiring permission review before the first-conversation step. Mainline commits: `eef28d092dbd3b27a4324d11f3a262ebeea872dd`, `45b9f35ad44d22bf9311861fc80cbce73b503a54`, `80acdc85496eb7a931d714a19b8b960530c0b281`, and `800354e40656d088bfcc77c37f48a11a1768245f`.
 - Issue #347 remains open. Remaining acceptance: real provider configuration/connectivity/model validation, OS credential setup UX, registered-skill permission review, first-run packaged Windows/Linux E2E, signing, and upgrade/rollback. This is not production-ready onboarding yet.
 - No local test execution is claimed. Exact-main workflow lookup returned zero runs at checkpoint. No new PR was created and no existing PR or branch state changed.
+
+## 27 December 2026 — provider choice in resumable desktop onboarding
+
+- Added OpenAI, Ollama, Gemini CLI and explicit defer choices to the Qt first-run provider step. OpenAI and Ollama accept bounded model identifiers; Gemini model selection remains owned by the CLI.
+- Provider preferences use the existing atomic private user-config writer before desktop services are constructed. The UI never asks for API keys or persists credential values in YAML. It explains the supported environment/OS secret boundary.
+- Added local readiness feedback: OpenAI key presence/model selection, Ollama executable/model configuration, and Gemini executable detection are distinguished from verified authentication, network reachability, server health or successful inference. No live request is sent during onboarding.
+- Startup now pauses service composition while onboarding is incomplete; after the final checklist step, it builds the provider runtime from the saved config. This prevents a stale provider instance being constructed before the user's selection.
+- Added regression coverage for all three supported provider preferences and for absence of credential-like config keys. Mainline commits: `f766568a70c0ceb5db8c22b0886b50471e875842`, `fe765b5eb5432765598cd897cbd20e83c694da20`, and `8784e5900b2db9bb2ae43d17aed9d5b403af0dc5`.
+- Provider setup still needs a consented live connection/inference test, credential setup UX, retry flow and packaged Windows/Linux E2E. No local test execution is claimed; exact-main workflow lookup returned 17 runs at this checkpoint.
+
+## 27 December 2026 — historical intelligence, learning and security PR reconciliation
+
+- PR #1593 (intelligence assessment/ASI benchmark catalog) is 1,403 commits ahead and 1,982 behind current main. The model-independent `intelligence/status.py` and `intelligence/benchmark_catalog.py` foundations already exist on main. Capability dimensions remain unassessed; AGI/ASI are not claimed.
+- PR #1595 (consent-gated preference learning) is 1,554 commits ahead and 1,982 behind. Owner-scoped learning and preference ledger foundations already exist under `learning/`; local-learning consent and model-training eligibility remain separate. No automatic foundation-model weight training is implied.
+- PR #1594 (classified cloud routing) is 1,454 commits ahead and 1,982 behind. Its exact-head CI had 24 successes and 2 failed workflows; dependency validation and compilation passed, but multiple unit-test shards failed. Keep cloud dispatch fail-closed pending root-cause triage and trusted host/grant composition.
+- PR #1606 (owner erasure/device revocation/inference reservation integration) is 2,756 commits ahead and 1,982 behind. Its exact-head CI had 38 successes, one failure and one cancellation; multiple quality-gate test shards failed/cancelled. It is too broad and divergent for wholesale merge; reconcile bounded capabilities separately with owner fencing, encryption and lock-order review.
+- Each compare is capped at 300 changed paths, so the counts are divergence indicators, not a complete review of every file. PR comments record these findings. No existing PR was merged or closed and no new PR was created.
+- `main.py` remains a lightweight lazy dispatcher for supported Yuki surfaces; domain and runtime implementations remain modular rather than being copied into the entry point.
