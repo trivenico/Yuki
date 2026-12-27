@@ -24,6 +24,7 @@ from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.resource_lifecycle import ResourceLifecycle
+from core.proactive_preferences import ProactiveNotificationPreferences
 from core.skill_improvement_proposals import SkillImprovementProposalStore
 from core.skill_artifact_store import ImmutableSkillArtifactStore
 from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
@@ -133,6 +134,9 @@ def create_app():
         learning_service = OwnerLearningService(
             profile_root / "learning", erasure_fence=owner_erasure_fence,
         )
+        proactive_preferences = ProactiveNotificationPreferences(
+            profile_root / "proactive-notification-preferences.sqlite3",
+        )
         # Persistent audit evidence is host-owned and mounted behind the same
         # BuiltInAuthService as the rest of the authenticated API surface.
         specialist_tool_audit_store = SpecialistToolAuditStore(
@@ -184,6 +188,7 @@ def create_app():
             device_agent=device_agent, reservation_service=resource_reservations,
             income_opportunities=income_opportunities,
             learning_service=learning_service,
+            proactive_preferences=proactive_preferences,
             specialist_tool_audit_store=specialist_tool_audit_store,
             agent_coordinator=specialist_control_plane.coordinator,
             agent_manifest_store=specialist_control_plane.manifest_store,
