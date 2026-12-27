@@ -456,3 +456,26 @@ A fresh parallel comparison covered the self-evolution and terminal/runtime bran
 - Current `main.py` remains a lazy dispatcher and should stay that way.
 
 **Disposition:** no branch or PR was merged or modified. The small evolution branches are useful design references, but need integration against the current authenticated approval and CI evidence services plus regression tests before source recovery. The next source milestone remains a terminal adapter that borrows the shared Brain/provider/worker lifecycle and preserves terminal commands, with one deterministic shutdown owner.
+
+
+### Terminal integration dependency map — fresh mainline inspection
+
+Re-read the current terminal, shared application runtime, local Brain runtime, agent, worker runtime and terminal tests on the current mainline.
+
+**Verified ownership and call graph**
+- `build_yuki_application_runtime()` owns `LocalBrainApplicationRuntime`, persistent `ConversationApplicationRuntime`, owner memory and the bounded deny-all chat agent loop.
+- `LocalBrainApplicationRuntime` owns `ProviderApplicationRuntime` and `LocalWorkerRuntime`; its lifecycle closes workers before the provider. The outer Yuki runtime closes the conversation store before releasing the Brain runtime.
+- `YukiApplicationRuntime.provider` is a borrowed current-provider accessor, not a second provider owner. Its `workers` and `brain` properties expose the already-composed objects.
+- `integrated_terminal.py` still creates a provider directly with `create_provider(config)`, then creates a second worker runtime with `build_local_worker_runtime(workspace, ai.provider)`, and a separate `Planner`/`BrainRuntime`. The dashboard receives that separately-created worker runtime.
+- The terminal's rich commands also instantiate memory/indexing, recovery audit and self-healing, reminders, daily evolution, voice/STT/wakeword, network/security lab, Docker sandbox, firewall, IDS and speaker verification helpers. Those are terminal-owned resources and are not automatically closed by the shared Yuki runtime.
+- Existing terminal shutdown closes its local workers before its provider. A migration that calls `YukiApplicationRuntime.close()` must remove the old borrowed-provider/worker close path to avoid double-close, and must add deterministic cleanup for terminal-owned helpers.
+
+**Safe migration sequence (not yet implemented)**
+1. Build exactly one `YukiApplicationRuntime` in the terminal composition root using the already-loaded config and normalized workspace.
+2. Construct `YukiAgent` and `ApprovedTaskAgent` with the runtime's borrowed current provider; do not call `create_provider()` or `build_local_worker_runtime()` again.
+3. Reuse `runtime.workers` for dashboard and worker commands, and reuse `runtime.brain` for Brain commands. Preserve the terminal's legacy `Planner` only if a command requires proposal-specific behavior not exposed by the shared Brain; document that distinction and do not construct a second worker owner.
+4. Keep the shared runtime in a single outer ownership scope. On all normal exits and startup failures, close terminal-owned auxiliary resources first, then call the shared runtime close exactly once. Never close its borrowed provider directly.
+5. Add regression tests for one provider factory call, one worker factory call, dynamic provider switch on subsequent turns/tasks, all existing command routes, dashboard actor/session wiring, startup rollback after each auxiliary constructor, terminal helper cleanup, and close order (terminal helpers -> conversation store -> worker runtime -> provider).
+6. Keep `main.py` lazy and unchanged as the dispatcher. Default terminal behavior changes only after the complete test suite and exact-commit Windows/Linux CI pass.
+
+**Validation:** GitHub source inspection only; no Python tests were executed in this session. The latest workflow runs observed for the preceding commit were still queued/pending with no completed conclusion. This is an integration plan, not a claim that terminal migration or production readiness is complete.
