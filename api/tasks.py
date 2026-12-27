@@ -16,6 +16,9 @@ from core.auth import BuiltInAuthService
 from core.http_auth import bearer_token_from_scope
 
 _MAX_LIMIT = 100
+_MAX_QUERY_BYTES = 2048
+_MAX_QUERY_FIELDS = 8
+_MAX_PATH_CHARS = 512
 
 
 class AuthenticatedTaskAPI:
@@ -39,6 +42,8 @@ class AuthenticatedTaskAPI:
         if path != "/v1/tasks" and not path.startswith("/v1/tasks/"):
             await self.app(scope, receive, send)
             return
+        if not isinstance(path, str) or len(path) > _MAX_PATH_CHARS:
+            return await self._respond(send, 404, {"error": "task_not_found"})
         method = scope.get("method", "GET").upper()
         if method != "GET":
             return await self._respond(send, 405, {"error": "method_not_allowed"})
@@ -48,8 +53,13 @@ class AuthenticatedTaskAPI:
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
             query_raw = scope.get("query_string", b"")
+            if not isinstance(query_raw, bytes) or len(query_raw) > _MAX_QUERY_BYTES:
+                return await self._respond(send, 400, {"error": "invalid_query"})
             query_text = query_raw.decode("utf-8", errors="strict")
-            query = parse_qs(query_text, keep_blank_values=True, strict_parsing=False)
+            query = parse_qs(
+                query_text, keep_blank_values=True, strict_parsing=True,
+                encoding="utf-8", errors="strict", max_num_fields=_MAX_QUERY_FIELDS,
+            )
             if any(len(values) != 1 for values in query.values()):
                 return await self._respond(send, 400, {"error": "invalid_query"})
             if path == "/v1/tasks":
