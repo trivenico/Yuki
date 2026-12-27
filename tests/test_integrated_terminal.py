@@ -21,6 +21,51 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         self.assertEqual(ai.prompts, ["Explain Python decorators"])
         self.assertEqual(output, ["Yuki > A conversational answer."])
 
+    def test_normal_chat_uses_owner_scoped_persistent_conversation(self):
+        from integrated_terminal import _respond_to_conversation
+
+        class Conversations:
+            def __init__(self):
+                self.calls = []
+
+            def reply(self, **kwargs):
+                self.calls.append(kwargs)
+                return {"answer": "Persisted answer.", "version": 7}
+
+        conversations = Conversations()
+        state = {"conversation_id": "conversation-1", "version": 6}
+        output = []
+        completed = _respond_to_conversation(
+            conversations, "owner-1", state, "Remember our project context.", output.append,
+        )
+        self.assertTrue(completed)
+        self.assertEqual(state["version"], 7)
+        self.assertEqual(output, ["Yuki > Persisted answer."])
+        call = conversations.calls[0]
+        self.assertEqual(call["owner_id"], "owner-1")
+        self.assertEqual(call["conversation_id"], "conversation-1")
+        self.assertEqual(call["user_text"], "Remember our project context.")
+        self.assertEqual(call["expected_version"], 6)
+        self.assertEqual(call["tools"], [])
+        self.assertTrue(call["request_id"])
+
+    def test_persistent_chat_failure_is_sanitized_and_keeps_version(self):
+        from integrated_terminal import _respond_to_conversation
+
+        class Conversations:
+            def reply(self, **_kwargs):
+                raise RuntimeError("private provider endpoint and credential")
+
+        state = {"conversation_id": "conversation-1", "version": 3}
+        output = []
+        completed = _respond_to_conversation(
+            Conversations(), "owner-1", state, "Hello Yuki", output.append,
+        )
+        self.assertFalse(completed)
+        self.assertEqual(state["version"], 3)
+        self.assertEqual(output, ["Yuki > Conversation unavailable (RuntimeError)."])
+        self.assertNotIn("credential", output[0])
+
     def test_plain_text_empty_input_is_ignored(self):
         from integrated_terminal import _respond_to_plain_text
 
