@@ -127,3 +127,13 @@ This is a source/workflow inspection checkpoint, not a CI result. No exact-curre
 ### Intelligence capability boundary
 
 The AGI/ASI roadmap remains a measurable engineering program, not a claim of achieved AGI or ASI. Prioritize evaluated memory retrieval, consent-aware preference/experience learning, planning reliability, tool-use correctness, specialist coordination, calibrated uncertainty, and task-level outcomes. Everyday adaptation should use explicit feedback, owner-scoped memory and retrieval; it must not silently train or modify foundation-model weights. Python remains the orchestration baseline; native/GPU stacks should be added only for measured workloads with reproducible benchmarks and tested fallbacks.
+
+
+## 27 December 2026 — lazy desktop provider lifecycle
+
+- Mainline commits: `014228c964d009ed3e6c9f34dc509094d52fc30f`, `7d250184da5b2eb7c28d315c58db1b3db2b0e321`, and `7e31b5073acfa3883651f5571b6f1cf28ee68ade`.
+- Desktop provider construction is now deferred until first inference. The lifecycle-safe adapter coordinates concurrent initialization, structured/legacy calls, native streaming and a non-streaming fallback.
+- Shutdown rejects new provider operations, waits for active generation/stream operations, then closes the concrete provider. Failed close remains retryable through the existing desktop resource lifecycle.
+- Desktop launcher composition uses the lazy adapter; regression tests were added for concurrency, shutdown races, streaming and initialization/close failures.
+- Exact-head GitHub Actions were queued at the time of this update. No local test execution, CI pass, packaged-app acceptance or production readiness is claimed.
+- The feature was selectively ported from the divergent historical desktop lazy-provider branch; no PR or branch state was changed.
