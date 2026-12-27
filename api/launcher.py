@@ -146,6 +146,17 @@ def create_app():
         task_runtime = TaskRuntime(
             task_store, authorize=auth.task_runtime_authorizer(),
         )
+        # Auth commits revocations to its own durable outbox before dispatch.
+        # The task-side operation is idempotent; startup retries anything left
+        # pending by a process crash or transient SQLite failure.
+        auth.set_session_revocation_handler(
+            task_runtime.revoke_session_approvals_by_hash,
+        )
+        session_revocation_recovery = auth.dispatch_pending_session_revocations(
+            limit=1000,
+        )
+        if session_revocation_recovery["deferred"]:
+            raise RuntimeError("session_revocation_recovery_incomplete")
         # Persistent audit evidence is host-owned and mounted behind the same
         # BuiltInAuthService as the rest of the authenticated API surface.
         specialist_tool_audit_store = SpecialistToolAuditStore(

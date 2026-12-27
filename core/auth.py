@@ -84,6 +84,7 @@ class BuiltInAuthService:
         self.session_ttl_seconds = session_ttl_seconds
         self.max_failed_logins = max_failed_logins
         self.lockout_seconds = lockout_seconds
+        self._session_revocation_handler = None
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -112,9 +113,67 @@ class BuiltInAuthService:
             """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_auth_sessions_expiry ON auth_sessions(expires_at)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS auth_session_revocation_outbox (
+                    token_hash TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL,
+                    processed_at TEXT
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_auth_revocation_outbox_pending
+                ON auth_session_revocation_outbox(processed_at, created_at)
+            """)
 
     def _connect(self):
         return _Connection(sqlite3.connect(self.database_path, timeout=5.0))
+
+    def set_session_revocation_handler(self, handler):
+        """Install a host-owned idempotent handler for durable session revocations."""
+        if handler is not None and not callable(handler):
+            raise TypeError("session revocation handler must be callable or None.")
+        self._session_revocation_handler = handler
+
+    def pending_session_revocations(self, *, limit=100):
+        """Return bounded pending token hashes; raw bearer secrets are never stored."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer from 1 to 1000.")
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT token_hash FROM auth_session_revocation_outbox
+                WHERE processed_at IS NULL
+                ORDER BY created_at, token_hash LIMIT ?
+            """, (limit,)).fetchall()
+        return [row["token_hash"] for row in rows]
+
+    def _mark_session_revocation_processed(self, token_hash):
+        with self._connect() as db:
+            db.execute("""
+                UPDATE auth_session_revocation_outbox SET processed_at=?
+                WHERE token_hash=? AND processed_at IS NULL
+            """, (_timestamp(_utcnow()), token_hash))
+
+    def dispatch_pending_session_revocations(self, *, limit=100):
+        """Deliver durable revocations; failures remain pending for startup retry."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer from 1 to 1000.")
+        handler = self._session_revocation_handler
+        if handler is None:
+            return {"processed": 0, "deferred": bool(self.pending_session_revocations(limit=1))}
+        processed = 0
+        for token_hash in self.pending_session_revocations(limit=limit):
+            try:
+                handler(token_hash)
+                self._mark_session_revocation_processed(token_hash)
+                processed += 1
+            except Exception:
+                break
+        with self._connect() as db:
+            remaining = db.execute("""
+                SELECT 1 FROM auth_session_revocation_outbox
+                WHERE processed_at IS NULL LIMIT 1
+            """).fetchone() is not None
+        return {"processed": processed, "deferred": remaining}
 
     @staticmethod
     def _validate_username(username):
@@ -227,19 +286,44 @@ class BuiltInAuthService:
             return False
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         with self._connect() as db:
+            now = _timestamp(_utcnow())
             result = db.execute(
                 "UPDATE auth_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",
-                (_timestamp(_utcnow()), digest),
+                (now, digest),
             )
-            return result.rowcount == 1
+            if result.rowcount == 1:
+                db.execute("""
+                    INSERT OR IGNORE INTO auth_session_revocation_outbox
+                    (token_hash, created_at) VALUES(?, ?)
+                """, (digest, now))
+        if result.rowcount == 1:
+            self.dispatch_pending_session_revocations()
+        return result.rowcount == 1
 
     def disable_user(self, user_id):
-        if not isinstance(user_id, str) or not user_id:
+        if not isinstance(user_id, str) or not user_id or len(user_id) > 200 or "\x00" in user_id:
             return False
         with self._connect() as db:
+            now = _timestamp(_utcnow())
+            active_hashes = [
+                row["token_hash"] for row in db.execute(
+                    "SELECT token_hash FROM auth_sessions WHERE user_id=? AND revoked_at IS NULL",
+                    (user_id,),
+                ).fetchall()
+            ]
             result = db.execute("UPDATE auth_users SET disabled=1 WHERE user_id=?", (user_id,))
-            db.execute("UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (_timestamp(_utcnow()), user_id))
-            return result.rowcount == 1
+            if result.rowcount == 1:
+                db.execute(
+                    "UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+                    (now, user_id),
+                )
+                db.executemany("""
+                    INSERT OR IGNORE INTO auth_session_revocation_outbox
+                    (token_hash, created_at) VALUES(?, ?)
+                """, [(digest, now) for digest in active_hashes])
+        if result.rowcount == 1 and active_hashes:
+            self.dispatch_pending_session_revocations()
+        return result.rowcount == 1
 
     def list_users(self):
         """List all accounts for administrative inventory, including disabled accounts."""

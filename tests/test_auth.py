@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -148,6 +149,53 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertTrue(self.auth.revoke_session(session.token))
         self.assertIsNone(self.auth.resolve_session(session.token))
         self.assertFalse(self.auth.revoke_session(session.token))
+
+    def test_session_revocation_outbox_dispatches_only_hash_and_acknowledges_success(self):
+        self.auth.create_account("outbox.user", "A sufficiently long password 3!")
+        session = self.auth.authenticate("outbox.user", "A sufficiently long password 3!")
+        observed = []
+        self.auth.set_session_revocation_handler(observed.append)
+
+        self.assertTrue(self.auth.revoke_session(session.token))
+        expected_hash = hashlib.sha256(session.token.encode("utf-8")).hexdigest()
+        self.assertEqual(observed, [expected_hash])
+        self.assertEqual(self.auth.pending_session_revocations(), [])
+        self.assertFalse(self.auth.revoke_session(session.token))
+
+    def test_session_revocation_outbox_retries_after_handler_failure(self):
+        self.auth.create_account("retry.user", "A sufficiently long password 3!")
+        session = self.auth.authenticate("retry.user", "A sufficiently long password 3!")
+        self.auth.set_session_revocation_handler(
+            lambda _digest: (_ for _ in ()).throw(RuntimeError("temporary task store failure"))
+        )
+
+        self.assertTrue(self.auth.revoke_session(session.token))
+        digest = hashlib.sha256(session.token.encode("utf-8")).hexdigest()
+        self.assertEqual(self.auth.pending_session_revocations(), [digest])
+
+        delivered = []
+        self.auth.set_session_revocation_handler(delivered.append)
+        result = self.auth.dispatch_pending_session_revocations()
+        self.assertEqual(delivered, [digest])
+        self.assertEqual(result, {"processed": 1, "deferred": False})
+        self.assertEqual(self.auth.pending_session_revocations(), [])
+
+    def test_disabling_user_enqueues_every_active_session_for_revocation(self):
+        user = self.auth.create_account("disable.outbox", "A sufficiently long password 3!")
+        first = self.auth.authenticate("disable.outbox", "A sufficiently long password 3!")
+        second = self.auth.authenticate("disable.outbox", "A sufficiently long password 3!")
+        delivered = []
+        self.auth.set_session_revocation_handler(delivered.append)
+
+        self.assertTrue(self.auth.disable_user(user.user_id))
+        expected = {
+            hashlib.sha256(first.token.encode("utf-8")).hexdigest(),
+            hashlib.sha256(second.token.encode("utf-8")).hexdigest(),
+        }
+        self.assertEqual(set(delivered), expected)
+        self.assertEqual(self.auth.pending_session_revocations(), [])
+        self.assertIsNone(self.auth.resolve_session(first.token))
+        self.assertIsNone(self.auth.resolve_session(second.token))
 
     def test_invalid_credentials_are_generic_and_lock_account(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")

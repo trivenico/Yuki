@@ -254,6 +254,12 @@ class TaskRuntime:
         if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 512 or chr(0) in session_id:
             raise ValueError("session_id must be non-empty bounded text.")
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+        return self.revoke_session_approvals_by_hash(session_hash)
+
+    def revoke_session_approvals_by_hash(self, session_hash: str) -> list[TaskRecord]:
+        """Cancel queued approvals identified by a SHA-256 session token digest."""
+        if not isinstance(session_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", session_hash):
+            raise ValueError("session_hash must be a lowercase SHA-256 digest.")
         revoked: list[TaskRecord] = []
         # Page by stable creation cursor, not a fixed recent-task window. Only
         # queued tasks approved by this exact session are ever considered.
