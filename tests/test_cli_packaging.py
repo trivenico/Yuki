@@ -61,6 +61,22 @@ class CliPackagingTests(unittest.TestCase):
             self.assertEqual(launcher.main(["doctor"]), 7)
         run_cli.assert_called_once_with(["doctor"])
 
+    def test_chat_dispatch_is_lazy_and_uses_shared_application_runtime(self):
+        chat_main = Mock(return_value=6)
+        with patch.dict(sys.modules, {
+            "core.yuki_application_runtime": SimpleNamespace(run_local_chat=chat_main),
+        }):
+            self.assertEqual(launcher.main(["chat"]), 6)
+        chat_main.assert_called_once_with()
+
+    def test_chat_dispatch_rejects_extra_arguments(self):
+        chat_main = Mock(return_value=6)
+        with patch.dict(sys.modules, {
+            "core.yuki_application_runtime": SimpleNamespace(run_local_chat=chat_main),
+        }):
+            self.assertEqual(launcher.main(["chat", "--unknown"]), 2)
+        chat_main.assert_not_called()
+
     def test_standby_dispatch_is_lazy_and_starts_integrated_terminal(self):
         terminal_main = Mock()
         with patch.dict(sys.modules, {"integrated_terminal": SimpleNamespace(main=terminal_main)}):
