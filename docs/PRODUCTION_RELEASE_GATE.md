@@ -17,6 +17,11 @@ files, partial CI, or benchmark scores. An authorized release process must
 independently verify evidence for the exact immutable release commit. This is
 a checklist, not a cryptographic attestation or deployment gate.
 
-Capability evaluation and production release acceptance are separate. Yuki's
-ASI direction remains a long-term research ambition, not a current capability
-claim.
+Yuki's AGI/ASI direction is a product capability target, not merely a research
+topic. It is intended to shape measurable capabilities in general reasoning,
+learning from consented interaction and task outcomes, long-term memory,
+planning, problem solving, creativity, decision quality, and efficient
+computation. Those capabilities must be evaluated independently and reported
+with evidence; no AGI or ASI achievement is claimed today. Production release
+acceptance remains a separate gate covering security, reliability, privacy,
+operations, and deployment readiness.
