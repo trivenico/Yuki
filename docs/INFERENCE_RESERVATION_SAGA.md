@@ -285,3 +285,17 @@ Until this complete path and all tests are implemented, do not enable reservatio
 A subsequent read of canonical `main` reconfirmed that the owner-facing `POST /v1/inference/jobs` and retry route still return HTTP 503 `reservation_bound_admission_unavailable` whenever the production reservation service is configured. The guard is intentional: the current encrypted operation journal and worker-claim-bound reserve/bind/renew/release lifecycle do not yet constitute an owner-session-authorized pre-claim admission saga. No dispatch-enabling change is made by this verification.
 
 The remaining implementation must establish an owner-authenticated coordinator, durable encrypted intent before reservation mutation, stable idempotency across retries, exact reservation outcome persistence, queued-job binding, and bounded reconciliation for ambiguous cross-store outcomes. It must be covered by restart, concurrency, cancellation/revocation race, owner-isolation, expiry and fault-injection tests on supported platforms. Until that evidence exists, keep the fail-closed API response and do not claim production inference admission is ready.
+
+## Exact-main verification — 27 December 2026 (`12b4cebdcfff9e2dd1cfd1ae511701729943143b`)
+
+Re-read the canonical `main` entrypoint and inference API at this exact repository head.
+
+- `main.py` remains a lightweight lazy dispatcher; application composition stays in the API, desktop, CLI and domain/runtime modules.
+- The inference API source blob reviewed at this head is `230ce4c6311e7c1a5001326a8b39570ccf4dbe42`.
+- Both reservation-enforced job creation and retry still return HTTP 503 `reservation_bound_admission_unavailable` before calling the job service. This remains the intended fail-closed behavior until owner-authorized pre-claim admission is implemented.
+- The existing worker-claim authorization and exact reservation-fencing contract must not be weakened to remove this guard.
+- The push workflow query for this exact head returned 17 runs: 15 queued and 2 pending, with no completed conclusions. The combined commit-status endpoint returned no status entries. This is not passing CI evidence.
+- No local test suite was executed as part of this repository-only review.
+
+The next implementation gate remains a separate owner-session-authorized admission coordinator with immutable idempotent intent, encrypted provider outcomes, exact reservation-generation binding, bounded ambiguous-outcome recovery, and fault-injection/concurrency coverage. Keep production admission disabled until exact-head supported-platform CI and those acceptance tests pass.
+
