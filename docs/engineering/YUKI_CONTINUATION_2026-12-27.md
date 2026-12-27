@@ -305,3 +305,32 @@ The PR is a broad draft containing workflow, launcher, authorization and sandbox
 ### Exact-main CI snapshot
 
 For `7088895cb8029d818cd35d6c4963366db0b6bff7`, GitHub returned 17 push-triggered runs: 15 queued and 2 pending, all with null conclusions. The combined commit-status endpoint returned no entries. This is not a completed CI pass. The repository connector cannot execute local Python tests. No source change was made in this review because the candidate desktop/hosted-runtime changes require end-to-end command, authorization and lifecycle regression tests before they can be safely integrated.
+
+
+## Legacy capability and release-scope reconciliation — 27 Dec 2026
+
+### Additional legacy PR reconciliation
+
+A fresh open-PR inventory returned 100 entries (GitHub search is capped and is not an exhaustive inventory). The following current-main files were fetched and compared with representative draft diffs:
+
+- **PR #1492 — 100 specialist profiles:** `automation/specialist_catalog.py` is already on main and defines the 100 bounded profiles. They are routing profiles, not 100 independently running model instances. The draft's catalog CLI/docs and local worker changes need path-by-path reconciliation; do not merge the branch wholesale.
+- **PR #1578 — provider health and desktop specialists:** `automation/local_worker_runtime.py` already composes provider health with the durable local specialist runtime. The hosted control plane also has `automation/hosted_specialist_runtime.py` and `ProviderHealthStore`. Verify the remaining desktop UI call path and lifecycle integration before adopting more wiring.
+- **PR #1555 — hosted specialist control plane:** the current hosted runtime is present, but its documented contract deliberately starts no workers and denies task execution until an owner-scoped execution service and isolated worker host are configured. Do not treat metadata/activation governance as production hosted execution.
+- **PR #1593 — intelligence assessment:** `intelligence/status.py` and `intelligence/benchmark_catalog.py` are present on main. The benchmark catalog explicitly treats learning, memory, reasoning, decision quality, performance and creativity as measured capabilities, not self-certified AGI/ASI. The draft workflow matrix includes macOS, which conflicts with issue #367's explicit Windows/Linux-only product scope; it also changes the Python test matrix. Do not adopt that workflow without a deliberate supported-platform and Python-version decision.
+- **PR #1595 — consent-gated preference learning:** `learning/service.py` already composes owner-isolated consent, experience, preference and advisory improvement-proposal stores. Stored preferences and task signals are not foundation-model weight training; training eligibility remains a separate consent and evidence decision.
+- **PR #1598 — account erasure:** `core/account_erasure_ledger.py` is present, but its module contract is metadata-only. It explicitly does not delete all stores, revoke remote credentials or purge backups. Account-wide erasure is therefore not complete.
+- **PR #1597 — conversation deletion:** `api/conversations.py` and `core/conversation_store.py` already contain owner-scoped deletion and generation/erasure fencing. Reconcile tests and edge cases rather than importing a duplicate endpoint.
+- **PRs #1603 and #1604 — Knowledge Core quality fixes:** their diffs propose stricter request validation and bounded nested metadata validation. These are candidates for exact-function comparison and focused regression tests; no blind cherry-pick was made.
+- **PR #1606 — erasure-fence integration:** current memory and conversation components expose owner-erasure fencing, but end-to-end coverage across every store and backup remains an open acceptance requirement.
+
+### Supported desktop platform documentation
+
+Issue #367 explicitly scopes desktop packaging to Windows and Linux, with macOS out of scope. The README and installation guide previously described the Unix installer as supporting macOS as well. Updated both documents to state Windows/Linux-only support and to avoid implying macOS packaging or release acceptance. This is a documentation correction, not evidence that the packaging issue is complete.
+
+### Branch inventory
+
+A fresh unfiltered branch query returned the first 100 branch names and a continuation cursor. It includes older architecture, terminal/runtime, memory-consent, CI, security-audit, intelligence-roadmap and Knowledge Core branches. The result is one page only; it is not a complete branch audit. Branch names are discovery leads, not evidence of compatibility. No branch was merged, deleted, or rewritten.
+
+### Current implementation boundary
+
+The 100 specialist profiles, benchmark dimensions, owner-consented learning service, hosted specialist governance and account-erasure ledger are useful foundations already on main. Important execution and production gates remain: desktop/terminal shared runtime composition, authenticated hosted worker execution with real isolation, complete erasure and backup revocation, queued inference admission, Windows/Linux packaging acceptance, persistence concurrency/recovery, and exact-head CI. Do not enable automatic self-modification, model-weight training, or production release based on module presence alone.
