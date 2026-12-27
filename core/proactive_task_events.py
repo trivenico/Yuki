@@ -121,8 +121,9 @@ class ProactiveTaskEventMonitor:
                     ),
                     notifications_enabled=enabled,
                     cooldown_seconds=self._cooldown,
+                    observation_id=f"{task_id}:{sequence}",
                 )
-                alerts_created += 1
+                alerts_created += int(result["observation_recorded"])
                 queued += int(result["notification_due"])
 
         return TaskEventMonitoringReport(
