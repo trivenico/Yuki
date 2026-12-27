@@ -6,6 +6,20 @@ from pathlib import Path
 from learning.preference_store import PreferenceStore, PreferenceStoreError
 
 
+def _record_preference_signals_in_process(path: str, worker: int, count: int) -> None:
+    """Spawn-safe writer for cross-process preference-ledger contention."""
+    store = PreferenceStore(Path(path))
+    for index in range(count):
+        store.record(
+            task_type="coding",
+            preferred_strategy="plan_then_test",
+            rejected_strategy="direct_edit",
+            allow_local_learning=True,
+            criterion="accuracy",
+            source_event_id=f"worker-{worker}-event-{index}",
+        )
+
+
 class PreferenceStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -196,6 +210,43 @@ class PreferenceStoreTests(unittest.TestCase):
         self.path.chmod(0o644)
         self.assertEqual(self.store.summary()["total_comparisons"], 0)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+
+    def test_independent_processes_do_not_lose_preference_signals(self):
+        import multiprocessing
+
+        context = multiprocessing.get_context("spawn")
+        workers, signals_per_worker = 4, 10
+        processes = [
+            context.Process(
+                target=_record_preference_signals_in_process,
+                args=(str(self.path), worker, signals_per_worker),
+            )
+            for worker in range(workers)
+        ]
+        try:
+            for process in processes:
+                process.start()
+            for process in processes:
+                process.join(timeout=45)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+                    self.fail("preference writer process did not finish")
+                self.assertEqual(process.exitcode, 0)
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+
+        self.assertEqual(
+            self.store.summary()["total_comparisons"],
+            workers * signals_per_worker,
+        )
+        persisted = json.loads(self.path.read_text(encoding="utf-8"))["records"]
+        self.assertEqual(len({item["source_event_id"] for item in persisted}),
+                         workers * signals_per_worker)
 
 
 if __name__ == "__main__":
