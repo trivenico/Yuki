@@ -27,7 +27,10 @@ from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
 from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
-from core.yuki_application_runtime import build_yuki_application_runtime
+from core.yuki_application_runtime import (
+    build_yuki_application_runtime,
+    handle_local_memory_command,
+)
 from core.readiness import build_readiness_report
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
@@ -83,6 +86,7 @@ def print_help():
   /memory add TEXT               Save a local note (approval required)
   /memory list | /memory search QUERY
   /memory delete ID | /memory clear
+  /memory context status|enable|disable  Manage conversation-memory consent
   /knowledge index RELATIVE_PATH Index a text file inside workspace (approval required)
   /reminder add ISO_DATETIME | TEXT
   /reminders | /reminders due
@@ -432,6 +436,8 @@ def main():
                     print("Yuki > Proposal only; no actions were executed.")
                 except ValueError as exc:
                     print(f"Yuki > Cannot plan: {exc}")
+            elif command.startswith("/memory context"):
+                handle_local_memory_command(application_runtime, command)
             elif command.startswith("/memory add "):
                 note = command[len("/memory add "):].strip()
                 if _confirm("memory:add", "Save the supplied note to local Yuki memory."):
