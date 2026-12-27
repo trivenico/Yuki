@@ -116,6 +116,9 @@ def build_yuki_application_runtime(
     memory_service_factory: Callable[[dict[str, Any], str], OwnerMemoryService] | None = None,
     brain_runtime_factory: Callable[..., LocalBrainApplicationRuntime] = build_local_brain_application_runtime,
     conversation_runtime_factory: Callable[..., ConversationApplicationRuntime] = build_conversation_application_runtime,
+    cloud_authorization_gateway: Any | None = None,
+    cloud_principal: Any | None = None,
+    cloud_policy_revision: str | None = None,
 ) -> YukiApplicationRuntime:
     """Compose the local Brain and durable chat around one provider lifecycle."""
     from core.config import load_config
@@ -137,7 +140,13 @@ def build_yuki_application_runtime(
     # the same workspace even when the user's config used a relative path.
     resolved = dict(resolved)
     resolved["workspace"] = str(workspace)
-    brain_runtime = brain_runtime_factory(resolved, workspace=workspace)
+    brain_runtime = brain_runtime_factory(
+        resolved,
+        workspace=workspace,
+        cloud_authorization_gateway=cloud_authorization_gateway,
+        cloud_principal=cloud_principal,
+        cloud_policy_revision=cloud_policy_revision,
+    )
     conversation_runtime = None
     try:
         owner_id = load_or_create_local_owner_id(workspace)
