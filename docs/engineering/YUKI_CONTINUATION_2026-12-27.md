@@ -351,3 +351,35 @@ Seven representative branches were compared directly against current `main`:
 | `feat/agent-workforce-registry` | 951 / 2,828 | Large divergent workforce and sandbox stack; no wholesale merge. |
 
 These comparisons report commit divergence and changed-file summaries, not test correctness. No branch was merged, deleted or rewritten. Continue reviewing branch families in bounded batches, prioritizing deltas that fill a verified current-main acceptance gap and have matching regression coverage.
+
+
+### Additional legacy branch audit — runtime, inference, memory and OAuth
+
+A further ten high-signal branches were compared to canonical `main` in parallel. All were divergent; commit counts are not a quality or merge-safety signal:
+
+| Branch | Ahead / behind | Reconciliation |
+|---|---:|---|
+| `feat/inference-job-reservation-binding-20261121` | 60 / 2,224 | Revisit only the reservation saga/tests against the newer encrypted operation journal; stale API/runtime and device service additions are not mergeable as a unit. |
+| `feat/inference-reservation-lease-fencing-20261121` | 46 / 2,224 | Same reservation foundations with different job-service delta; retain current main's live-claim fencing until owner-admission is separately designed. |
+| `feat/inference-lease-renewal-main-20261121` | 8 / 2,224 | Candidate lease-renewal regression cases; validate against current fencing generation and no-replay behavior. |
+| `feat/desktop-shared-conversation-adapter` | 219 / 2,863 | Broad component-registry architecture is substantially divergent; do not replace current application runtime composition. |
+| `feat/companion-conversation-session` | 14 / 2,996 | Candidate persona/conversation behavior, but current persistent conversation service is the canonical storage and generation boundary. |
+| `feat/hybrid-memory-retrieval` | 10 / 2,988 | Collective vault and hybrid retrieval are separate capability candidates; no import without owner isolation, consent, provenance, deletion and retrieval-evaluation review. |
+| `feat/evolution-execution-gate` | 3 / 2,988 | Small candidate gate/test set; compare with current skill proposal promotion gate and human approval digest contract before reuse. |
+| `feat/oauth-revocation-disconnect` | 4 / 2,898 | Adds local owner-scoped disconnect behavior and tests; not an account-wide erasure coordinator. |
+| `feat/owner-controlled-memory-management` | 194 / 2,937 | Very broad stale branch with duplicate memory, embedding, device and worker implementations; no wholesale merge. |
+| `feat/native-desktop-foundation-mainline` | 75 / 2,855 | Contains companion, consent and desktop tests, but diverges from current runtime and package layout; use as a targeted behavioral reference only. |
+
+### OAuth disconnect and erasure safety finding
+
+Open PR #1600 adds owner-scoped local credential/connection deletion and an interactive OAuth disconnect service. Its current test contract permits local credential deletion after a failed remote revocation attempt. That can be a user-initiated disconnect policy, but it must not be reused as the account-erasure policy without a distinct durable attempt journal: ambiguous provider outcomes during erasure must remain pending and must not be blindly retried or reported as remotely revoked.
+
+Open PR #1608 proposes composing a host-owned OAuth erasure service into the conversation runtime and binding it to the same conversation erasure fence. The current main `api/runtime.py` does not yet accept that service, and `core/account_erasure_ledger.py` remains metadata-only. This is a real integration gap, but the PR is draft and requires its complete service, adapter, crash-recovery and exact-head test contracts before adoption. No partial import was made.
+
+### Provider-health accounting candidate
+
+Open PR #1570 adds a failed health outcome for an unavailable live provider probe. This is a small, plausible reliability-accounting fix, but the PR's shown test delta also changes an unrelated invalid-NUL-input expectation. Validate the exact current handler and test semantics before adopting only the probe-accounting behavior. No code change was made without a runnable regression suite.
+
+### Production readiness reminder
+
+Current `.github/workflows/tests.yml` defines Linux Python 3.10/3.11/3.12 and Windows Python 3.11 full-suite coverage, installed CLI checks, Linux Qt smoke and Linux/Windows isolated-provider tests. These are configured gates, not evidence of a pass. Continue requiring exact-commit completed workflow conclusions before calling a change validated.
