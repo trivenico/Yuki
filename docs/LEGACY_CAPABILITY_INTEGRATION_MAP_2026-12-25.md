@@ -276,3 +276,39 @@ The following additional historical branches were compared to main in parallel. 
 No candidate in this pass was safe to merge wholesale. In particular, the old CI workflow is weaker than current main, and the short consent-memory branch is superseded by newer resource-lifecycle guarantees. No source file was changed in this pass because the available GitHub connector does not provide a local execution environment to run focused regression tests before committing source changes.
 
 This is a source/compare review, not a test run. No PR was created, merged, closed or retargeted. No branch was rewritten or deleted.
+
+
+## Release blocker and open-work triage — 27 December 2026
+
+**Reviewed main:** `3e7f9467fe048fc292fe364af95778d750cf1829`.
+
+### Exact-main CI state
+
+The push workflow inventory for this commit returned 17 runs: 15 queued and 2 pending. The combined-status endpoint returned no status entries. No run has provided a passing result in this snapshot. The Actions queue is not evidence of test failure or success; obtain actual job execution and logs before changing tests or claiming a pass.
+
+### High-priority open PR review
+
+| PR | Current status | Decision |
+|---|---|---|
+| #8 — Phase 9 agent organization | Draft, 3 commits, 3 files, 420 additions; in-memory task dictionary and callback approval | Do not merge or wire into production. Preserve its 120-role taxonomy as a planning reference only. Use the existing durable task store, authenticated one-shot approval and audit path; no in-process privileged dispatch. |
+| #1545 — POSIX specialist worker fleet | Draft, 17 commits, 9 files; POSIX fork and single-threaded host bootstrap | Not a cross-platform desktop worker solution. Do not enable in production; require spawn-safe child bootstrap and OS isolation. |
+| #1593 — intelligence / ASI assessment | Draft and divergent; main already has read-only status, nine-dimension benchmark catalog and roadmap | Do not duplicate; continue implementing real benchmarked capability behavior. |
+| #1595 — consent-gated learning | Draft, 186 commits, 41 files; large divergent integration | Main already has owner-scoped consent, preference/experience stores and reconciliation. Review individual missing API/UI integrations only. |
+| #1492 — 100 specialist profiles | Draft; main already has the newer 100-profile catalog and local worker composition | Do not merge older catalog. Desktop parity remains incomplete. |
+| #1614 — OpenAI SDK major update | Non-draft, two requirement-file changes, mergeable metadata true | Do not merge on metadata alone. Exact supported-platform adapter/import/API compatibility evidence is still required. |
+| #604 — device capacity reservations | Draft reservation service and scheduler integration | Useful foundation, but does not complete the owner-authorized pre-claim inference admission saga. |
+| #1088 — reservation cancellation/recovery | Draft, 229 commits and 12 files on old stacked lineage | Do not merge wholesale; adapt individual invariants to current encrypted journal and fencing contracts. |
+| #1592 — trusted built-in approval | Draft, broad divergent stack | Main already has the trusted built-in approval foundation. Reconcile only narrowly scoped missing revocation/audit behavior. |
+| #1580 — desktop specialist runtime | Draft and divergent | Reconcile against the desktop's exact task store, authenticated owner and approval authority; no second worker/task authority. |
+
+### Open issue reconciliation
+
+- **#9 / PR #8:** Keep the Phase 9 organization PR unmerged. The issue's original 7-errors/1-failure report is historical; the current mainline code has since changed. Current exact-main workflows are queued/pending, so obtain actual job logs before diagnosing present failures.
+- **#559:** The original missing-module diagnosis is now stale: `core/device_pairing.py`, `automation/local_inference_worker.py`, and `automation/remote_inference_client.py` are present on main. Keep the issue open until exact-main full-suite and inference-specific tests pass.
+- **#576 / #568:** Reservation service and worker-claim fencing are present; owner-authorized pre-claim job admission, ambiguous cross-database recovery and fault-injection acceptance remain blockers. Keep create/retry fail-closed with HTTP 503.
+- **#347 / #367:** Desktop onboarding and the Linux/Windows packaged-artifact first-run acceptance remain open. State-machine modules alone do not constitute a usable packaged desktop product.
+- **#339 / #345:** Persistence hardening and durable task idempotency have substantial mainline coverage, but multi-process/disk/crash/restore evidence and OS-isolated skill execution remain open release gates.
+
+### Current execution decision
+
+No PR is safe to merge solely because GitHub reports `mergeable=true`. No workflow run was green in this snapshot, and no local test execution environment is available through the current GitHub connector. Therefore this pass does not change production source code or weaken admission/approval/worker fences. The next source implementation remains the distinct owner-session pre-claim admission coordinator; the existing worker-claim journal must remain claim-bound.
