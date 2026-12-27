@@ -49,6 +49,7 @@ class AuthenticatedInferenceMetricsAPITests(unittest.TestCase):
         self.assertEqual(body["metrics"]["sample_count"], 1)
         self.assertNotIn("records", body["metrics"])
         self.assertNotIn("owner_id", body["metrics"])
+        self.assertIn("cancelled_count", body["metrics"])
 
     def test_missing_or_invalid_session_is_rejected(self):
         self.assertEqual(self.request(token="")[0], 401)

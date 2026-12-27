@@ -38,7 +38,17 @@ class InferenceMetricsTests(unittest.TestCase):
         self.assertEqual(result["p95_generation_duration_ms"], 2000)
         self.assertEqual(result["p50_time_to_first_token_ms"], 120)
         self.assertEqual(result["mean_generated_tokens_per_second"], 50.0)
+        self.assertEqual(result["cancelled_count"], 0)
         self.assertFalse(result["automatic_routing_changed"])
+
+    def test_throughput_is_duration_weighted_and_cancellations_are_counted(self):
+        self.record(task_id="task-a", generated_tokens=100, generation_duration_ms=1000)
+        self.record(task_id="task-b", generated_tokens=100, generation_duration_ms=9000)
+        self.record(task_id="task-c", outcome="cancelled", generated_tokens=0,
+                    generation_duration_ms=500)
+        result = self.store.summary(actor_id="owner-1", model_digest=DIGEST)
+        self.assertEqual(result["cancelled_count"], 1)
+        self.assertEqual(result["mean_generated_tokens_per_second"], 20.0)
     def test_task_record_is_append_only(self):
         self.record()
         with self.assertRaises(ValueError): self.record()

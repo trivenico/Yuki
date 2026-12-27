@@ -143,15 +143,23 @@ class InferenceMetricsStore:
             return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)] if ordered else None
         durations = [x["generation_duration_ms"] for x in items if x["generation_duration_ms"] is not None]
         ttft = [x["time_to_first_token_ms"] for x in items if x["time_to_first_token_ms"] is not None]
-        rates = [round(x["generated_tokens"] * 1000 / x["generation_duration_ms"], 3)
-                 for x in items if x["generated_tokens"] is not None and x["generation_duration_ms"] not in (None, 0)]
+        throughput_items = [
+            x for x in items
+            if x["generated_tokens"] is not None and x["generation_duration_ms"] not in (None, 0)
+        ]
+        total_tokens = sum(x["generated_tokens"] for x in throughput_items)
+        total_duration_ms = sum(x["generation_duration_ms"] for x in throughput_items)
         return {"model_digest": model_digest, "sample_count": len(items),
                 "success_count": sum(x["outcome"] == "succeeded" for x in items),
                 "failure_count": sum(x["outcome"] == "failed" for x in items),
+                "cancelled_count": sum(x["outcome"] == "cancelled" for x in items),
                 "p50_generation_duration_ms": percentile(durations, .50),
                 "p95_generation_duration_ms": percentile(durations, .95),
                 "p50_time_to_first_token_ms": percentile(ttft, .50),
-                "mean_generated_tokens_per_second": round(sum(rates) / len(rates), 3) if rates else None,
+                "mean_generated_tokens_per_second": (
+                    round(total_tokens * 1000 / total_duration_ms, 3)
+                    if total_duration_ms else None
+                ),
                 "records": items, "automatic_routing_changed": False}
 
     def erase_owner(self, *, actor_id):
