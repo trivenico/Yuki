@@ -98,6 +98,16 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         self.assertEqual(total, 1024**3)
         self.assertEqual(available, 1024**3 - 256 * 1024**2)
 
+    def test_zero_cpu_affinity_fails_closed(self):
+        self.assertEqual(_effective_cpu_millicores(affinity=0, paths={}), 0)
+        self.assertEqual(_effective_cpu_cores(), _effective_cpu_cores())
+
+    def test_negative_cpu_affinity_fails_closed(self):
+        self.assertEqual(_effective_cpu_millicores(affinity=-1, paths={}), 0)
+
+    def test_boolean_cpu_affinity_is_rejected(self):
+        self.assertEqual(_effective_cpu_millicores(affinity=True, paths={}), 0)
+
     def test_v2_cpu_quota_caps_affinity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
