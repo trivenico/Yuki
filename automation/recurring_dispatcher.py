@@ -5,6 +5,7 @@ This dispatcher only enqueues validated workflows. It never executes steps,
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from automation.recurring_automation_store import RecurringAutomationStore
@@ -30,13 +31,22 @@ class RecurringTaskDispatcher:
         self.recurring_store = recurring_store
         self.workflow_store = workflow_store
 
-    def run_once(self, *, owner_id: str, limit: int = 25) -> list[RecurringDispatchResult]:
-        """Enqueue at most the requested number of pending occurrences for one owner."""
+    def run_once(
+        self, *, owner_id: str, limit: int = 25,
+        before_dispatch: Callable[[], None] | None = None,
+    ) -> list[RecurringDispatchResult]:
+        """Enqueue bounded occurrences, rechecking host authority before each one."""
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit_must_be_between_1_and_100")
+        if before_dispatch is not None and not callable(before_dispatch):
+            raise TypeError("before_dispatch_must_be_callable")
         pending = self.recurring_store.list_pending_occurrences(owner_id=owner_id, limit=limit)
         results: list[RecurringDispatchResult] = []
         for occurrence in pending:
+            # Keep this outside the per-item recovery block: a revoked owner or
+            # shutdown signal must stop the batch, not be downgraded to a retry.
+            if before_dispatch is not None:
+                before_dispatch()
             try:
                 schedule = self.recurring_store.get(owner_id=owner_id, schedule_id=occurrence.schedule_id)
                 if schedule is None:
