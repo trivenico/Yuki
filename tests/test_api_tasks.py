@@ -113,7 +113,8 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
     def test_authenticated_owner_can_create_queued_task_idempotently(self):
         body = json.dumps({
             "name": "Summarize a local document",
-            "steps": [{"name": "inspect", "action": "emit", "argument": "summary"}],
+            "steps": [{"name": "inspect", "action": "emit", "argument": "summary",
+                       "requires_approval": False}],
         }).encode("utf-8")
         headers = [
             (b"content-type", b"application/json"),
@@ -127,6 +128,10 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         self.assertEqual(created["state"], "queued")
         self.assertEqual(created["name"], "Summarize a local document")
         self.assertIsNone(created["lease_owner"])
+        persisted = self.store.get(created["task_id"])
+        self.assertIsNone(persisted.approved_by)
+        self.assertTrue(self.store._requires_approval(persisted.definition))
+        self.assertTrue(persisted.definition[0]["requires_approval"])
         status, repeated = self.request(
             "/v1/tasks", self.session_a.token, method="POST",
             body=body, extra_headers=headers,
