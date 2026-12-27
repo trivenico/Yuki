@@ -28,7 +28,7 @@ python -m pip install .
 python -m unittest discover -s tests -v
 ```
 
-The Windows and macOS/Linux installer scripts create a virtual environment, install the declared dependencies and project package, then run the test suite. Use `run_yuki_windows.bat` or `./run_yuki_unix.sh` to start the installed CLI.
+The Windows and Linux installer scripts create a virtual environment, install the declared dependencies and project package, then run the test suite. Use `run_yuki_windows.bat` on Windows or `./run_yuki_unix.sh` on Linux to start the installed CLI. macOS is not a supported packaging or release target.
 
 ## Guided provider setup
 
