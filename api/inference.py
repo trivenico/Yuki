@@ -27,7 +27,8 @@ class AuthenticatedInferenceAPI:
 
     def __init__(self, app, auth_service, pairing: DevicePairingService,
                  jobs: InferenceJobService, device_agent: DeviceAgentService | None = None,
-                 reservation_service: DeviceResourceReservationService | None = None):
+                 reservation_service: DeviceResourceReservationService | None = None,
+                 *, allow_unreserved_legacy: bool = False):
         if not isinstance(pairing, DevicePairingService):
             raise TypeError("pairing must be a DevicePairingService")
         if not isinstance(jobs, InferenceJobService):
@@ -43,6 +44,15 @@ class AuthenticatedInferenceAPI:
         if device_agent is not None and device_agent.pairing is not pairing:
             raise ValueError("device_agent must use the configured device_pairing service")
         self.device_agent = device_agent
+        if type(allow_unreserved_legacy) is not bool:
+            raise TypeError("allow_unreserved_legacy must be a boolean")
+        if reservation_service is None:
+            if jobs.reservation_service is not None:
+                raise ValueError("exact_reservation_service_required")
+            if not allow_unreserved_legacy:
+                raise ValueError("reservation_service_required_for_inference_api")
+        elif allow_unreserved_legacy:
+            raise ValueError("legacy_unreserved_mode_cannot_use_reservation_service")
         if reservation_service is not None:
             if not isinstance(reservation_service, DeviceResourceReservationService):
                 raise TypeError("reservation_service must be a DeviceResourceReservationService")
