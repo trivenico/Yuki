@@ -121,3 +121,13 @@ Exact latest source commit `2c09a8d7179d81d09dae63fb24eba566bfc81dcc` currently 
 ### Historical branch correction
 
 The divergent `architecture/shared-yuki-application-runtime` branch is a design reference only (1,058 commits ahead / 2,083 behind at the last comparison). Its draft implementation imports `OwnerMemoryContextFactory`, which does not exist on current `main`, and passes an unsupported `trusted_builtin_instances` keyword to `ApprovedSkillRuntime`. The mainline implementation above instead uses the existing `OwnerMemoryService.context_for_owner` contract and omits optional skill composition until it is reconciled against the current constructor. Do not merge that branch or copy its optional-skill path as-is.
+
+
+### Canonical launcher integration
+
+- `e1e83b6` adds `run_local_chat()` to the shared application runtime. It creates a persistent owner-scoped conversation, sends turns through the dynamically resolved provider, and closes the shared runtime on exit.
+- `19d7069` adds the lazy `python main.py chat` dispatch while preserving the existing standby/terminal, desktop, web and CLI routes.
+- `34d890c` adds launcher tests for lazy chat dispatch and argument rejection.
+- `df32fd0` normalizes the configured workspace to one absolute path before composing Brain, owner identity and memory, preventing relative-path configuration from splitting their durable state roots.
+
+This makes the new shared runtime reachable from the canonical `main.py` entrypoint as the explicit `chat` surface. The legacy standby terminal, desktop launcher and authenticated API still retain their existing composition roots; migrating those surfaces to the same runtime remains a separate integration task and is not claimed complete.
