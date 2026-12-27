@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.agent_execution_loop import AgentExecutionLoop
+from core.authorization import Principal
 from core.conversation_application_runtime import (
     ConversationApplicationRuntime,
     build_conversation_application_runtime,
@@ -134,6 +135,28 @@ def build_yuki_application_runtime(
         raise ValueError("max_agent_steps must be an integer from 1 to 10.")
     if memory_service_factory is not None and not callable(memory_service_factory):
         raise TypeError("memory_service_factory must be callable.")
+    cloud_auth = (
+        cloud_authorization_gateway, cloud_principal, cloud_policy_revision,
+    )
+    if any(value is not None for value in cloud_auth) and not all(
+        value is not None for value in cloud_auth
+    ):
+        raise TypeError(
+            "cloud authorization requires gateway, principal and policy revision together."
+        )
+    if cloud_authorization_gateway is not None and not callable(
+        getattr(cloud_authorization_gateway, "require", None)
+    ):
+        raise TypeError("cloud_authorization_gateway must expose require().")
+    if cloud_principal is not None and not isinstance(cloud_principal, Principal):
+        raise TypeError("cloud_principal must be an authenticated Principal.")
+    if cloud_policy_revision is not None and (
+        not isinstance(cloud_policy_revision, str)
+        or not cloud_policy_revision.strip()
+        or cloud_policy_revision != cloud_policy_revision.strip()
+        or len(cloud_policy_revision) > 128
+    ):
+        raise ValueError("cloud_policy_revision must be bounded, trimmed text.")
 
     workspace = Path(workspace_value).expanduser().resolve()
     # Normalize once so Brain, owner identity and encrypted memory all share
