@@ -297,6 +297,23 @@ class TaskRuntime:
             task_id, after_sequence=after_sequence, limit=limit,
         )
 
+
+    def recent_events(
+        self, *, actor_id: str, task_id: str, limit: int = 100,
+    ) -> list[TaskEvent]:
+        """Read the newest bounded events for one owner-authorized task.
+
+        The returned page is ordered oldest-to-newest so consumers can process
+        event sequence numbers deterministically. Payloads remain available only
+        to callers holding the existing task:read capability.
+        """
+        actor = self._actor(actor_id)
+        if not self._allowed(actor, "task:read", task_id):
+            raise PermissionError("task event read is not authorized.")
+        self._owned_run(actor, task_id)
+        return self.store.list_recent_task_events(task_id, limit=limit)
+
+
     def record_progress(self, *, actor_id: str, task_id: str, expected_version: int,
                         message: str, percent: int | None = None) -> TaskRecord:
         actor = self._actor(actor_id)
