@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from automation.local_worker_runtime import LocalWorkerRuntime
 from core.brain_runtime import BrainRuntime
+from core.authorization import Principal
 from automation.specialist_catalog import SpecialistIntentPlanner
 from core.local_brain_application_runtime import (
     LocalBrainApplicationRuntime,
@@ -67,6 +68,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
 
     def test_factory_passes_cloud_authorization_gateway_and_policy_to_provider_runtime(self):
         gateway, revision = object(), "policy-v1"
+        principal = Principal(principal_id="owner-1", kind="human", permissions=frozenset({"provider:cloud_generate"}))
         provider_runtime = Mock()
         provider_runtime.manager.current_provider.return_value = Mock()
         provider_runtime.closed = False
@@ -81,10 +83,12 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             build_local_brain_application_runtime(
                 {"workspace": directory, "max_agent_steps": 4},
                 cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
                 cloud_policy_revision=revision,
             )
         kwargs = build_provider.call_args.kwargs
         self.assertIs(kwargs["cloud_authorization_gateway"], gateway)
+        self.assertIs(kwargs["cloud_principal"], principal)
         self.assertEqual(kwargs["cloud_policy_revision"], revision)
 
     def test_factory_composes_specialist_intent_planner(self):
