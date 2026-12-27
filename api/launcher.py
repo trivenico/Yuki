@@ -145,6 +145,10 @@ def create_app():
         task_store = WorkflowRunStore(str(profile_root / "tasks.sqlite3"))
         task_runtime = TaskRuntime(
             task_store, authorize=auth.task_runtime_authorizer(),
+            # Learning ownership comes only from the immutable owner recorded
+            # in the durable task row, never from the worker/service actor.
+            learning_service=learning_service,
+            learning_owner_resolver=lambda run: run.owner_id,
             approval_session_validator=auth.is_session_hash_active,
             approval_execution_authorizer=auth.authorize_task_execution,
         )
