@@ -11,7 +11,10 @@ from core.local_brain_application_runtime import LocalBrainApplicationRuntime
 from core.owner_memory_service import OwnerMemoryService
 from automation.local_worker_runtime import LocalWorkerRuntime
 from core.authorization import Principal
-from core.yuki_application_runtime import build_yuki_application_runtime
+from core.yuki_application_runtime import (
+    build_yuki_application_runtime,
+    handle_local_memory_command,
+)
 
 
 class FakeProvider:
@@ -213,6 +216,55 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 self.assertEqual(observed, {})
             finally:
                 runtime.close()
+
+    def test_memory_context_status_and_consent_commands_are_owner_scoped(self):
+        calls = []
+        class MemoryService:
+            def status(self, owner):
+                calls.append(("status", owner.user_id))
+                return {"enabled": False}
+            def set_enabled(self, owner, enabled):
+                calls.append(("set_enabled", owner.user_id, enabled))
+                return {"enabled": enabled}
+
+        runtime = SimpleNamespace(
+            owner_id="local-owner-123",
+            memory_service=MemoryService(),
+        )
+        output = []
+        self.assertTrue(handle_local_memory_command(
+            runtime, "/memory context status", output_fn=output.append,
+        ))
+        self.assertTrue(handle_local_memory_command(
+            runtime, "/memory context enable", input_fn=lambda _prompt: "no",
+            output_fn=output.append,
+        ))
+        self.assertTrue(handle_local_memory_command(
+            runtime, "/memory context enable", input_fn=lambda _prompt: "yes",
+            output_fn=output.append,
+        ))
+        self.assertTrue(handle_local_memory_command(
+            runtime, "/memory context disable", output_fn=output.append,
+        ))
+        self.assertEqual(calls, [
+            ("status", "local-owner-123"),
+            ("set_enabled", "local-owner-123", True),
+            ("set_enabled", "local-owner-123", False),
+        ])
+        self.assertIn("disabled", output[0])
+        self.assertIn("unchanged", output[1])
+        self.assertIn("enabled", output[2])
+        self.assertIn("retained", output[3])
+
+    def test_memory_context_command_rejects_unknown_subcommands(self):
+        runtime = SimpleNamespace(owner_id="local-owner", memory_service=Mock())
+        output = []
+        self.assertTrue(handle_local_memory_command(
+            runtime, "/memory context erase", output_fn=output.append,
+        ))
+        runtime.memory_service.status.assert_not_called()
+        runtime.memory_service.set_enabled.assert_not_called()
+        self.assertIn("Usage:", output[0])
 
     def test_rejects_invalid_step_limit_before_starting_brain(self):
         with tempfile.TemporaryDirectory() as directory:
