@@ -117,6 +117,11 @@ class LocalInferenceWorker:
         # Fleet-wide limits remain the supervisor/deployment responsibility.
         self._run_lock = threading.Lock()
         self._shutdown_event = threading.Event()
+        # A storage renewal may block inside a filesystem/SQLite call. Keep
+        # ownership of the sole heartbeat thread so repeated worker cycles
+        # cannot accumulate abandoned daemon threads.
+        self._heartbeat_guard = threading.Lock()
+        self._heartbeat_thread = None
 
     def close(self) -> None:
         """Request graceful stop and cancel any in-flight isolated provider call."""
@@ -302,7 +307,12 @@ class LocalInferenceWorker:
             name="yuki-inference-lease-heartbeat",
             daemon=True,
         )
-        heartbeat.start()
+        with self._heartbeat_guard:
+            previous = self._heartbeat_thread
+            if previous is not None and previous.is_alive():
+                raise _LeaseLost("previous_lease_heartbeat_still_running")
+            self._heartbeat_thread = heartbeat
+            heartbeat.start()
         response = None
         provider_error = None
         try:
@@ -321,6 +331,10 @@ class LocalInferenceWorker:
             heartbeat.join(timeout=max(1.0, self.heartbeat_interval * 2.0))
             if heartbeat.is_alive():
                 lost.set()
+            else:
+                with self._heartbeat_guard:
+                    if self._heartbeat_thread is heartbeat:
+                        self._heartbeat_thread = None
 
         if lost.is_set() or self._shutdown_event.is_set() or time.monotonic() >= deadline:
             raise _LeaseLost("inference_lease_lost_or_deadline_exceeded")
