@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from learning.experience_store import ExperienceStore, ExperienceStoreError
@@ -153,6 +154,27 @@ class ExperienceStoreTests(unittest.TestCase):
                     process.join(timeout=5)
 
         self.assertEqual(self.store.summary()["total"], workers * signals_per_worker)
+
+
+    def test_failed_atomic_persist_preserves_previous_experience_signal(self):
+        self.store.record(
+            task_type="coding", outcome="success", strategy_id="plan_then_test",
+            allow_local_learning=True, source_event_id="stable-experience-event",
+        )
+        with patch(
+            "learning.experience_store.atomic_write_json",
+            side_effect=OSError("simulated disk full"),
+        ):
+            with self.assertRaisesRegex(OSError, "simulated disk full"):
+                self.store.record(
+                    task_type="research", outcome="failure", strategy_id="cite_sources",
+                    allow_local_learning=True, source_event_id="uncommitted-experience-event",
+                )
+        self.assertEqual(self.store.summary()["total"], 1)
+        persisted = json.loads(self.store.path.read_text(encoding="utf-8"))["records"]
+        self.assertEqual([item["source_event_id"] for item in persisted],
+                         ["stable-experience-event"])
+
 
 
 if __name__ == "__main__":
