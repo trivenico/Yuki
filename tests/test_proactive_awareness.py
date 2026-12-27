@@ -129,5 +129,22 @@ class OperationalAwarenessTests(unittest.TestCase):
             )
 
 
+    def test_degraded_worker_is_visible_without_raw_metadata(self):
+        result = build_operational_awareness(
+            current_goal="Review worker health",
+            tasks=[],
+            workers=[Worker("worker-degraded", "degraded", {"secret": "do-not-copy"})],
+            now=datetime(2026, 12, 27, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(result.snapshot.uncertainty, "medium")
+        self.assertTrue(any("worker-degraded is degraded" in item for item in result.attention_items))
+        rendered = " ".join(
+            result.snapshot.known_context + result.snapshot.recent_events
+            + result.attention_items
+        )
+        self.assertNotIn("do-not-copy", rendered)
+        self.assertIn("1 degraded", result.snapshot.known_context[1])
+
+
 if __name__ == "__main__":
     unittest.main()
