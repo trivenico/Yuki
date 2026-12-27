@@ -154,7 +154,8 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         await self.request(
             "/v1/learning/feedback", method="POST",
             payload={"task_type": "writing", "rating": 4, "corrected": False,
-                     "consent_epoch": consent_body["consent"]["consent_epoch"]},
+                     "consent_epoch": consent_body["consent"]["consent_epoch"],
+                     "source_event_id": "revocation-test-feedback"},
             token=self.one.token,
         )
         self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
@@ -272,7 +273,6 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
             payload={"task_type": "writing", "rating": 5, "corrected": False,
-                     "consent_epoch": self.learning.consent_state_for_owner(self.one.user)["consent_epoch"],
                      "source_event_id": "missing-epoch-feedback"},
             token=self.one.token,
         )
@@ -282,7 +282,8 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_types_are_rejected_without_server_error(self):
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
-            payload={"task_type": [], "rating": 4, "corrected": False},
+            payload={"task_type": [], "rating": 4, "corrected": False,
+                     "consent_epoch": 0, "source_event_id": "malformed-feedback"},
             token=self.one.token,
         )
         self.assertEqual((status, body["error"]), (400, "invalid_structured_feedback"))
