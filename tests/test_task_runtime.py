@@ -159,6 +159,33 @@ class TaskRuntimeTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.runtime.events(actor_id="supervisor", task_id=task.task_id)
 
+    def test_recent_events_returns_newest_bounded_page_and_enforces_owner(self):
+        task = self.create("recent-event-page")
+        claimed = self.store.claim_next(worker_id="worker-a")
+        first = self.runtime.record_progress(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=claimed.version, message="first", percent=10,
+        )
+        second = self.runtime.record_progress(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=first.version, message="second", percent=20,
+        )
+        self.runtime.record_progress(
+            actor_id="alice", task_id=task.task_id,
+            expected_version=second.version, message="third", percent=30,
+        )
+        recent = self.runtime.recent_events(
+            actor_id="alice", task_id=task.task_id, limit=2,
+        )
+        self.assertEqual([event.sequence for event in recent], [3, 4])
+        self.assertEqual(recent[0].payload["message"], "second")
+        with self.assertRaises(KeyError):
+            self.runtime.recent_events(actor_id="bob", task_id=task.task_id)
+        with self.assertRaises(PermissionError):
+            self.runtime.recent_events(actor_id="supervisor", task_id=task.task_id)
+        with self.assertRaises(ValueError):
+            self.runtime.recent_events(actor_id="alice", task_id=task.task_id, limit=501)
+
     def test_session_revocation_pages_beyond_first_hundred_queued_tasks(self):
         session = "revoked-session"
         protected = "different-session"
