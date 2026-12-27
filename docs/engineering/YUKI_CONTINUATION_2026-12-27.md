@@ -334,3 +334,20 @@ A fresh unfiltered branch query returned the first 100 branch names and a contin
 ### Current implementation boundary
 
 The 100 specialist profiles, benchmark dimensions, owner-consented learning service, hosted specialist governance and account-erasure ledger are useful foundations already on main. Important execution and production gates remain: desktop/terminal shared runtime composition, authenticated hosted worker execution with real isolation, complete erasure and backup revocation, queued inference admission, Windows/Linux packaging acceptance, persistence concurrency/recovery, and exact-head CI. Do not enable automatic self-modification, model-weight training, or production release based on module presence alone.
+
+
+### Additional branch comparison — specialist and intelligence capability families
+
+Seven representative branches were compared directly against current `main`:
+
+| Branch | Ahead / behind | Decision |
+|---|---:|---|
+| `docs/evidence-backed-specialist-capabilities` | 3 / 2,986 | Only three commits, but very stale; review the capability-manifest delta and tests as a targeted candidate. |
+| `docs/local-first-intelligence-evolution-contract` | 1 / 2,862 | Documentation-only candidate; do not merge the stale branch wholesale. |
+| `docs/production-acceptance-integration-matrix` | 1,130 / 2,116 | Highly divergent, mostly historical workflow additions; no wholesale integration. |
+| `feat/agent-capability-orchestrator` | 3 / 2,862 | New orchestrator implementation is stale relative to current agent orchestration; compare semantics before reuse. |
+| `feat/agent-runtime-security` | 28 / 2,116 | Contains agent-task-store and security changes, but overlaps current `core/agent_orchestration.py` and `core/agent_results.py`; selective review only. |
+| `feat/agentskills-markdown-import` | 19 / 3,000 | Skill-pack, licensing and evaluation changes require provenance/license and current-registry reconciliation. |
+| `feat/agent-workforce-registry` | 951 / 2,828 | Large divergent workforce and sandbox stack; no wholesale merge. |
+
+These comparisons report commit divergence and changed-file summaries, not test correctness. No branch was merged, deleted or rewritten. Continue reviewing branch families in bounded batches, prioritizing deltas that fill a verified current-main acceptance gap and have matching regression coverage.
