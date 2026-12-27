@@ -292,3 +292,13 @@ Compared PR #1602 (`35a25590fb2459d2a43cfb4897606ac32e2a4324`) with current main
 - Exact-head #1602 CI included successful focused/platform jobs, failed quality-gate shards, and a Linux shard interrupted by runner shutdown (exit 143). No full-suite pass is claimed.
 
 Commented on PR #1602 with the exact findings and selective reconciliation recommendation. PR remains open/draft/unmerged. No branch or PR state changed.
+
+
+## Historical self-upgrade isolation gate revalidation — 27 December 2026
+
+- Rechecked issue #317 and issue #327 against the current `main` workflow directory at `016e78294b5bede0dd97ac56d9ff5979e324b2c1`.
+- Issue #317 references the historical `.github/workflows/phase137-rootless-podman.yml`; issue #327 references `.github/workflows/phase144-rootless-docker.yml`. Neither workflow exists in the current `main` workflow directory, and no current-main workflow name indicates rootless Podman/Docker isolation.
+- Consequently, the historical issue snapshots do not establish current isolation evidence. This audit did not establish a trusted self-hosted runner, approved immutable worker-image digest, rootless runtime proof, secret non-forwarding, no-network enforcement, bounded mounts/resources, cleanup proof, or independent security review.
+- Autonomous self-upgrade/promotion remains disabled. Restore a current-main, manually dispatched isolation workflow only after its runner and immutable image contract are available; preserve exact run evidence and independent review before enabling any promotion path.
+- The current `main.py` remains a minimal lazy dispatcher for CLI, desktop, web and terminal surfaces. It should not import every domain package directly; runtime builders compose services while keeping minimal imports safe.
+- Revalidation recorded on issue #327 (comment 8114380947). No PR or branch state changed; no workflow was dispatched because the referenced workflow is absent and no approved runner/image inputs were available.
