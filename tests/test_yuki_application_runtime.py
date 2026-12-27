@@ -10,6 +10,7 @@ from core.conversation_application_runtime import ConversationApplicationRuntime
 from core.local_brain_application_runtime import LocalBrainApplicationRuntime
 from core.owner_memory_service import OwnerMemoryService
 from automation.local_worker_runtime import LocalWorkerRuntime
+from core.authorization import Principal
 from core.yuki_application_runtime import build_yuki_application_runtime
 
 
@@ -129,6 +130,72 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                     memory_service_factory=fail_memory,
                 )
             self.assertEqual(events, ["provider"])
+
+    def test_application_runtime_forwards_only_injected_cloud_authorization_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            gateway = object()
+            principal = Principal(
+                principal_id="local-owner",
+                kind="human",
+                permissions=frozenset({"provider:cloud_generate"}),
+            )
+            policy_revision = "policy-v1"
+            manager = SimpleNamespace(current_provider=lambda: FakeProvider("local"))
+            brain = make_brain_runtime(manager)
+            observed = {}
+
+            def brain_factory(config, *, workspace, **kwargs):
+                observed.update(kwargs)
+                return brain
+
+            memory = make_memory_service(directory)
+            runtime = build_yuki_application_runtime(
+                {"workspace": str(Path(directory) / "workspace")},
+                brain_runtime_factory=brain_factory,
+                memory_service_factory=lambda config, owner_id: memory,
+                cloud_authorization_gateway=gateway,
+                cloud_principal=principal,
+                cloud_policy_revision=policy_revision,
+            )
+            try:
+                self.assertIs(observed["cloud_authorization_gateway"], gateway)
+                self.assertIs(observed["cloud_principal"], principal)
+                self.assertEqual(observed["cloud_policy_revision"], policy_revision)
+            finally:
+                runtime.close()
+
+    def test_cloud_authorization_context_is_not_read_from_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            observed = {}
+            manager = SimpleNamespace(current_provider=lambda: FakeProvider("local"))
+            brain = make_brain_runtime(manager)
+
+            def brain_factory(config, *, workspace, **kwargs):
+                observed.update(kwargs)
+                return brain
+
+            memory = make_memory_service(directory)
+            runtime = build_yuki_application_runtime(
+                {
+                    "workspace": str(Path(directory) / "workspace"),
+                    "cloud_authorization_gateway": object(),
+                    "cloud_principal": {"principal_id": "untrusted"},
+                    "cloud_policy_revision": "untrusted",
+                },
+                brain_runtime_factory=brain_factory,
+                memory_service_factory=lambda config, owner_id: memory,
+            )
+            try:
+                self.assertEqual(
+                    observed,
+                    {
+                        "cloud_authorization_gateway": None,
+                        "cloud_principal": None,
+                        "cloud_policy_revision": None,
+                    },
+                )
+            finally:
+                runtime.close()
 
     def test_rejects_invalid_step_limit_before_starting_brain(self):
         with tempfile.TemporaryDirectory() as directory:
