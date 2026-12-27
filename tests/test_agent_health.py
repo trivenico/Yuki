@@ -74,5 +74,61 @@ class AgentHealthStoreTests(unittest.TestCase):
             self.assertEqual(Path(self.path).stat().st_mode & 0o777, 0o600)
 
 
+    def test_worker_snapshot_projects_one_redacted_row_per_worker(self):
+        now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        self.store.heartbeat(
+            worker_id="worker-a", agent_ids=("research", "writer"), status="running"
+        )
+        self.store.heartbeat(
+            worker_id="worker-b", agent_ids=("research", "planner"), status="degraded",
+            last_error_code="provider_unavailable",
+        )
+        rows = self.store.snapshot_workers(now=now)
+        self.assertEqual([row["worker_id"] for row in rows], ["worker-a", "worker-b"])
+        self.assertEqual(rows[0]["status"], "active")
+        self.assertEqual(rows[1]["status"], "degraded")
+        self.assertEqual(set(rows[0]), {"worker_id", "status", "last_seen_at"})
+        self.assertNotIn("agent_id", rows[0])
+        self.assertNotIn("last_error_code", rows[1])
+
+    def test_worker_snapshot_maps_stopped_and_expired_workers(self):
+        now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        self.store.heartbeat(worker_id="worker-stopped", agent_ids=("a",), status="stopped")
+        self.store.heartbeat(worker_id="worker-stale", agent_ids=("b",), status="running")
+        with sqlite3.connect(self.path) as db:
+            old = (now - timedelta(hours=1)).isoformat()
+            db.execute(
+                "UPDATE specialist_agent_heartbeats SET last_seen_at=? WHERE worker_id=?",
+                (old, "worker-stale"),
+            )
+        rows = {row["worker_id"]: row for row in self.store.snapshot_workers(now=now)}
+        self.assertEqual(rows["worker-stopped"]["status"], "stopped")
+        self.assertEqual(rows["worker-stale"]["status"], "stale")
+
+    def test_worker_snapshot_future_timestamp_is_stale(self):
+        now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        self.store.heartbeat(worker_id="worker-a", agent_ids=("a",), status="running")
+        future = (now + timedelta(minutes=10)).isoformat()
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "UPDATE specialist_agent_heartbeats SET last_seen_at=?", (future,)
+            )
+        self.assertEqual(
+            self.store.snapshot_workers(now=now)[0]["status"], "stale"
+        )
+
+    def test_worker_snapshot_is_bounded_and_validates_clock(self):
+        for index in range(2):
+            self.store.heartbeat(
+                worker_id=f"worker-{index}", agent_ids=(f"agent-{index}",), status="running"
+            )
+        with self.assertRaises(ValueError):
+            self.store.snapshot_workers(limit=1)
+        with self.assertRaises(ValueError):
+            self.store.snapshot_workers(now=datetime(2026, 12, 27, 12))
+        with self.assertRaises(ValueError):
+            self.store.snapshot_workers(limit=101)
+
+
 if __name__ == "__main__":
     unittest.main()
