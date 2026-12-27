@@ -43,6 +43,11 @@ class GuardedToolRuntime:
         self._max_argument_chars = max_argument_chars
         self._max_result_chars = max_result_chars
 
+    @property
+    def tool_names(self) -> frozenset[str]:
+        """Return the immutable names of tools registered in this runtime."""
+        return frozenset(self._tools)
+
     def _record(self, name: str, outcome: str) -> bool:
         if self._audit is None:
             return not self._require_audit
