@@ -249,6 +249,57 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         create_job.assert_not_called()
         self.assertEqual(jobs.list_jobs(self.owner_one.user.user_id), [])
 
+    def test_retry_fails_closed_when_reservation_binding_is_required(self):
+        paired = self._pair_device()
+
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        reservations = DeviceResourceReservationService(
+            str(Path(self.tmp.name) / "retry-reservations.sqlite"),
+            self.auth, self.pairing,
+        )
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=TestCipher(),
+            reservation_service=reservations,
+        )
+        source = jobs.create_job(
+            self.owner_one.user.user_id, model_id="local/model",
+            device_id=paired["device"]["device_id"], input_text="retry safely",
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                "UPDATE inference_jobs SET status='failed', error_code='provider_error' WHERE job_id=?",
+                (source.job_id,),
+            )
+            db.commit()
+        self.app = AuthenticatedInferenceAPI(
+            _Downstream(), self.auth, self.pairing, jobs,
+            reservation_service=reservations,
+        )
+
+        with patch.object(jobs, "retry_job", wraps=jobs.retry_job) as retry_job:
+            status, body = self.request(
+                "POST", f"/v1/inference/jobs/{source.job_id}/retry", {},
+                self.owner_one.token,
+            )
+
+        self.assertEqual((status, body), (
+            503, {"error": "reservation_bound_admission_unavailable"},
+        ))
+        retry_job.assert_not_called()
+        self.assertEqual(
+            [job.job_id for job in jobs.list_jobs(self.owner_one.user.user_id)],
+            [source.job_id],
+        )
+
     def test_owner_scoped_job_lifecycle_and_separate_worker_credential(self):
         paired = self._pair_device()
         device_id, device_token = paired["device"]["device_id"], paired["device_token"]

@@ -315,6 +315,13 @@ class AuthenticatedInferenceAPI:
                 payload = await self._body(receive)
                 if payload:
                     return await self._respond(send, 400, {"error": "invalid_request"})
+                # Production workers only claim jobs with an exact reservation
+                # binding. Do not create an undispatchable retry until the
+                # authenticated reserve/bind orchestration is implemented.
+                if self.reservation_service is not None:
+                    return await self._respond(send, 503, {
+                        "error": "reservation_bound_admission_unavailable",
+                    })
                 try:
                     retry = await asyncio.to_thread(
                         self.jobs.retry_job, user.user_id, match.group(1)
