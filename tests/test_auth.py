@@ -42,7 +42,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertFalse(authorize(user.user_id, "task:read", ""))
         self.assertFalse(authorize(user.user_id, "task:create", ""))
         self.assertFalse(authorize("forged-owner", "task:list", ""))
-        self.assertFalse(authorize(user.user_id, "task:read", "bad\\x00task"))
+        self.assertFalse(authorize(user.user_id, "task:read", "bad\x00task"))
 
         self.assertTrue(self.auth.disable_user(user.user_id))
         self.assertFalse(authorize(user.user_id, "task:list", ""))
@@ -51,7 +51,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
     def test_task_runtime_authorizer_rejects_malformed_inputs(self):
         authorize = self.auth.task_runtime_authorizer()
         self.assertFalse(authorize(None, "task:list", ""))
-        self.assertFalse(authorize("bad\\x00actor", "task:list", ""))
+        self.assertFalse(authorize("bad\x00actor", "task:list", ""))
         self.assertFalse(authorize("missing-user", "task:read", "task-1"))
         self.assertFalse(authorize("missing-user", "task:list", ""))
 
