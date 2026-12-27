@@ -3,6 +3,8 @@ import os
 import unittest
 from unittest.mock import patch
 
+from core.authorization import AuthorizationDecision, Principal
+from core.authorization_gateway import AuthorizationGateway
 from providers.hybrid import HybridProvider
 from providers.ollama import OllamaProvider
 from providers.openai_compatible import OpenAICompatibleProvider
@@ -58,6 +60,83 @@ class HybridProviderTests(unittest.TestCase):
         router = HybridProvider(local, cloud, cloud_tasks={"cloud_task"})
         self.assertEqual(router.generate_for("cloud_task", "text"), "local")
         self.assertEqual(local.calls, ["text"])
+        self.assertEqual(cloud.calls, [])
+
+    def test_configured_principal_is_used_for_classified_cloud_authorization(self):
+        class Policy:
+            def __init__(self):
+                self.requests = []
+
+            def authorize(self, request):
+                self.requests.append(request)
+                return AuthorizationDecision(True, "decision-1", "policy-v1", "allowed")
+
+        local, cloud = FakeProvider("local"), FakeProvider("cloud")
+        policy = Policy()
+        principal = Principal(
+            principal_id="owner-1",
+            kind="human",
+            permissions=frozenset({"provider:cloud_generate"}),
+        )
+        gateway = AuthorizationGateway(policy, audit=lambda *_: None)
+        router = HybridProvider(
+            local,
+            cloud,
+            cloud_tasks={"summarize"},
+            cloud_authorization_gateway=gateway,
+            cloud_principal=principal,
+            cloud_policy_revision="policy-v1",
+        )
+
+        self.assertEqual(
+            router.generate_classified(
+                "summarize",
+                "public text",
+                data_classification="public",
+                cloud_consent=True,
+                cloud_consent_id="opaque-consent",
+            ),
+            "cloud",
+        )
+        self.assertIs(policy.requests[0].principal, principal)
+        self.assertEqual(cloud.calls, ["public text"])
+
+    def test_configured_principal_cannot_be_overridden_by_another_identity(self):
+        class Policy:
+            def authorize(self, request):
+                return AuthorizationDecision(True, "decision-1", "policy-v1", "allowed")
+
+        local, cloud = FakeProvider("local"), FakeProvider("cloud")
+        principal = Principal(
+            principal_id="owner-1",
+            kind="human",
+            permissions=frozenset({"provider:cloud_generate"}),
+        )
+        other = Principal(
+            principal_id="owner-2",
+            kind="human",
+            permissions=frozenset({"provider:cloud_generate"}),
+        )
+        router = HybridProvider(
+            local,
+            cloud,
+            cloud_tasks={"summarize"},
+            cloud_authorization_gateway=AuthorizationGateway(
+                Policy(), audit=lambda *_: None
+            ),
+            cloud_principal=principal,
+            cloud_policy_revision="policy-v1",
+        )
+
+        with self.assertRaisesRegex(PermissionError, "authenticated_request_principal_mismatch"):
+            router.generate_classified(
+                "summarize",
+                "public text",
+                data_classification="public",
+                cloud_consent=True,
+                cloud_consent_id="opaque-consent",
+                principal=other,
+            )
         self.assertEqual(cloud.calls, [])
 
     def test_rejects_insecure_cloud_endpoint_and_remote_plain_http_local_endpoint(self):
