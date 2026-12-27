@@ -120,6 +120,39 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
 
         _close_terminal_resources(Workers(), Provider(), broken_output)
 
+    def test_terminal_stops_voice_before_workers_and_provider(self):
+        from integrated_terminal import _stop_terminal_voice, _close_terminal_resources
+
+        events = []
+
+        class TTS:
+            def stop(self):
+                events.append("voice")
+
+        class Workers:
+            def close(self):
+                events.append("workers")
+
+        class Provider:
+            def close(self):
+                events.append("provider")
+
+        _stop_terminal_voice(TTS())
+        _close_terminal_resources(Workers(), Provider())
+        self.assertEqual(events, ["voice", "workers", "provider"])
+
+    def test_voice_cleanup_failure_is_sanitized_and_does_not_escape(self):
+        from integrated_terminal import _stop_terminal_voice
+
+        class TTS:
+            def stop(self):
+                raise RuntimeError("private audio device detail")
+
+        output = []
+        _stop_terminal_voice(TTS(), output.append)
+        self.assertEqual(output, ["Yuki: Voice playback cleanup failed."])
+        self.assertNotIn("private audio device", output[0])
+
     def test_startup_failure_closes_provider_after_provider_creation(self):
         from types import SimpleNamespace
         from unittest.mock import patch
