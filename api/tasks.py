@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowConflict, WorkflowTransitionError
 from core.auth import BuiltInAuthService
 from core.http_auth import bearer_token_from_scope
 
@@ -49,13 +50,39 @@ class AuthenticatedTaskAPI:
         method = scope.get("method", "GET").upper()
         if method not in {"GET", "POST"}:
             return await self._respond(send, 405, {"error": "method_not_allowed"})
-        if method == "POST" and path != "/v1/tasks":
+        if method == "POST" and path != "/v1/tasks" and not (
+            path.startswith("/v1/tasks/") and path.endswith("/approve")
+        ):
             return await self._respond(send, 405, {"error": "method_not_allowed"})
         try:
             token = bearer_token_from_scope(scope)
             user = await asyncio.to_thread(self.auth.resolve_session, token) if token else None
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+            if method == "POST" and path != "/v1/tasks":
+                task_id = path[len("/v1/tasks/"):-len("/approve")].rstrip("/")
+                if not self._valid_task_id(task_id):
+                    return await self._respond(send, 404, {"error": "task_not_found"})
+                if "task:approve" not in user.permissions:
+                    return await self._respond(send, 403, {"error": "task_access_denied"})
+                if scope.get("query_string", b"") not in (b"", None):
+                    return await self._respond(send, 400, {"error": "invalid_query"})
+                payload = await self._read_json_body(receive, scope.get("headers", []))
+                if (
+                    not isinstance(payload, dict)
+                    or set(payload) != {"expected_version"}
+                    or type(payload["expected_version"]) is not int
+                    or payload["expected_version"] < 0
+                ):
+                    return await self._respond(send, 400, {"error": "invalid_approval_request"})
+                record = await asyncio.to_thread(
+                    self.tasks.approve,
+                    actor_id=user.user_id,
+                    task_id=task_id,
+                    session_id=token,
+                    expected_version=payload["expected_version"],
+                )
+                return await self._respond(send, 200, asdict(record))
             if method == "POST":
                 if "task:create" not in user.permissions:
                     return await self._respond(send, 403, {"error": "task_access_denied"})
@@ -135,6 +162,10 @@ class AuthenticatedTaskAPI:
             return await self._respond(send, 403, {"error": "task_access_denied"})
         except KeyError:
             return await self._respond(send, 404, {"error": "task_not_found"})
+        except WorkflowConflict:
+            return await self._respond(send, 409, {"error": "task_version_conflict"})
+        except WorkflowTransitionError:
+            return await self._respond(send, 409, {"error": "task_transition_conflict"})
         except (ValueError, UnicodeDecodeError):
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
