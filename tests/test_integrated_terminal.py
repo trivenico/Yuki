@@ -84,7 +84,7 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         _close_terminal_resources(Workers(), Provider())
         self.assertEqual(events, ["workers", "provider"])
 
-    def test_terminal_provider_closes_even_if_worker_cleanup_fails(self):
+    def test_terminal_retains_provider_if_worker_cleanup_fails(self):
         from integrated_terminal import _close_terminal_resources
 
         class Workers:
@@ -100,9 +100,13 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
 
         provider = Provider()
         output = []
-        _close_terminal_resources(Workers(), provider, output.append)
-        self.assertEqual(provider.close_calls, 1)
-        self.assertEqual(output, ["Yuki: Specialist worker cleanup failed."])
+        closed = _close_terminal_resources(Workers(), provider, output.append)
+        self.assertFalse(closed)
+        self.assertEqual(provider.close_calls, 0)
+        self.assertEqual(
+            output,
+            ["Yuki: Specialist worker cleanup failed; provider retained for safe recovery."],
+        )
 
     def test_terminal_cleanup_suppresses_broken_output_callback(self):
         from integrated_terminal import _close_terminal_resources
