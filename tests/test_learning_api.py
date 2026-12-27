@@ -91,11 +91,11 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(body["consent"], {
-            "local_learning": False, "model_training": False,
+            "local_learning": False, "model_training": False, "consent_epoch": 0,
         })
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
-            payload={"task_type": "coding", "rating": 5, "corrected": False},
+            payload={"task_type": "coding", "rating": 5, "corrected": False, "consent_epoch": 0},
             token=self.one.token,
         )
         self.assertEqual((status, body["error"]), (403, "local_learning_consent_required"))
@@ -108,7 +108,8 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
-            payload={"task_type": "coding", "rating": 5, "corrected": False},
+            payload={"task_type": "coding", "rating": 5, "corrected": False,
+                     "consent_epoch": body["consent"]["consent_epoch"]},
             token=self.one.token,
         )
         self.assertEqual(status, 201)
@@ -143,14 +144,15 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["total_comparisons"], 1)
 
     async def test_revoking_consent_erases_owner_learning_signals(self):
-        await self.request(
+        _status, consent_body = await self.request(
             "/v1/learning/consent", method="PUT",
             payload={"local_learning": True, "model_training": False, "confirm": True},
             token=self.one.token,
         )
         await self.request(
             "/v1/learning/feedback", method="POST",
-            payload={"task_type": "writing", "rating": 4, "corrected": False},
+            payload={"task_type": "writing", "rating": 4, "corrected": False,
+                     "consent_epoch": consent_body["consent"]["consent_epoch"]},
             token=self.one.token,
         )
         self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
@@ -184,8 +186,13 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
             payload={"local_learning": True, "model_training": False, "confirm": True},
             token=self.one.token,
         )
+        consent_status, consent_body = await self.request(
+            "/v1/learning/consent", token=self.one.token,
+        )
+        self.assertEqual(consent_status, 200)
         payload = {
             "task_type": "coding", "rating": 4, "corrected": False,
+            "consent_epoch": consent_body["consent"]["consent_epoch"],
             "source_event_id": "task-123-feedback-1",
         }
         first = await self.request(
@@ -196,6 +203,44 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(first[0], 201)
         self.assertEqual(replay[0], 201)
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
+
+    async def test_feedback_from_previous_consent_epoch_is_rejected_after_reenable(self):
+        _status, enabled = await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        stale_epoch = enabled["consent"]["consent_epoch"]
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": False, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        _status, reenabled = await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        current_epoch = reenabled["consent"]["consent_epoch"]
+        self.assertGreater(current_epoch, stale_epoch)
+        status, body = await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={
+                "task_type": "writing", "rating": 5, "corrected": False,
+                "consent_epoch": stale_epoch, "source_event_id": "old-feedback-event",
+            }, token=self.one.token,
+        )
+        self.assertEqual((status, body), (409, {"error": "stale_learning_consent_epoch"}))
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 0)
+        status, body = await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={
+                "task_type": "writing", "rating": 5, "corrected": False,
+                "consent_epoch": current_epoch, "source_event_id": "current-feedback-event",
+            }, token=self.one.token,
+        )
+        self.assertEqual(status, 201)
         self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
 
     async def test_malformed_types_are_rejected_without_server_error(self):
