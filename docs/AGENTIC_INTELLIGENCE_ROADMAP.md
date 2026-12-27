@@ -1,11 +1,11 @@
 # Yuki Agentic Intelligence Roadmap
 
 **Status:** engineering roadmap; capabilities are proposals until implemented and acceptance-tested.  
-**Updated:** 21 December 2026
+**Updated:** 27 December 2026
 
 ## 1. Product objective
 
-Yuki is intended to become a dependable, privacy-preserving personal AI assistant with strong reasoning, memory, planning, tool use, multimodal interfaces, and specialist workflows. AGI and ASI are research aspirations, not current product capabilities or claims. The engineering objective is to improve measurable task performance while keeping the system understandable, controllable, and recoverable.
+Yuki's product target is to deliver progressively stronger general-purpose assistant capabilities: reasoning, memory, planning, tool use, multimodal interaction, specialist collaboration, learning and adaptive problem solving. These are intended runtime capabilities, not merely a research track. AGI and ASI remain capability horizons rather than claims about what Yuki has already achieved; every shipped behavior must be described and validated through measurable acceptance evidence. The engineering objective is to improve task performance while keeping the system understandable, controllable, private and recoverable.
 
 A large model is not, by itself, a complete assistant. Yuki's intelligence should emerge from a coordinated system of model inference, trusted context, retrieval, planning, tools, feedback, and evaluation.
 
