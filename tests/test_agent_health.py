@@ -92,7 +92,7 @@ class AgentHealthStoreTests(unittest.TestCase):
         self.assertNotIn("last_error_code", rows[1])
 
     def test_worker_snapshot_maps_stopped_and_expired_workers(self):
-        now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
         self.store.heartbeat(worker_id="worker-stopped", agent_ids=("a",), status="stopped")
         self.store.heartbeat(worker_id="worker-stale", agent_ids=("b",), status="running")
         with sqlite3.connect(self.path) as db:
@@ -106,7 +106,7 @@ class AgentHealthStoreTests(unittest.TestCase):
         self.assertEqual(rows["worker-stale"]["status"], "stale")
 
     def test_worker_snapshot_future_timestamp_is_stale(self):
-        now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
         self.store.heartbeat(worker_id="worker-a", agent_ids=("a",), status="running")
         future = (now + timedelta(minutes=10)).isoformat()
         with sqlite3.connect(self.path) as db:
