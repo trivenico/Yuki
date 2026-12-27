@@ -40,7 +40,9 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         authorize = self.auth.task_runtime_authorizer()
 
         self.assertTrue(authorize(admin.user_id, "task:approve", "task-123"))
+        self.assertTrue(authorize(admin.user_id, "task:cancel", "task-123"))
         self.assertFalse(authorize(user.user_id, "task:approve", "task-123"))
+        self.assertFalse(authorize(user.user_id, "task:cancel", "task-123"))
         self.assertTrue(authorize(user.user_id, "task:create", ""))
         self.assertTrue(authorize(user.user_id, "task:list", ""))
         self.assertTrue(authorize(user.user_id, "task:read", "task-123"))
