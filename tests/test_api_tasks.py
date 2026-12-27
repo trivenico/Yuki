@@ -1,0 +1,98 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from api.tasks import AuthenticatedTaskAPI
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
+from core.auth import BuiltInAuthService
+
+
+class AuthenticatedTaskAPITests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.auth = BuiltInAuthService(str(root / "auth.sqlite3"), password_iterations=100_000)
+        self.user_a = self.auth.create_account("owner.alpha", "correct horse battery staple")
+        self.user_b = self.auth.create_account("owner.bravo", "correct horse battery staple")
+        self.session_a = self.auth.authenticate("owner.alpha", "correct horse battery staple")
+        self.session_b = self.auth.authenticate("owner.bravo", "correct horse battery staple")
+        self.store = WorkflowRunStore(str(root / "tasks.sqlite3"))
+        self.tasks = TaskRuntime(self.store, authorize=self.auth.task_runtime_authorizer())
+        self.app = AuthenticatedTaskAPI(self._downstream, self.auth, self.tasks)
+        self.task_a = self.store.create(
+            idempotency_key="owner-a-task", workflow_name="Owner A task",
+            definition=[{"name": "inspect"}], owner_id=self.user_a.user_id,
+        )
+        self.store.append_task_event(
+            self.task_a.run_id, kind="task.created", actor_id=self.user_a.user_id,
+            payload={"name": "Owner A task", "step_count": 1},
+            expected_version=self.task_a.version,
+        )
+        self.task_b = self.store.create(
+            idempotency_key="owner-b-task", workflow_name="Owner B task",
+            definition=[{"name": "private"}], owner_id=self.user_b.user_id,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    @staticmethod
+    async def _downstream(scope, receive, send):
+        body = b'{"downstream":true}'
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+    def request(self, path, token=None, method="GET", query=b""):
+        sent = []
+        headers = [] if token is None else [(b"authorization", ("Bearer " + token).encode("ascii"))]
+        scope = {
+            "type": "http", "method": method, "path": path,
+            "query_string": query, "headers": headers,
+        }
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+        async def send(message):
+            sent.append(message)
+        asyncio.run(self.app(scope, receive, send))
+        status = next(item["status"] for item in sent if item["type"] == "http.response.start")
+        body = next(item["body"] for item in sent if item["type"] == "http.response.body")
+        return status, json.loads(body)
+
+    def test_list_returns_only_authenticated_owners_tasks(self):
+        status, body = self.request("/v1/tasks", self.session_a.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([item["task_id"] for item in body["tasks"]], [self.task_a.run_id])
+
+    def test_detail_and_events_are_owner_scoped(self):
+        status, body = self.request("/v1/tasks/" + self.task_a.run_id, self.session_a.token)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["task_id"], self.task_a.run_id)
+        status, body = self.request("/v1/tasks/" + self.task_b.run_id, self.session_a.token)
+        self.assertEqual(status, 404)
+        status, body = self.request("/v1/tasks/" + self.task_a.run_id + "/events", self.session_a.token)
+        self.assertEqual(status, 200)
+        self.assertEqual([event["kind"] for event in body["events"]], ["task.created"])
+
+    def test_revoked_session_is_rejected(self):
+        self.assertTrue(self.auth.revoke_session(self.session_a.token))
+        status, body = self.request("/v1/tasks", self.session_a.token)
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
+
+    def test_bounds_and_methods_are_enforced(self):
+        status, _ = self.request("/v1/tasks", self.session_a.token, query=b"limit=101")
+        self.assertEqual(status, 400)
+        status, _ = self.request("/v1/tasks", self.session_a.token, method="POST")
+        self.assertEqual(status, 405)
+        status, _ = self.request("/v1/tasks", self.session_a.token, query=b"limit=2&limit=3")
+        self.assertEqual(status, 400)
+
+    def test_missing_authentication_is_rejected(self):
+        status, body = self.request("/v1/tasks")
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
+
+
+if __name__ == "__main__":
+    unittest.main()
