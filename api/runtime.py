@@ -11,6 +11,7 @@ from api.inference import AuthenticatedInferenceAPI
 from api.learning import AuthenticatedLearningAPI
 from api.memory import AuthenticatedMemoryAPI
 from api.proactive_preferences import AuthenticatedProactivePreferencesAPI
+from api.tasks import AuthenticatedTaskAPI
 from api.skill_proposals import AuthenticatedSkillProposalAPI
 from learning.service import OwnerLearningService
 from core.owner_memory_service import OwnerMemoryService
@@ -21,6 +22,7 @@ from api.oauth_authorization import AuthenticatedOAuthAuthorizationAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.task_runtime import TaskRuntime
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
 from api.web import YukiWebApplication
@@ -128,6 +130,7 @@ def build_conversation_runtime(
     learning_service: OwnerLearningService | None = None,
     memory_service: OwnerMemoryService | None = None,
     proactive_preferences: ProactiveNotificationPreferences | None = None,
+    task_runtime: TaskRuntime | None = None,
     skill_proposal_service: AuthorizedSkillProposalService | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
     worker_fleet: SpecialistWorkerFleet | None = None,
@@ -249,6 +252,8 @@ def build_conversation_runtime(
             raise TypeError("memory_service must be an OwnerMemoryService")
         if proactive_preferences is not None and not isinstance(proactive_preferences, ProactiveNotificationPreferences):
             raise TypeError("proactive_preferences must be ProactiveNotificationPreferences")
+        if task_runtime is not None and not isinstance(task_runtime, TaskRuntime):
+            raise TypeError("task_runtime must be a TaskRuntime")
         if skill_proposal_service is not None and not isinstance(skill_proposal_service, AuthorizedSkillProposalService):
             raise TypeError("skill_proposal_service must be an AuthorizedSkillProposalService")
         if specialist_tool_audit_store is not None and not isinstance(specialist_tool_audit_store, SpecialistToolAuditStore):
@@ -310,6 +315,8 @@ def build_conversation_runtime(
             app = AuthenticatedMemoryAPI(app, auth_service, memory_service)
         if proactive_preferences is not None:
             app = AuthenticatedProactivePreferencesAPI(app, auth_service, proactive_preferences)
+        if task_runtime is not None:
+            app = AuthenticatedTaskAPI(app, auth_service, task_runtime)
         if skill_proposal_service is not None:
             app = AuthenticatedSkillProposalAPI(app, skill_proposal_service)
         if device_pairing is not None:
