@@ -264,17 +264,21 @@ class TaskRuntime:
                 break
             for run in page:
                 cursor = (run.created_at, run.run_id)
-                if (
-                    run.owner_id is None or run.approved_by != run.owner_id
-                    or not self._allowed(run.approved_by, "task:cancel", run.run_id)
-                ):
+                if run.owner_id is None or run.approved_by != run.owner_id:
                     continue
                 try:
+                    # This is a host-internal security lifecycle operation, not
+                    # a user cancellation request. It must still work after the
+                    # account is disabled and its permissions are withdrawn.
                     cancelled = self.store.transition_with_event(
                         run.run_id, expected_version=run.version,
                         to_state="cancelled", error_code="session_revoked",
-                        event_kind="task.cancelled", actor_id=run.approved_by,
-                        event_payload={"state_version": run.version + 1, "reason": "session_revoked"},
+                        event_kind="task.cancelled", actor_id="system:session-revocation",
+                        event_payload={
+                            "state_version": run.version + 1,
+                            "reason": "session_revoked",
+                            "approved_by": run.approved_by,
+                        },
                     )
                 except WorkflowConflict:
                     # A concurrent worker/state change won the race; never
