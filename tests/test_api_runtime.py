@@ -14,6 +14,7 @@ from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from api.memory import AuthenticatedMemoryAPI
 from api.proactive_preferences import AuthenticatedProactivePreferencesAPI
+from api.tasks import AuthenticatedTaskAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from companion.memory import MemoryConsentStore
@@ -604,6 +605,36 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.agent_manifest_store, catalog)
             self.assertIs(runtime.app.coordinator, coordinator)
             runtime.close()
+
+
+    def test_runtime_mounts_authenticated_owner_scoped_task_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            tasks = TaskRuntime(
+                WorkflowRunStore(str(root / "tasks.sqlite")),
+                authorize=auth.task_runtime_authorizer(),
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), task_runtime=tasks,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedTaskAPI)
+            self.assertIs(runtime.app.tasks, tasks)
+            self.assertIs(runtime.app.auth, auth)
+            runtime.close()
+
+    def test_runtime_rejects_invalid_task_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            auth = BuiltInAuthService(
+                str(Path(directory) / "auth.sqlite"), password_iterations=100_000,
+            )
+            with self.assertRaisesRegex(TypeError, "task_runtime"):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(), task_runtime=object(),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
