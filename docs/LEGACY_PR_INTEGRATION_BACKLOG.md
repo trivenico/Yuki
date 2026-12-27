@@ -3285,3 +3285,22 @@ No local tests were run in this session. The exact-head push workflow query is s
 - No source-code change or local test run is claimed in this audit. No PR was created, merged, closed, retargeted, or modified; no branch was deleted or force-updated. Preserve fail-closed inference admission and explicit owner approval for code changes, skill execution, and deployment.
 
 **Next integration gate:** recover the desktop shared-runtime capability only as a clean, narrowly scoped mainline change after reconciling provider construction, worker actor authorization, owner-scoped task reads/claims, session revocation, resource lifecycle, cancellation, and shutdown. Require focused regression tests and exact-head cross-platform CI before declaring the desktop path usable. Do not weaken reservation fencing or owner authorization to make historical tests pass.
+
+
+## Desktop worker selective recovery review — 2026-12-27 (follow-up)
+
+**Canonical main commit before this note:** `cc5308dff39db680158e7bb6b22cb8d692e14abf`.
+
+A focused file-by-file comparison of PR #1580 against current main identified blockers that must be resolved before selective recovery:
+
+1. **Provider construction contract mismatch.** PR #1580's launcher patch calls `provider_runtime.manager`. Current main's `ui/desktop/launch.py` composes a `LazyDesktopProvider` as `provider`, with no `provider_runtime` object in the inspected composition. The patch is based on an integration branch, not current main, and cannot be applied as-is.
+2. **Worker resource ownership is incomplete.** The PR creates provider-health, manifest and activation stores plus provider-backed handlers, but its proposed `DesktopServiceLifecycle` tuple does not include the worker/supervisor or all newly created resources. The mainline integration must transfer ownership explicitly and prove reverse-order shutdown, active-call draining and retryable cleanup.
+3. **Owner scope must cover every worker operation.** The PR adds owner filtering to queue claims and recovery, but its generic worker-service actor allowlist is not itself owner-scoped. The final design must bind each claim to the authenticated owner and enforce that same owner plus the exact lease generation on progress, renewal, artifact, completion, failure and cancellation operations. A claim-time filter alone is insufficient.
+4. **Desktop lifecycle/session fencing is mandatory.** The current desktop session manager serializes credential-slot changes and the launcher already has retryable shutdown behavior. Worker cycles must revalidate the exact live owner/session before dispatch and before accepting results; logout must prevent new claims, cancel/fence in-flight work, and retain resources whose close fails.
+5. **Do not conflate a bounded UI-triggered cycle with isolated execution.** The proposed worker runs provider handlers in-process. It is not an OS-isolated worker process and does not satisfy the separate spawn-safe bootstrap/resource-limit requirements tracked under #562.
+
+The latest inspected PR #1580 workflow snapshot had 21 jobs: 10 succeeded and 11 failed. Attempts to retrieve the associated job logs returned HTTP 404, so the specific failure causes could not be independently confirmed in this pass. The current-main documentation commit's push workflow query returned 17 queued runs; no completed CI conclusion was available at that check.
+
+**Decision:** no merge, cherry-pick or source patch from #1580 in this pass. Implement a clean current-main vertical slice only after adding owner-bound worker operation APIs, provider-manager access through a trusted host adapter (not reaching through the lazy chat provider), explicit resource ownership, session/logout fencing and regression tests. Preserve one shared `WorkflowRunStore`/ `TaskRuntime`; do not create a second desktop task database. Keep `main.py` as the lazy dispatcher.
+
+No PR was created, merged, closed, retargeted or modified; no branch was deleted or force-updated. No source-code test execution is claimed.
