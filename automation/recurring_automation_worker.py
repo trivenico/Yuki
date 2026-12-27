@@ -135,6 +135,10 @@ class RecurringAutomationWorker:
             dispatch_results = self._dispatcher.run_once(
                 owner_id=owner_id,
                 limit=self._dispatch_limit,
+                before_dispatch=lambda: (
+                    require_owner_authorization(),
+                    check_continue(),
+                ),
             )
             results.append(RecurringOwnerBatch(
                 owner_id=owner_id,
