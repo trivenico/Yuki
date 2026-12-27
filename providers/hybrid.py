@@ -19,7 +19,7 @@ class HybridProvider:
 
     def __init__(
         self, local_provider, cloud_provider=None, *, cloud_tasks=(),
-        cloud_authorization_gateway=None, cloud_policy_revision=None,
+        cloud_authorization_gateway=None, cloud_principal=None, cloud_policy_revision=None,
         owns_providers=False,
     ):
         if not callable(getattr(local_provider, "generate", None)) or not callable(
@@ -38,9 +38,11 @@ class HybridProvider:
             if not isinstance(task, str) or not task.strip():
                 raise ValueError("Cloud task names must be non-empty strings.")
             normalized.add(task.strip().lower())
-        supplied = (cloud_authorization_gateway is not None, cloud_policy_revision is not None)
+        supplied = (cloud_authorization_gateway is not None, cloud_principal is not None, cloud_policy_revision is not None)
         if any(supplied) and not all(supplied):
-            raise TypeError("cloud authorization requires gateway and policy revision together.")
+            raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+        if cloud_principal is not None and not isinstance(cloud_principal, Principal):
+            raise TypeError("cloud_principal must be an authenticated Principal.")
         if cloud_authorization_gateway is not None and not isinstance(cloud_authorization_gateway, AuthorizationGateway):
             raise TypeError("cloud_authorization_gateway must be an AuthorizationGateway.")
         if cloud_policy_revision is not None and (not isinstance(cloud_policy_revision, str) or not cloud_policy_revision.strip() or cloud_policy_revision != cloud_policy_revision.strip() or len(cloud_policy_revision) > 128):
@@ -51,6 +53,7 @@ class HybridProvider:
         self.cloud_provider = cloud_provider
         self.cloud_tasks = frozenset(normalized)
         self._cloud_authorization_gateway = cloud_authorization_gateway
+        self._cloud_principal = cloud_principal
         self._cloud_policy_revision = cloud_policy_revision
         self._owns_providers = owns_providers
         self._closed = False
@@ -145,7 +148,10 @@ class HybridProvider:
         if not decision.allowed:
             raise RuntimeError("No provider is authorized and capable for this task: " + decision.reason)
         if decision.provider == "cloud":
-            self._require_cloud_authorization(principal, task.strip().lower(), prompt, decision.data_classification, cloud_consent_id)
+            if self._cloud_principal is not None and principal is not None and principal is not self._cloud_principal:
+                raise PermissionError("authenticated_request_principal_mismatch")
+            effective_principal = self._cloud_principal if principal is None else principal
+            self._require_cloud_authorization(effective_principal, task.strip().lower(), prompt, decision.data_classification, cloud_consent_id)
             return self.cloud_provider.generate(prompt)
         return self.local_provider.generate(prompt)
 
