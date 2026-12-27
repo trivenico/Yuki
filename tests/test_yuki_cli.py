@@ -702,6 +702,37 @@ class YukiCliTests(unittest.TestCase):
         self.assertTrue(report["approval_required_before_execution"])
         self.assertTrue(runtime.closed)
 
+    def test_brain_plan_passes_explicit_idempotency_key(self):
+        from types import SimpleNamespace
+        brain = SimpleNamespace(create_plan=Mock(return_value=SimpleNamespace(
+            plan_id="plan-retry-safe", status="planned", subtasks=("task",),
+        )))
+        runtime = SimpleNamespace(brain=brain, close=Mock())
+        output = []
+        with patch(
+            "core.local_brain_application_runtime.build_local_brain_application_runtime",
+            return_value=runtime,
+        ):
+            code = run_cli(
+                ["brain", "plan", "research the topic", "--request-id", "request-123"],
+                config_loader=lambda: {"workspace": "."},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        brain.create_plan.assert_called_once_with(
+            "research the topic", idempotency_key="request-123",
+        )
+        self.assertEqual(json.loads(output[0])["plan_id"], "plan-retry-safe")
+        runtime.close.assert_called_once_with()
+
+    def test_brain_plan_parser_accepts_optional_request_id(self):
+        parsed = build_parser().parse_args([
+            "brain", "plan", "research the topic", "--request-id", "request-123",
+        ])
+        self.assertEqual(parsed.request_id, "request-123")
+        without_key = build_parser().parse_args(["brain", "plan", "research the topic"])
+        self.assertIsNone(without_key.request_id)
+
     def test_brain_tasks_list_is_bounded_and_uses_operator_identity(self):
         from types import SimpleNamespace
         calls = []
