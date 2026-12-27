@@ -155,3 +155,11 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - Its advertised provider list includes several adapters marked unsupported by that branch's own runtime metadata. Model selection must be driven by the live provider registry/factory, not by a static catalog claim.
 - Recovery decision: retain the current runtime-backed provider catalog; implement a dedicated model-selection UI only after it can use provider-registry capability data, a bounded loopback-only Ollama probe, OS-backed secret storage, and atomic configuration updates through the existing hardened storage primitives.
 - No source behavior or provider configuration was changed by this audit. This entry is not a provider-readiness or release-acceptance result.
+
+## 27 December 2026 — stacked PR Windows test failure triage
+
+- Reviewed PR #1608 exact head `3899f18947b2b2ae3db086df75f6a53d1ec1270b`. Its workflow snapshot contains 24 successful runs, one cancelled run, and one failed quality-gates run; GitHub reports the PR is not mergeable and it remains draft.
+- The failing Windows unit-test shard ran 1,055 tests and reported one error in `test_legacy_destination_table_migrates_writer_fence_digest`. The error occurs during temporary-directory cleanup: Windows refuses to remove `legacy-artifacts.sqlite3` because a SQLite connection remains open.
+- The test already uses `contextlib.closing` for the initial schema creation connection, but its post-migration `PRAGMA table_info` inspection uses only SQLite's connection context manager. That context manager commits/rolls back; it does not close the connection. Use `closing(sqlite3.connect(database))` for the inspection as well, then rerun the exact Windows shard.
+- This is a concrete test resource-lifecycle failure, not evidence of a failed erasure assertion or a production runtime defect. The fix has been reported on PR #1608 for its maintainers; no branch was changed by this checkpoint.
+- PR #1608 depends on the separate integration base `e83a9836884b8741116210f100b0d4520dcfe399`; it is not a safe candidate for direct merge into `main`. Keep it draft until the base is reconciled, the Windows test is rerun successfully on the exact head, and full required CI/security review completes.
