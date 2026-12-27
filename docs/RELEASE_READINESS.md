@@ -230,3 +230,10 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - These branch comparisons are divergence indicators; no stale branch was force-pushed, merged, deleted or retargeted. No independent agent processes were launched; independent GitHub reads were batched concurrently.
 - PR #1594 failure triage found stale provider-registry tests assuming an OpenAI default while the tested runtime reports no provider selected, plus a fixture constructing a provider type from `None`. Do not weaken the runtime's no-implicit-provider behavior to satisfy those tests.
 - PR #1606 failure triage found three shared-desktop composition tests requiring missing `preview_remote_skill()` on the specialist controller, plus Windows/macOS path-string comparison mismatches (`RUNNER~1` vs canonical user path; `/var` vs `/private/var`). Remaining SQLite/audit failures need individual traceback triage.
+
+## Provider deferral safety correction — 27 December 2026
+
+- Set the provider-step default to **Keep current configuration** rather than silently preselecting OpenAI. The explanatory text states that a fresh install still inherits the repository's OpenAI default and therefore needs `OPENAI_API_KEY` before inference. Existing user configuration is preserved.
+- This is a UX safeguard, not a new no-provider runtime mode. A true unconfigured-provider state remains future work if Yuki needs to support installations with no selected adapter.
+- Main commit: `303681bcffedfbfa57d95c76c04823f2c5318294`.
+- CI polling correction: the preceding release-doc commit initially returned no workflows, but a later poll found 17 exact-commit workflows (14 queued, 3 pending). No completed result was available at that poll; do not claim a pass.
