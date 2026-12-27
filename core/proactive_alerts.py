@@ -55,6 +55,18 @@ class ProactiveAlertStore:
                 ON proactive_alerts(owner_id, last_seen DESC)
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS proactive_task_event_observations (
+                    owner_id TEXT NOT NULL,
+                    observation_id TEXT NOT NULL,
+                    observed_at TEXT NOT NULL,
+                    PRIMARY KEY(owner_id, observation_id)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_proactive_task_event_observations_time
+                ON proactive_task_event_observations(owner_id, observed_at DESC)
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS proactive_notification_outbox (
                     notification_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
@@ -104,7 +116,7 @@ class ProactiveAlertStore:
     def observe(
         self, *, owner_id: str, category: str, subject: str, message: str,
         notifications_enabled: bool, cooldown_seconds: int = 900,
-        now: datetime | None = None,
+        now: datetime | None = None, observation_id: str | None = None,
     ) -> dict:
         """Record one observation and atomically decide whether it is notify-due.
 
@@ -118,6 +130,8 @@ class ProactiveAlertStore:
             raise ValueError("category must be a simple lowercase identifier.")
         subject = self._validate_text(subject, "subject", 200)
         message = self._validate_text(message, "message", 500)
+        if observation_id is not None:
+            observation_id = self._validate_text(observation_id, "observation_id", 256)
         if type(notifications_enabled) is not bool:
             raise ValueError("notifications_enabled must be boolean.")
         if type(cooldown_seconds) is not int or not 0 <= cooldown_seconds <= 604800:
@@ -131,6 +145,31 @@ class ProactiveAlertStore:
 
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            if observation_id is not None:
+                inserted = db.execute("""
+                    INSERT OR IGNORE INTO proactive_task_event_observations
+                        (owner_id, observation_id, observed_at)
+                    VALUES (?, ?, ?)
+                """, (owner_id, observation_id, timestamp)).rowcount
+                if inserted != 1:
+                    existing = db.execute("""
+                        SELECT message, first_seen, last_seen, occurrence_count
+                        FROM proactive_alerts
+                        WHERE owner_id = ? AND fingerprint = ?
+                    """, (owner_id, fingerprint)).fetchone()
+                    db.commit()
+                    return {
+                        "notification_id": None,
+                        "fingerprint": fingerprint,
+                        "category": category,
+                        "subject": subject,
+                        "message": existing["message"] if existing else message,
+                        "first_seen": existing["first_seen"] if existing else timestamp,
+                        "last_seen": existing["last_seen"] if existing else timestamp,
+                        "occurrence_count": existing["occurrence_count"] if existing else 0,
+                        "notification_due": False,
+                        "observation_recorded": False,
+                    }
             row = db.execute("""
                 SELECT first_seen, last_notified, occurrence_count
                 FROM proactive_alerts
@@ -191,6 +230,16 @@ class ProactiveAlertStore:
                 ))
             else:
                 notification_id = None
+            if observation_id is not None:
+                db.execute("""
+                    DELETE FROM proactive_task_event_observations
+                    WHERE owner_id = ? AND observation_id IN (
+                        SELECT observation_id FROM proactive_task_event_observations
+                        WHERE owner_id = ?
+                        ORDER BY observed_at DESC, observation_id DESC
+                        LIMIT -1 OFFSET 20000
+                    )
+                """, (owner_id, owner_id))
             db.execute("""
                 DELETE FROM proactive_notification_outbox
                 WHERE owner_id = ? AND notification_id IN (
@@ -211,6 +260,7 @@ class ProactiveAlertStore:
             "last_seen": timestamp,
             "occurrence_count": count,
             "notification_due": should_notify,
+            "observation_recorded": observation_id is not None,
         }
 
 
