@@ -3,6 +3,9 @@ import unittest
 from pathlib import Path
 
 from api.runtime import build_conversation_runtime
+from api.inference import AuthenticatedInferenceAPI
+from core.device_pairing import DevicePairingService
+from core.inference_jobs import InferenceJobService
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_catalog import AgentManifestStore
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
@@ -103,6 +106,32 @@ class ConversationRuntimeTests(unittest.TestCase):
             self.assertIs(runtime.app.agent_manifest_store, catalog)
             self.assertIs(runtime.app.agent_activation_registry, activation)
             self.assertIsNone(runtime.app.coordinator)
+            runtime.close()
+
+    def test_runtime_rejects_unreserved_inference_unless_host_explicitly_opts_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            pairing = DevicePairingService(root / "inference.sqlite")
+            jobs = InferenceJobService(root / "inference.sqlite", pairing)
+
+            with self.assertRaisesRegex(
+                ValueError, "reservation_service_required_for_inference_runtime"
+            ):
+                build_conversation_runtime(
+                    {"storage_backend": "sqlite", "workspace": directory},
+                    auth_service=auth, agent_loop=_loop(),
+                    device_pairing=pairing, inference_jobs=jobs,
+                )
+
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                device_pairing=pairing, inference_jobs=jobs,
+                allow_unreserved_legacy_inference=True,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedInferenceAPI)
+            self.assertIsNone(runtime.app.reservation_service)
             runtime.close()
 
     def test_runtime_mounts_inference_api_with_exact_reservation_service(self):
