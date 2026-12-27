@@ -95,6 +95,7 @@ class AuthenticatedLearningAPI:
                     "task_type", "rating", "corrected", "consent_epoch",
                     "source_event_id",
                 }
+                allowed = required
                 event_id = payload.get("source_event_id")
                 event_id_valid = (
                     isinstance(event_id, str) and bool(event_id.strip())
