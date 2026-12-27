@@ -68,6 +68,58 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         _close_owned_provider(Provider(), broken_output)
 
 
+    def test_terminal_closes_workers_before_provider(self):
+        from integrated_terminal import _close_terminal_resources
+
+        events = []
+
+        class Workers:
+            def close(self):
+                events.append("workers")
+
+        class Provider:
+            def close(self):
+                events.append("provider")
+
+        _close_terminal_resources(Workers(), Provider())
+        self.assertEqual(events, ["workers", "provider"])
+
+    def test_terminal_provider_closes_even_if_worker_cleanup_fails(self):
+        from integrated_terminal import _close_terminal_resources
+
+        class Workers:
+            def close(self):
+                raise RuntimeError("private worker detail")
+
+        class Provider:
+            def __init__(self):
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        provider = Provider()
+        output = []
+        _close_terminal_resources(Workers(), provider, output.append)
+        self.assertEqual(provider.close_calls, 1)
+        self.assertEqual(output, ["Yuki: Specialist worker cleanup failed."])
+
+    def test_terminal_cleanup_suppresses_broken_output_callback(self):
+        from integrated_terminal import _close_terminal_resources
+
+        class Workers:
+            def close(self):
+                raise RuntimeError("cleanup failed")
+
+        class Provider:
+            def close(self):
+                raise RuntimeError("provider cleanup failed")
+
+        def broken_output(_message):
+            raise BrokenPipeError("terminal closed")
+
+        _close_terminal_resources(Workers(), Provider(), broken_output)
+
     def test_startup_failure_closes_provider_after_provider_creation(self):
         from types import SimpleNamespace
         from unittest.mock import patch
