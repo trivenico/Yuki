@@ -29,6 +29,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         user = self.auth.create_account("normal.user", "Another secure password 4!")
         self.assertEqual(user.role, "user")
         self.assertNotIn("workflow:approve", user.permissions)
+        self.assertIn("task:list", user.permissions)
+        self.assertIn("task:read", user.permissions)
 
     def test_specialist_permissions_are_role_scoped(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
@@ -51,6 +53,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertNotIn("agents:manage", operator.permissions)
         self.assertIn("workers:read", operator.permissions)
         self.assertNotIn("workers:manage", operator.permissions)
+        self.assertIn("task:list", operator.permissions)
+        self.assertIn("task:read", operator.permissions)
 
         self.auth.create_account("normal.user", "A third secure password 5!")
         user_session = self.auth.authenticate(
