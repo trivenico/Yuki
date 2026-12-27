@@ -40,6 +40,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertTrue(authorize(user.user_id, "task:create", ""))
         self.assertTrue(authorize(user.user_id, "task:list", ""))
         self.assertTrue(authorize(user.user_id, "task:read", "task-123"))
+        self.assertFalse(authorize(user.user_id, "task:approve", "task-123"))
         self.assertFalse(authorize(user.user_id, "task:list", "task-123"))
         self.assertFalse(authorize(user.user_id, "task:read", ""))
         self.assertFalse(authorize(user.user_id, "task:create", "task-123"))
@@ -49,6 +50,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertTrue(self.auth.disable_user(user.user_id))
         self.assertFalse(authorize(user.user_id, "task:list", ""))
         self.assertFalse(authorize(user.user_id, "task:read", "task-123"))
+        self.assertFalse(authorize(user.user_id, "task:approve", "task-123"))
 
     def test_task_runtime_authorizer_rejects_malformed_inputs(self):
         authorize = self.auth.task_runtime_authorizer()
