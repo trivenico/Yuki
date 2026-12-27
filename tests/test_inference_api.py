@@ -34,10 +34,21 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.database = database
         self.pairing = DevicePairingService(database)
         self.jobs = InferenceJobService(database, self.pairing)
-        self.app = AuthenticatedInferenceAPI(_Downstream(), self.auth, self.pairing, self.jobs)
+        self.app = AuthenticatedInferenceAPI(
+            _Downstream(), self.auth, self.pairing, self.jobs,
+            allow_unreserved_legacy=True,
+        )
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_unreserved_legacy_mode_must_be_explicit(self):
+        with self.assertRaisesRegex(
+            ValueError, "reservation_service_required_for_inference_api"
+        ):
+            AuthenticatedInferenceAPI(
+                _Downstream(), self.auth, self.pairing, self.jobs
+            )
 
     def test_api_rejects_inference_jobs_with_a_different_pairing_service(self):
         other_database = Path(self.tmp.name) / "other-inference.sqlite"
