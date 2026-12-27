@@ -48,6 +48,22 @@ class ProviderFactoryTests(unittest.TestCase):
             self.assertEqual(provider.generate_for("summarize_public_page", "public text"), "local result")
         local_generate.assert_called_once_with("public text")
 
+    def test_hybrid_cloud_authority_requires_a_trusted_principal(self):
+        config = {"provider": "hybrid", "ollama_model": "local-model"}
+        with self.assertRaisesRegex(TypeError, "gateway, principal and policy revision"):
+            create_provider(
+                config, environ={},
+                cloud_authorization_gateway=object(),
+                cloud_policy_revision="policy-v1",
+            )
+        with self.assertRaisesRegex(TypeError, "cloud_principal must be an authenticated Principal"):
+            create_provider(
+                config, environ={},
+                cloud_authorization_gateway=object(),
+                cloud_principal=object(),
+                cloud_policy_revision="policy-v1",
+            )
+
     def test_openai_factory_uses_configured_model_and_timeout(self):
         provider = create_provider(
             {"openai_model": "configured-model", "provider_timeout_seconds": 23},
