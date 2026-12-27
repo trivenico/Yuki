@@ -38,7 +38,7 @@ class KnowledgeIndexerTests(unittest.TestCase):
         result = self.indexer.index_file(source, workspace=self.root)
         self.assertEqual(result["chunks_indexed"], self.indexer.MAX_CHUNKS)
         self.assertEqual(len(self.memory.entries), self.indexer.MAX_CHUNKS)
-        self.assertTrue(all(len(text.split("\\n", 1)[1]) == self.indexer.CHUNK_CHARS for text, _ in self.memory.entries))
+        self.assertTrue(all(len(text.split("\n", 1)[1]) == self.indexer.CHUNK_CHARS for text, _ in self.memory.entries))
     def test_rejects_caller_supplied_symlink(self):
         target = self.root / "target.txt"
         target.write_text("private content", encoding="utf-8")
