@@ -286,6 +286,30 @@ class ProactiveAlertStore:
             "lease_token": token,
         }
 
+    def release_notification(
+        self, *, owner_id: str, notification_id: str, lease_token: str,
+        now: datetime | None = None,
+    ) -> bool:
+        """Release a still-live claim without consuming a delivery attempt."""
+        owner_id = self._validate_text(owner_id, "owner_id", 200)
+        notification_id = self._validate_text(notification_id, "notification_id", 64)
+        lease_token = self._validate_text(lease_token, "lease_token", 256)
+        timestamp = self._parse_now(now).isoformat(timespec="seconds")
+        token_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("""
+                UPDATE proactive_notification_outbox
+                SET status = 'pending', lease_token_hash = NULL,
+                    lease_expires_at = NULL,
+                    attempts = CASE WHEN attempts > 0 THEN attempts - 1 ELSE 0 END
+                WHERE notification_id = ? AND owner_id = ?
+                  AND status = 'claimed' AND lease_token_hash = ?
+                  AND lease_expires_at > ?
+            """, (notification_id, owner_id, token_hash, timestamp)).rowcount
+            db.commit()
+        return changed == 1
+
     def settle_notification(
         self, *, owner_id: str, notification_id: str, lease_token: str,
         delivered: bool, error: BaseException | None = None,
