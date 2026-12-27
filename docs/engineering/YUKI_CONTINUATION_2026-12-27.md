@@ -423,3 +423,16 @@ Fresh open-PR discovery again returned the 100-result cap, so it is not exhausti
 - **PR #1608 (host-owned OAuth erasure):** currently non-mergeable; candidate composition must preserve durable remote-revocation attempt state and ambiguous-outcome recovery. No import.
 
 Two apparent fixes are already present on main, while the remaining drafts cross trust, erasure and runtime boundaries. Bulk merging would add risk rather than accelerate a reliable release.
+
+
+### Resource-discovery reconciliation — cgroup v1/v2 and fractional CPU
+
+Freshly re-read the current `main` implementation and regression fixtures for open issues #567, #570 and #573, and compared all three matching legacy cgroup branches against main.
+
+- `core/device_agent_client.py` now resolves cgroup v1 and v2 process membership through bounded `/proc/self/mountinfo` parsing, controller/mount-root matching and path containment checks. Its compatibility fallback is used only when mount metadata is unavailable.
+- `tests/test_effective_container_resources.py` currently contains an actual newline-terminated v1 mountinfo fixture for `/tenant/container123`; the previously reported literal-backslash-n fixture defect is no longer present in the fetched current file. It also contains nested mount, malformed quota, fractional millicore and traversal cases.
+- Fractional scheduler capacity is already represented in millicores in `core/distributed_model_scheduler.py`; the planner remains read-only and refuses legacy-only/unknown effective capacity.
+- `core/cgroup_evidence.py` is a separate read-only evidence observer. It explicitly does not attest enforcement; do not treat its observations as proof of an OS sandbox.
+- The three legacy branches `fix/cgroup-mountinfo-resolution`, `fix/cgroup-mountinfo-resolution-v2`, and `fix/cgroup-mountinfo-resolution-v3` are all highly divergent (30/2940, 16/2940, and 19/2940 ahead/behind respectively) and include duplicated device-agent/pairing/scheduler modules. No wholesale merge is justified.
+
+Disposition: the core cgroup mount-resolution and fractional-capacity source paths are present on main, but issues #567/#570/#573 should remain open until exact-current-head CI and supported-host evidence pass. Do not close based on source presence alone. The independent reservation/dispatch gaps remain #568/#576.
