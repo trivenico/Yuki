@@ -885,6 +885,29 @@ class WorkflowRunStore:
                     for row in rows]
 
 
+    def list_recent_task_events(self, task_id: str, *, limit: int = 100):
+        """Read the newest bounded task-event page in chronological order."""
+        from automation.task_runtime import TaskEvent
+        if not isinstance(task_id, str) or not task_id:
+            raise ValueError("task_id must be non-empty text.")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer from 1 to 500.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM task_events WHERE task_id=? "
+                "ORDER BY sequence DESC LIMIT ?",
+                (task_id, limit),
+            ).fetchall()
+            rows.reverse()
+            return [
+                TaskEvent(
+                    row["event_id"], row["task_id"], row["sequence"], row["kind"],
+                    row["actor_id"], json.loads(row["payload_json"]), row["created_at"],
+                )
+                for row in rows
+            ]
+
+
     @staticmethod
     def _learning_owner_digest(owner_id: str) -> str:
         if (not isinstance(owner_id, str) or not owner_id.strip()
