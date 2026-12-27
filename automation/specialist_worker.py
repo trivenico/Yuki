@@ -298,7 +298,11 @@ def build_handlers_from_provider_manager(
                     health_store=provider_health_store,
                     provider_id=provider_ids[agent_id],
                     agent_id=agent_id,
-                    probe=provider.is_available,
+                    probe=getattr(provider, "probe", None) or getattr(provider, "is_available", None),
+                    provider_id_resolver=getattr(provider, "current_provider_id", None),
+                    outcome_provider_id_resolver=getattr(provider, "generation_provider_id", None),
+                    probe_provider_id_resolver=getattr(provider, "probed_provider_id", None),
+                    reset_provider_context=getattr(provider, "begin_generation_observation", None),
                 )
             handlers[agent_id] = handler
     except BaseException as startup_error:

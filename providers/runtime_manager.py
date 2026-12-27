@@ -22,15 +22,35 @@ class _SelectedProviderAdapter:
 
     def __init__(self, manager: "ProviderRuntimeManager") -> None:
         self._manager = manager
+        self._generation_context = threading.local()
+
+    def begin_generation_observation(self) -> None:
+        """Clear provider attribution before each specialist invocation."""
+        self._generation_context.provider_id = None
+        self._generation_context.probed_provider_id = None
+
+    def current_provider_id(self) -> str:
+        """Return the current selected provider's stable ID."""
+        return self._manager.current_selection()[0]
+
+    def generation_provider_id(self) -> str | None:
+        """Return the provider pinned to this thread's generation attempt."""
+        return (
+            getattr(self._generation_context, "provider_id", None)
+            or getattr(self._generation_context, "probed_provider_id", None)
+        )
+
+    def probed_provider_id(self) -> str | None:
+        """Return the provider pinned to this thread's preflight probe."""
+        return getattr(self._generation_context, "probed_provider_id", None)
 
     def resolve_provider(self):
         """Return the current provider, rejecting use after manager shutdown."""
         return self._manager.current_provider()
 
-    def is_available(self) -> bool:
-        """Probe a pinned provider without serializing unrelated generations."""
-        manager = self._manager
-        provider = manager._acquire_provider_call()
+    def probe(self) -> bool:
+        """Probe one pinned provider and retain its exact identity for telemetry."""
+        provider, provider_id = self._manager._acquire_provider_call_with_identity()
         try:
             check = getattr(provider, "is_available", None)
             if not callable(check):
@@ -38,14 +58,20 @@ class _SelectedProviderAdapter:
             available = check()
             if type(available) is not bool:
                 raise RuntimeError("selected_provider_availability_result_invalid")
+            self._generation_context.probed_provider_id = provider_id
             return available
         finally:
-            manager._release_provider_call(provider)
+            self._manager._release_provider_call(provider)
+
+    def is_available(self) -> bool:
+        """Probe the currently selected provider and capture its identity."""
+        return self.probe()
 
     def generate(self, prompt: str) -> str:
         """Pin the provider for this request while allowing concurrent calls."""
         manager = self._manager
-        provider = manager._acquire_provider_call()
+        provider, provider_id = manager._acquire_provider_call_with_identity()
+        self._generation_context.provider_id = provider_id
         try:
             generate = getattr(provider, "generate", None)
             if not callable(generate):
@@ -105,6 +131,19 @@ class ProviderRuntimeManager:
                 self._active_provider_calls.get(provider_id, 0) + 1
             )
             return provider
+
+    def _acquire_provider_call_with_identity(self):
+        """Pin the active provider and its ID from one selection snapshot."""
+        with self._condition:
+            if self._closing or self._closed:
+                raise RuntimeError("provider_runtime_closed")
+            provider = getattr(self.adapter, "provider", None)
+            provider_id = self.config.get("provider")
+            if provider is None or not isinstance(provider_id, str) or not provider_id.strip():
+                raise RuntimeError("selected_provider_unavailable")
+            key = id(provider)
+            self._active_provider_calls[key] = self._active_provider_calls.get(key, 0) + 1
+            return provider, provider_id.strip().lower()
 
     def _release_provider_call(self, provider: Any) -> None:
         """Release a provider pin and wake shutdown when it becomes idle."""

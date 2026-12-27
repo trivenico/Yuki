@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from automation.specialist_worker import build_handlers_from_provider_manager
 from providers.runtime_manager import ProviderRuntimeManager
+from automation.provider_health import ProviderHealthStore
 
 
 def _catalog(*, config, environ):
@@ -97,6 +98,48 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             manager.close()
             with self.assertRaisesRegex(RuntimeError, "provider_runtime_closed"):
                 handler("after shutdown")
+
+    def test_selected_adapter_health_telemetry_tracks_provider_switches(self):
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+
+            def is_available(self):
+                return True
+
+            def generate(self, prompt):
+                return f"{self.name}:{prompt}"
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            initial = Provider("openai")
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"},
+                SimpleNamespace(provider=initial),
+                root / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: Provider(cfg["provider"]),
+                catalog_factory=_catalog,
+            )
+            health = ProviderHealthStore(str(root / "provider-health.sqlite3"))
+            handlers = build_handlers_from_provider_manager(
+                manager, {"research-specialist": "research"},
+                provider_health_store=health,
+                provider_ids={"research-specialist": "configured-default"},
+            )
+            handler = handlers["research-specialist"]
+            self.assertEqual(handler("first"), "openai:first")
+            manager.select("ollama")
+            self.assertEqual(handler("second"), "ollama:second")
+            snapshots = {item["provider_id"]: item for item in health.snapshot()}
+            self.assertEqual(snapshots["openai"]["outcome_count"], 1)
+            self.assertEqual(snapshots["ollama"]["outcome_count"], 1)
+            self.assertTrue(snapshots["openai"]["available"])
+            self.assertTrue(snapshots["ollama"]["available"])
+            manager.close()
 
     def test_selected_adapter_rejects_non_boolean_availability_contract(self):
         class Provider:
