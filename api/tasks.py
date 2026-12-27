@@ -82,7 +82,10 @@ class AuthenticatedTaskAPI:
                     session_id=token,
                     expected_version=payload["expected_version"],
                 )
-                return await self._respond(send, 200, asdict(record))
+                return await self._respond(send, 200, {
+                    "task": asdict(record),
+                    "approval": {"approved": True, "approved_by": user.user_id},
+                })
             if method == "POST":
                 if "task:create" not in user.permissions:
                     return await self._respond(send, 403, {"error": "task_access_denied"})
