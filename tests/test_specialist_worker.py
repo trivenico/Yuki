@@ -606,6 +606,35 @@ class SpecialistWorkerTests(unittest.TestCase):
         worker.close()
         self.assertEqual(handler.close_calls, 1)
 
+    def test_health_wrapped_provider_handler_retains_worker_close_ownership(self):
+        class ClosableProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        provider = ClosableProvider(output="healthy result", available=True)
+
+        class Manager:
+            def create_selected_adapter(self):
+                return provider
+
+        health = ProviderHealthStore(
+            str(Path(self.tmp.name) / "health-owned-provider.sqlite3")
+        )
+        handlers = build_handlers_from_provider_manager(
+            Manager(), {"research-agent": "research"},
+            provider_health_store=health,
+            provider_ids={"research-agent": "local-provider"},
+        )
+        worker = self.worker(handlers)
+        worker.close()
+        worker.close()
+
+        self.assertEqual(provider.close_calls, 1)
+
     def test_provider_handlers_are_bounded_and_role_specific(self):
         provider = FakeProvider(output="x" * 20_000)
         handlers = build_provider_specialist_handlers(provider)
