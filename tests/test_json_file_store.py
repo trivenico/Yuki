@@ -1,4 +1,5 @@
 import concurrent.futures
+import multiprocessing
 import fnmatch
 import json
 import os
@@ -9,6 +10,13 @@ from pathlib import Path
 
 from companion.memory import MemoryStore
 from core.json_file_store import atomic_write_json, file_lock
+
+
+def _append_memory_entries_in_process(path: str, worker: int, count: int) -> None:
+    """Spawn-safe writer used to verify cross-process store serialization."""
+    store = MemoryStore(Path(path))
+    for index in range(count):
+        store.add(f"process-{worker}-item-{index}")
 
 
 class JsonFileStoreTests(unittest.TestCase):
@@ -37,6 +45,50 @@ class JsonFileStoreTests(unittest.TestCase):
             entries = MemoryStore(path).list(limit=200)
             self.assertEqual(len(entries), 120)
             self.assertEqual(len({item["id"] for item in entries}), 120)
+
+    def test_independent_processes_do_not_lose_concurrent_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.json"
+            context = multiprocessing.get_context("spawn")
+            workers, entries_per_worker = 4, 12
+            processes = [
+                context.Process(
+                    target=_append_memory_entries_in_process,
+                    args=(str(path), worker, entries_per_worker),
+                )
+                for worker in range(workers)
+            ]
+
+            for process in processes:
+                process.start()
+            try:
+                for process in processes:
+                    process.join(timeout=45)
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=5)
+                        self.fail("memory writer process did not finish")
+                    self.assertEqual(process.exitcode, 0)
+            finally:
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=5)
+
+            entries = MemoryStore(path).list(limit=workers * entries_per_worker)
+            self.assertEqual(len(entries), workers * entries_per_worker)
+            self.assertEqual(
+                len({item["id"] for item in entries}),
+                workers * entries_per_worker,
+            )
+            self.assertEqual(
+                {item["content"] for item in entries},
+                {
+                    f"process-{worker}-item-{index}"
+                    for worker in range(workers)
+                    for index in range(entries_per_worker)
+                },
+            )
 
     @unittest.skipUnless(os.name == "posix", "POSIX symlink semantics")
     def test_lock_file_symlink_is_rejected(self):
