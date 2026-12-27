@@ -77,6 +77,20 @@ class DesktopOnboardingTests(unittest.TestCase):
         with self.assertRaises(OnboardingStateError):
             DesktopOnboarding(self.path)
 
+    def test_first_conversation_requires_all_prior_review_steps(self):
+        onboarding = DesktopOnboarding(self.path)
+        onboarding.complete_step("welcome", accepted=True)
+        onboarding.complete_step("readiness", accepted=True)
+        onboarding.complete_step("provider", accepted=True, provider="defer")
+        onboarding.complete_step("privacy", accepted=True)
+        self.assertEqual(onboarding.current_step, "permissions")
+        with self.assertRaises(OnboardingStateError):
+            onboarding.complete_step("first_conversation", accepted=True)
+        onboarding.complete_step("permissions", accepted=True)
+        self.assertEqual(onboarding.current_step, "first_conversation")
+        onboarding.complete_step("first_conversation", accepted=True)
+        self.assertTrue(onboarding.is_complete)
+
     def test_reset_requires_confirmation(self):
         onboarding = DesktopOnboarding(self.path)
         onboarding.complete_step("welcome", accepted=True)
