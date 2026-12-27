@@ -213,7 +213,11 @@ def _effective_cpu_millicores(*, affinity: int | None = None, paths: dict[str, P
             affinity = len(os.sched_getaffinity(0))
         except (AttributeError, OSError):
             affinity = os.cpu_count() or 1
-    affinity = max(1, affinity)
+    # A zero/invalid affinity is not evidence of one available CPU. Keep
+    # unknown capacity at zero so schedulers cannot overcommit a constrained
+    # process after an unexpected platform/API response.
+    if isinstance(affinity, bool) or not isinstance(affinity, int) or affinity <= 0:
+        return 0
     if paths is None:
         paths = _linux_cgroup_paths() if sys.platform.startswith("linux") else {}
     capacity = affinity * 1000
