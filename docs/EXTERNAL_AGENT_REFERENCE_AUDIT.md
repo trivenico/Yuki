@@ -57,3 +57,66 @@ The following source-level integrations were checked against the current main tr
 4. Keep OpenJarvis statistics as a narrow, attributed helper. Any broader inference/runtime adoption needs a provider adapter, dependency/license review, hardware-specific benchmarks, and offline fallback.
 5. Treat Stonic as a product-experience reference; implement visual presence, voice and computer interaction as separately consented, measurable capabilities.
 6. Evaluate Google Jules-style asynchronous coding only after durable job lifecycle, workspace isolation, cancellation, audit and recovery acceptance tests pass.
+
+## External references reviewed — 27 December 2026
+
+This section records the three references supplied for the current review. It is an implementation decision log, not an assertion of upstream certification or feature parity.
+
+### Reverse API Engineer
+
+Source: https://github.com/kalil0321/reverse-api-engineer
+
+**Observed design:** a browser performs an explicitly scoped user/agent workflow, captures the browser's network exchanges as HAR, and uses a configured model to produce a typed client. The repository separates browser drivers, HAR recording, traffic shaping, credential detection, generated-client checks, and execution modes. Its isolated mode is deliberately narrower than the full product: the isolation policy lists only the engineering workflow as supported, and the traffic model receives shaped request structure rather than raw values.
+
+**Useful lessons for Yuki:**
+- Offer an opt-in, owner-authorized API-discovery workflow for systems the owner controls or is authorized to inspect.
+- Reuse the concept of typed client generation from observed traffic instead of guessing undocumented endpoints.
+- Separate capture, credential discovery/redaction, schema extraction, code generation, static review, and execution into independent stages.
+- Preserve an evidence bundle containing sanitized endpoint/method/schema observations, capture provenance, and warnings. Never treat a successful HTTP status as proof that a generated client returned complete or correct data.
+- Generate a reviewable draft only. Require static checks, secret scanning, dependency review, contract tests against an authorized fixture, and explicit approval before any generated client can be installed or run.
+
+**Risks and non-goals:** HAR captures can contain cookies, bearer tokens, CSRF values, personal data, and response bodies. Raw captures must therefore be treated as secrets, encrypted at rest when retention is necessary, redacted before model access, access-controlled, short-lived, and excluded from logs/telemetry. A secret scanner is defense in depth, not proof that a capture is clean. Browser automation must not bypass access controls, CAPTCHAs, MFA, site terms, or rate limits. Do not add a generic private-API scraper or automatically execute model-generated code.
+
+**Yuki mapping:** `automation/browser.py` and `skills/browser_skill.py` currently provide an allow-listed, read-only browser path; they do not implement HAR-based API reverse engineering. The existing MCP stack (`core/mcp_runtime.py`, `core/mcp_tool_policy.py`, `core/mcp_pinned_transport.py`) is the preferred integration boundary for approved APIs. A future discovery adapter should feed reviewed schemas into that stack, not create a parallel authorization or tool-execution system.
+
+### Pirate Context Protocol (PCP)
+
+Source: https://github.com/thom-heinrich/piratecontextprotocol
+
+**Observed design:** owner-issued opaque capability links expose a bounded workspace view; the server checks the grant on each request. The protocol adds versioned state, narrow operation vocabularies, dry-run support, version checks, idempotent nonces, receipts, and recovery after a lost response. These are useful capability-security and transaction-design ideas.
+
+**Critical protocol caveat:** PCP's current reference design uses HTTP GET for reads and writes. Its own specification acknowledges that this conflicts with HTTP safe-method semantics and that link prefetching can trigger the first write. A bearer capability URL also grants access to whoever possesses it, so URL history, referrers, logs, browser sync, and prompt transcripts become credential exposure paths.
+
+**Yuki decision:** do not implement mutating GET routes, shareable bearer URLs, or a PCP-compatible write gateway. Preserve standard HTTP semantics and Yuki's authenticated API/MCP boundaries. Consider only the underlying ideas: per-operation grants, expiry and revocation, least privilege, immutable/versioned policy snapshots, optimistic concurrency, dry-run previews, idempotency keys, and durable receipts. Every write must use an authenticated non-safe method, bind approval to the exact owner/task/effect/policy revision, and re-check authorization at execution time.
+
+**Yuki mapping:** the existing owner-scoped MCP policy/runtime and pinned HTTPS transport already provide a more suitable foundation than adding a second protocol. Any capability reference must remain opaque, non-transferable where possible, short-lived, audience/task-bound, revocable, and useless outside its authenticated host context.
+
+### OpenAI GPT-Ada deployment-safety addendum
+
+Source: https://deploymentsafety.openai.com/gpt-ada/overview
+
+**Observed evaluation lessons:** the addendum separates capability assessments from safeguard assessments; uses staged evaluations for AI self-improvement; threat-models misuse and unauthorized agent behavior; distinguishes misalignment monitoring (acting outside instructions) from misuse monitoring (disallowed assistance); and describes adversarial red-teaming, held-out deployment simulations, monitorability tests, and layered containment. It also documents residual failures and caveats, including monitor evasion and limits to generalizing from a finite set of evaluation environments.
+
+The report assesses GPT-Ada as reaching the High threshold for AI self-improvement, while not reaching its Critical threshold. This is a model- and evaluation-specific result, not evidence that Yuki can perform autonomous frontier research or recursively improve itself.
+
+**Yuki implementation lessons:**
+1. Keep capability benchmarks separate from safety and authorization acceptance. Better task scores must never automatically widen permissions.
+2. Add paired evaluations for task utility, instruction adherence, unauthorized side effects, prompt injection, data exfiltration, destructive actions, approval bypass, and attempts to tamper with evidence or monitoring.
+3. Monitor both plans and actual tool/process/network actions. Do not rely on model-written reasoning or self-reports as the audit source of truth.
+4. Maintain independent containment outside the model process: host-owned authorization, process/workspace isolation, bounded network egress, cancellation, resource limits, immutable audit events, and a host-side stop control.
+5. Use adversarial and held-out tests, repeat them after model/provider/runtime changes, publish denominators and failure cases, and preserve human review for ambiguous or high-impact outcomes.
+6. Treat AI self-improvement as a governed research workflow. Yuki may propose changes and produce evidence, but must not grant itself new authority, edit protected policy, merge, or deploy. Proposal approval, test execution, and deployment remain separate authenticated human decisions.
+
+**Yuki mapping:** `evaluation/service.py` already runs registered benchmarks through trusted host adapters; `core/skill_improvement_proposals.py` stores digest-bound, human-reviewed proposals without executing or activating them; the specialist and MCP runtimes provide policy boundaries. The next gap is end-to-end adversarial safety evaluation and independently enforced containment, not another autonomous self-editing loop.
+
+### Consolidated decision
+
+| Reference | Adopt | Do not adopt |
+|---|---|---|
+| Reverse API Engineer | Sanitized traffic-to-schema analysis, typed draft clients, provenance, secret scanning, fixture-based verification | Raw HAR in prompts/logs, automatic generated-code execution, unauthorized scraping |
+| PCP | Revocable scoped grants, version checks, dry runs, idempotency and receipts | Mutating GET, transferable bearer URLs, prefetch-triggerable writes |
+| GPT-Ada safety | Threat modeling, capability/safety separation, adversarial evaluations, action monitoring, independent containment | AGI/ASI claims based on benchmark scores, model-only safety enforcement, autonomous policy changes |
+
+**Delivery order:** (1) close current production blockers and verify the existing MCP/browser boundaries; (2) add a sanitized, read-only HAR import and schema-inspection path with synthetic fixtures; (3) add typed-client generation as an untrusted artifact with static/secret/dependency checks; (4) only then consider owner-approved execution through the existing MCP policy and audit runtime; (5) expand adversarial agent-safety benchmarks and containment acceptance before increasing autonomy.
+
+No third-party package, protocol server, browser agent, or generated client is being installed or executed by this reference review.
