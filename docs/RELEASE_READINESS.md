@@ -193,3 +193,12 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - Current mainline source search did not find `core/cloud_consent_store.py` or the HybridProvider cloud-authorization wiring. The feature therefore remains a recovery candidate, not an implemented mainline capability.
 - Recovery order: reconcile the authorization/principal and audit contracts; port the consent store and migration with SQLite/PostgreSQL adapter tests; integrate local-first routing and one-shot grant consumption; then inject the exact trusted dependencies through provider, Brain and top-level application builders. Keep cloud dispatch disabled without the trusted host identity and audited consumed grant.
 - Findings were added to the existing PR discussions. Both PRs remain draft and unmerged; no branch or PR state was changed.
+
+## 27 December 2026 — Qt first-run onboarding integration
+
+- Integrated the existing `DesktopOnboarding` sequential progress store into the Qt launcher. The wizard now presents welcome, readiness boundaries, explicit provider deferral, privacy, and permission-review steps. It persists only progress metadata; it does not accept or store credentials, grant permissions, or execute skills.
+- The readiness screen is intentionally a boundary explanation, not a fabricated health check. Provider connectivity/model availability are not claimed until real provider validation is implemented in the inference path.
+- First-conversation completion is recorded only after a successful authenticated response. An existing OS-keyring session cannot skip incomplete onboarding. If progress storage fails, the existing sign-in route remains available and corrupted state is not reset.
+- Added a regression test requiring permission review before the first-conversation step. Mainline commits: `eef28d092dbd3b27a4324d11f3a262ebeea872dd`, `45b9f35ad44d22bf9311861fc80cbce73b503a54`, `80acdc85496eb7a931d714a19b8b960530c0b281`, and `800354e40656d088bfcc77c37f48a11a1768245f`.
+- Issue #347 remains open. Remaining acceptance: real provider configuration/connectivity/model validation, OS credential setup UX, registered-skill permission review, first-run packaged Windows/Linux E2E, signing, and upgrade/rollback. This is not production-ready onboarding yet.
+- No local test execution is claimed. Exact-main workflow lookup returned zero runs at checkpoint. No new PR was created and no existing PR or branch state changed.
