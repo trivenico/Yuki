@@ -102,7 +102,9 @@ def build_provider_application_runtime(
         if cloud_authorization_gateway is None or selected != "hybrid":
             return create_provider(provider_config, environ=environ)
         return create_provider(
-            provider_config, environ=environ, cloud_authorization_gateway=cloud_authorization_gateway,
+            provider_config, environ=environ,
+            cloud_authorization_gateway=cloud_authorization_gateway,
+            cloud_principal=cloud_principal,
             cloud_policy_revision=cloud_policy_revision,
         )
 
