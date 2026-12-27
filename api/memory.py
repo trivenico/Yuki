@@ -79,7 +79,13 @@ class AuthenticatedMemoryAPI:
             if match and method == "DELETE":
                 deleted = await asyncio.to_thread(self.memory.forget, user, match.group(1))
                 return await self._respond(send, 200 if deleted else 404, {"deleted": deleted})
-            known = path in {"/v1/memory", "/v1/memory/consent"} or path.startswith("/v1/memory/")
+            known = (
+                path in {
+                    "/v1/memory", "/v1/memory/consent",
+                    "/v1/memory/insights", "/v1/memory/contradictions",
+                }
+                or re.fullmatch(r"/v1/memory/[0-9a-f]{32}", path) is not None
+            )
             return await self._respond(send, 405 if known else 404, {"error": "method_not_allowed" if known else "not_found"})
         except OwnerErasureTombstoned:
             return await self._respond(send, 410, {"error": "account_erasure_in_progress"})

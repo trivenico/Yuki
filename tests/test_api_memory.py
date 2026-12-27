@@ -171,5 +171,12 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
             "error": "method_not_allowed",
         }))
 
+    def test_unknown_memory_route_returns_not_found(self):
+        status, body = asyncio.run(self._request(
+            "GET", "/v1/memory/not-a-real-resource", token=self.token_one,
+        ))
+        self.assertEqual((status, body), (404, {"error": "not_found"}))
+
+
 if __name__ == "__main__":
     unittest.main()
