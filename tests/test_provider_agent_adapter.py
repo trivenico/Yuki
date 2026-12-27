@@ -192,5 +192,60 @@ class ProviderAgentAdapterTests(unittest.TestCase):
             )
 
 
+
+    def test_stream_model_supports_lazy_non_streaming_desktop_provider(self):
+        from ui.desktop.lazy_provider import LazyDesktopProvider
+
+        provider = FakeChatProvider({
+            "text": "deferred answer",
+            "tool_calls": {"tool_calls": []},
+        })
+        constructions = []
+        lazy = LazyDesktopProvider(
+            {}, lambda config: constructions.append(True) or provider,
+        )
+        adapter = ProviderAgentAdapter(lazy)
+
+        self.assertEqual(constructions, [])
+        events = list(adapter.stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[],
+        ))
+
+        self.assertEqual(constructions, [True])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["type"], "response")
+        self.assertEqual(events[0]["response"]["text"], "deferred answer")
+        lazy.close()
+        self.assertEqual(provider.closed, 0)  # FakeChatProvider has no close method.
+
+    def test_closing_agent_stream_releases_lazy_provider_lifecycle_lease(self):
+        from ui.desktop.lazy_provider import LazyDesktopProvider
+
+        closed = []
+
+        class StreamingProvider(FakeChatProvider):
+            def close(self):
+                closed.append(True)
+
+            def generate_chat_stream(self, *, messages, tools, tool_choice):
+                try:
+                    yield {"type": "text_delta", "text": "partial"}
+                    yield {"type": "text_delta", "text": "unreachable"}
+                finally:
+                    closed.append("stream")
+
+        provider = StreamingProvider()
+        lazy = LazyDesktopProvider({}, lambda config: provider)
+        events = ProviderAgentAdapter(lazy).stream_model(
+            messages=[{"role": "user", "content": "Hello"}], tools=[],
+        )
+
+        self.assertEqual(next(events), {"type": "text_delta", "text": "partial"})
+        events.close()
+        lazy.close()
+
+        self.assertEqual(closed, ["stream", True])
+
+
 if __name__ == "__main__":
     unittest.main()
