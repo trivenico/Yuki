@@ -45,7 +45,7 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         self.assertEqual(provider.close_calls, 1)
 
     def test_provider_without_close_is_supported(self):
-        _close_owned_provider(object())
+        self.assertTrue(_close_owned_provider(object()))
 
     def test_cleanup_failure_is_sanitized_and_does_not_escape(self):
         class Provider:
@@ -53,8 +53,9 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
                 raise OSError("private endpoint and credential details")
 
         output = []
-        _close_owned_provider(Provider(), output.append)
-        self.assertEqual(output, ["Yuki: Provider cleanup failed."])
+        closed = _close_owned_provider(Provider(), output.append)
+        self.assertFalse(closed)
+        self.assertEqual(output, ["Yuki: Provider cleanup failed; resource retained for safe recovery."])
         self.assertNotIn("private endpoint", output[0])
 
     def test_broken_output_callback_does_not_escape_cleanup(self):
@@ -106,6 +107,25 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         self.assertEqual(
             output,
             ["Yuki: Specialist worker cleanup failed; provider retained for safe recovery."],
+        )
+
+    def test_terminal_reports_provider_close_failure(self):
+        from integrated_terminal import _close_terminal_resources
+
+        class Workers:
+            def close(self):
+                pass
+
+        class Provider:
+            def close(self):
+                raise OSError("private provider detail")
+
+        output = []
+        closed = _close_terminal_resources(Workers(), Provider(), output.append)
+        self.assertFalse(closed)
+        self.assertEqual(
+            output,
+            ["Yuki: Provider cleanup failed; resource retained for safe recovery."],
         )
 
     def test_terminal_cleanup_suppresses_broken_output_callback(self):
