@@ -121,18 +121,20 @@ def _respond_to_plain_text(ai, prompt: str, output_fn=print) -> None:
 
 
 def _close_owned_provider(provider, output_fn=print):
-    """Close the terminal-owned provider without masking the session result."""
+    """Close the terminal-owned provider and report whether release succeeded."""
     close = getattr(provider, "close", None)
     if not callable(close):
-        return
+        return True
     try:
         close()
     except Exception:
         try:
-            output_fn("Yuki: Provider cleanup failed.")
+            output_fn("Yuki: Provider cleanup failed; resource retained for safe recovery.")
         except Exception:
             # A broken output stream must not mask the original shutdown path.
             pass
+        return False
+    return True
 
 def _close_terminal_resources(local_workers, provider, output_fn=print):
     """Release the provider only after every borrowing worker shuts down."""
@@ -149,8 +151,7 @@ def _close_terminal_resources(local_workers, provider, output_fn=print):
             # Workers may still be using provider resources. Fail closed rather
             # than releasing their dependency underneath a live borrower.
             return False
-    _close_owned_provider(provider, output_fn)
-    return True
+    return _close_owned_provider(provider, output_fn)
 
 
 def _stop_terminal_voice(tts, output_fn=print):
