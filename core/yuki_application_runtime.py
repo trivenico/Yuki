@@ -163,12 +163,15 @@ def build_yuki_application_runtime(
     # the same workspace even when the user's config used a relative path.
     resolved = dict(resolved)
     resolved["workspace"] = str(workspace)
+    brain_kwargs = {}
+    if cloud_authorization_gateway is not None:
+        brain_kwargs = {
+            "cloud_authorization_gateway": cloud_authorization_gateway,
+            "cloud_principal": cloud_principal,
+            "cloud_policy_revision": cloud_policy_revision,
+        }
     brain_runtime = brain_runtime_factory(
-        resolved,
-        workspace=workspace,
-        cloud_authorization_gateway=cloud_authorization_gateway,
-        cloud_principal=cloud_principal,
-        cloud_policy_revision=cloud_policy_revision,
+        resolved, workspace=workspace, **brain_kwargs,
     )
     conversation_runtime = None
     try:
