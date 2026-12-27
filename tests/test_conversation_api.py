@@ -12,6 +12,7 @@ from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
 from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
+from core.proactive_preferences import ProactiveNotificationPreferences
 from core.structured_tool_protocol import StructuredToolProtocol
 
 
@@ -495,6 +496,47 @@ class ConversationAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(data, {"error": "not_found"})
+
+
+    def test_proactive_preferences_are_authenticated_owner_scoped_and_default_off(self):
+        store = ProactiveNotificationPreferences(Path(self.tempdir.name) / "proactive.sqlite3")
+        self.app.proactive_preferences_for_user = lambda user: store
+        status, data, _ = self.request("GET", "/v1/proactive/preferences")
+        self.assertEqual(status, 401)
+
+        status, data, _ = self.request(
+            "GET", "/v1/proactive/preferences", token=self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(data["notifications_enabled"])
+
+        status, data, _ = self.request(
+            "PUT", "/v1/proactive/preferences",
+            {"notifications_enabled": True}, self.issued.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["notifications_enabled"])
+
+        self.auth.create_account("second-user", "a-secure-second-password")
+        second = self.auth.authenticate("second-user", "a-secure-second-password")
+        status, data, _ = self.request(
+            "GET", "/v1/proactive/preferences", token=second.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(data["notifications_enabled"])
+
+    def test_proactive_preferences_reject_client_supplied_owner_identity(self):
+        store = ProactiveNotificationPreferences(Path(self.tempdir.name) / "proactive.sqlite3")
+        self.app.proactive_preferences_for_user = lambda user: store
+        status, data, _ = self.request(
+            "PUT", "/v1/proactive/preferences",
+            {"owner_id": "another-user", "notifications_enabled": True},
+            self.issued.token,
+        )
+        self.assertEqual(status, 400)
+        self.assertFalse(store.get(owner_id=self.user.user_id)["notifications_enabled"])
+        self.assertFalse(store.get(owner_id="another-user")["notifications_enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()
