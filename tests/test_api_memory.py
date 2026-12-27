@@ -171,6 +171,42 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
             "error": "method_not_allowed",
         }))
 
+    def test_insights_endpoint_is_consent_gated_and_returns_advisory_metadata(self):
+        status, body = asyncio.run(self._request(
+            "GET", "/v1/memory/insights", token=self.token_one,
+        ))
+        self.assertEqual((status, body), (200, {
+            "findings": [], "requires_human_review": True,
+        }))
+
+        status, _ = asyncio.run(self._request(
+            "PUT", "/v1/memory/consent", token=self.token_one,
+            payload={"enabled": True, "confirm": True},
+        ))
+        self.assertEqual(status, 200)
+        first = self.memory.remember(
+            self.auth.resolve_session(self.token_one),
+            "The release pipeline uses signed artifacts.",
+        )
+        second = self.memory.remember(
+            self.auth.resolve_session(self.token_one),
+            "The release pipeline uses signed artifacts.",
+        )
+        status, body = asyncio.run(self._request(
+            "GET", "/v1/memory/insights", token=self.token_one,
+        ))
+        self.assertEqual(status, 200)
+        self.assertTrue(body["requires_human_review"])
+        self.assertEqual(len(body["findings"]), 1)
+        finding = body["findings"][0]
+        self.assertEqual(finding["kind"], "exact_duplicate")
+        self.assertEqual(
+            {finding["left_memory_id"], finding["right_memory_id"]},
+            {first["id"], second["id"]},
+        )
+        self.assertNotIn("text", finding)
+
+
     def test_unknown_memory_route_returns_not_found(self):
         status, body = asyncio.run(self._request(
             "GET", "/v1/memory/not-a-real-resource", token=self.token_one,
