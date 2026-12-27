@@ -239,3 +239,40 @@ Seven pages of branch-name inventory (700 entries) and targeted inference, memor
 For documentation commit `f2d633ad1649a2b804b6d408411df7f2471f6851`, the push-workflow query returned 17 queued runs and the combined-status endpoint returned no status entries. This is not a passing CI result. No local tests were run in this audit.
 
 No PR was created, merged, closed, or retargeted. No branch was rewritten or deleted. No source-code change is claimed by this documentation review.
+
+
+## Follow-up branch compatibility pass — 27 December 2026
+
+**Reviewed main commit:** `2c1211a1bf71d9edcae96977457361c25834e5dc`.
+
+The following additional historical branches were compared to main in parallel. They are references only; ahead/behind counts are relative to the reviewed main at the time of comparison.
+
+| Branch | Divergence | Review decision |
+|---|---:|---|
+| `brain/consent-gated-memory-conversation-integration` | 5 ahead / 2,071 behind; 4 files | Its conversation application runtime predates main's retryable `ResourceLifecycle` shutdown and its tests do not cover the newer cleanup-failure cases. Do not transplant its older runtime. |
+| `brain/memory-context-provenance-integrity` | 64 ahead / 2,071 behind; 26 files | Broad historical runtime and memory-context stack; decompose individual contracts only. |
+| `brain/idempotent-plan-submission` | 107 ahead / 2,071 behind; 36 files | Large plan/conversation stack; reconcile individual idempotency semantics against current durable task and conversation stores before recovery. |
+| `architecture/shared-yuki-application-runtime` | 1,058 ahead / 2,071 behind; compare response capped at 300 files | Historical broad integration stack; not a safe merge unit. |
+| `architecture/main-entrypoint-contract-tests` | 104 ahead / 2,071 behind; 37 files | Main already has a lightweight lazy dispatcher; inspect only missing contract coverage, not the branch's old runtime ancestry. |
+| `api/owner-review-reconciliation-v1` | 425 ahead / 2,140 behind; 65 files | Broad review/reconciliation stack; no wholesale integration. |
+| `ci/full-suite-supported-python-matrix` | 1 ahead / 2,045 behind; 1 file | Its older workflow lacks main's immutable-commit concurrency grouping and current installed-CLI/desktop/provider job structure. Keep main's workflow. |
+| `feature/multilingual-local-memory-retrieval` | 10 ahead / 2,892 behind; 6 files | Main already contains the selective Unicode-aware lexical retrieval recovery. Do not add its separate scoped-memory facade. |
+| `feat/hybrid-memory-retrieval` | 10 ahead / 2,942 behind; 7 files | Useful algorithm and ACL test reference; collective vault is not the canonical owner-encrypted memory store. |
+| `feat/desktop-onboarding-state-machine` | 46 ahead / 2,178 behind; 28 files | Main has the hardened onboarding state object and tests. The missing work is launcher/UI composition, not replacing the state implementation. |
+| `feat/inference-job-reservation-binding-20261121` | 60 ahead / 2,178 behind; 12 files | Stale reservation saga; main has since added stronger encrypted journaling, fencing and revocation recovery. Keep the 503 guard. |
+| `feat/specialist-worker-readiness-handshake` | 368 ahead / 2,137 behind; 99 files | Large historical worker stack; no wholesale merge. |
+| `feat/worker-fleet-operational-reports` | 391 ahead / 2,137 behind; 103 files | Large historical worker stack; no wholesale merge. |
+| `integration/approval-bound-sandbox-execution-foundation` | 1,636 ahead / 2,071 behind; compare response capped at 300 files | Very large divergent security/runtime stack; recover only independently reviewed contracts. |
+
+### Runtime composition observations
+
+- `main.py` remains the correct single entry point: it lazily dispatches terminal, desktop, web and CLI surfaces. Do not turn it into a monolithic application implementation.
+- The web launcher already composes authenticated owner memory, consent-gated learning, the shared task journal, provider management, specialist control plane and reservation-aware inference services. Its task execution is intentionally inert without a trusted worker/approval path.
+- The desktop launcher composes a separate desktop surface and currently instantiates four generalist agents; it does not yet instantiate the hardened onboarding state machine or the 100-profile catalog.
+- Main's README explicitly says the project is not production-ready. No release status should be upgraded based on branch counts or module presence.
+
+### Recovery and verification decision
+
+No candidate in this pass was safe to merge wholesale. In particular, the old CI workflow is weaker than current main, and the short consent-memory branch is superseded by newer resource-lifecycle guarantees. No source file was changed in this pass because the available GitHub connector does not provide a local execution environment to run focused regression tests before committing source changes.
+
+This is a source/compare review, not a test run. No PR was created, merged, closed or retargeted. No branch was rewritten or deleted.
