@@ -224,6 +224,39 @@ class TaskRuntimeTests(unittest.TestCase):
         self.assertEqual([item.task_id for item in cancelled], [task.task_id])
         self.assertEqual(self.store.get(task.task_id).state, "cancelled")
 
+    def test_session_revocation_cancels_approvals_after_owner_is_disabled(self):
+        auth = BuiltInAuthService(
+            str(Path(self.tmp.name) / "disabled-owner-auth.sqlite3"),
+            password_iterations=100_000,
+        )
+        admin = auth.bootstrap_admin("disabled.admin", "A sufficiently long admin password 7!")
+        session = auth.authenticate("disabled.admin", "A sufficiently long admin password 7!")
+        runtime = TaskRuntime(self.store, authorize=auth.task_runtime_authorizer())
+        task = runtime.enqueue(
+            actor_id=admin.user_id, idempotency_key="disabled-owner-approved-task",
+            name="approval-gated", steps=[{
+                "name": "inspect", "action": "emit", "argument": "safe",
+                "requires_approval": True,
+            }],
+        )
+        runtime.approve(
+            actor_id=admin.user_id, task_id=task.task_id,
+            session_id=session.token, expected_version=task.version,
+        )
+
+        self.assertTrue(auth.disable_user(admin.user_id))
+        self.assertIsNone(auth.resolve_session(session.token))
+        # Revocation is a system lifecycle action and must not depend on
+        # permissions that were intentionally withdrawn by account disabling.
+        cancelled = runtime.revoke_session_approvals(session.token)
+
+        self.assertEqual([item.task_id for item in cancelled], [task.task_id])
+        self.assertEqual(self.store.get(task.task_id).state, "cancelled")
+        events = self.store.list_task_events(task.task_id)
+        self.assertEqual(events[-1].kind, "task.cancelled")
+        self.assertEqual(events[-1].actor_id, "system:session-revocation")
+        self.assertEqual(events[-1].payload["approved_by"], admin.user_id)
+
     def test_session_revocation_pages_beyond_first_hundred_queued_tasks(self):
         session = "revoked-session"
         protected = "different-session"
