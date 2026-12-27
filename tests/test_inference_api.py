@@ -194,6 +194,22 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         self.assertEqual((status, body), (200, {"cancelled": True}))
         reconcile.assert_called_once_with(reservations, limit=100)
 
+        second_job = jobs.create_job(
+            self.owner_one.user.user_id, model_id="local/model",
+            device_id=paired["device"]["device_id"], input_text="release outcome unknown",
+        )
+        with patch.object(
+            jobs, "reconcile_pending_reservation_releases",
+            side_effect=RuntimeError("reservation store temporarily unavailable"),
+        ):
+            status, body = self.request(
+                "POST", f"/v1/inference/jobs/{second_job.job_id}/cancel",
+                token=self.owner_one.token,
+            )
+        self.assertEqual((status, body), (
+            503, {"cancelled": True, "reservation_release_pending": True},
+        ))
+
     def test_job_admission_fails_closed_until_reservation_binding_is_available(self):
         paired = self._pair_device()
 

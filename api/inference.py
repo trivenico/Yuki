@@ -293,10 +293,18 @@ class AuthenticatedInferenceAPI:
                     self.jobs.cancel_job, user.user_id, match.group(1)
                 )
                 if cancelled and self.reservation_service is not None:
-                    recovery = await asyncio.to_thread(
-                        self.jobs.reconcile_pending_reservation_releases,
-                        self.reservation_service, limit=100,
-                    )
+                    try:
+                        recovery = await asyncio.to_thread(
+                            self.jobs.reconcile_pending_reservation_releases,
+                            self.reservation_service, limit=100,
+                        )
+                    except Exception:
+                        # Cancellation is already durable. If release reconciliation
+                        # fails or its outcome is unknown, report the pending cleanup
+                        # rather than an ambiguous 500 that could invite unsafe retries.
+                        return await self._respond(send, 503, {
+                            "cancelled": True, "reservation_release_pending": True,
+                        })
                     if recovery["remaining"]:
                         return await self._respond(send, 503, {
                             "cancelled": True, "reservation_release_pending": True,
