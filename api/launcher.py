@@ -33,6 +33,7 @@ from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from learning.service import OwnerLearningService
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.task_runtime import TaskRuntime
+from automation.recurring_automation_store import RecurringAutomationStore
 from automation.workflow_store import WorkflowRunStore
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from companion.memory import MemoryConsentStore
@@ -133,6 +134,10 @@ def create_app():
         )
         # Conversation, memory and learning share one durable owner tombstone ledger.
         owner_erasure_fence = OwnerErasureFence(workspace / "owner-erasure.sqlite3")
+        recurring_store = RecurringAutomationStore(
+            profile_root / "recurring-automation.sqlite3",
+            erasure_fence=owner_erasure_fence,
+        )
         learning_service = OwnerLearningService(
             profile_root / "learning", erasure_fence=owner_erasure_fence,
         )
@@ -215,6 +220,7 @@ def create_app():
             income_opportunities=income_opportunities,
             learning_service=learning_service,
             proactive_preferences=proactive_preferences,
+            recurring_store=recurring_store,
             task_runtime=task_runtime,
             specialist_tool_audit_store=specialist_tool_audit_store,
             agent_coordinator=specialist_control_plane.coordinator,
