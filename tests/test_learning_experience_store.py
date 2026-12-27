@@ -7,6 +7,17 @@ from pathlib import Path
 from learning.experience_store import ExperienceStore, ExperienceStoreError
 
 
+def _record_experience_signals_in_process(path: str, worker: int, count: int) -> None:
+    """Spawn-safe writer for cross-process experience-ledger contention."""
+    store = ExperienceStore(Path(path))
+    for index in range(count):
+        store.record(
+            task_type="coding", outcome="success", strategy_id="plan_then_test",
+            allow_local_learning=True,
+            source_event_id=f"worker-{worker}-event-{index}",
+        )
+
+
 class ExperienceStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -111,6 +122,37 @@ class ExperienceStoreTests(unittest.TestCase):
         )
         self.store.delete_all()
         self.assertEqual(self.store.summary()["total"], 0)
+
+
+    def test_independent_processes_do_not_lose_experience_signals(self):
+        import multiprocessing
+
+        context = multiprocessing.get_context("spawn")
+        workers, signals_per_worker = 4, 10
+        processes = [
+            context.Process(
+                target=_record_experience_signals_in_process,
+                args=(str(self.store.path), worker, signals_per_worker),
+            )
+            for worker in range(workers)
+        ]
+        try:
+            for process in processes:
+                process.start()
+            for process in processes:
+                process.join(timeout=45)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+                    self.fail("experience writer process did not finish")
+                self.assertEqual(process.exitcode, 0)
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+
+        self.assertEqual(self.store.summary()["total"], workers * signals_per_worker)
 
 
 if __name__ == "__main__":
