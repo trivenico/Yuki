@@ -295,7 +295,7 @@ class OAuthCredentialVaultTests(unittest.TestCase):
                 owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             )
         self.assertEqual(
-            fenced_vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").version,
+            self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").version,
             1,
         )
 
