@@ -15,6 +15,7 @@ from core.income_opportunities import SQLiteIncomeOpportunityStore
 from core.mcp_tool_policy_store import SQLiteMCPToolPolicyStore
 from core.oauth_credential_vault import SQLiteOAuthCredentialVault
 from core.pending_approvals import SQLitePendingApprovalStore
+from core.proactive_alerts import ProactiveAlertStore
 from core.sqlite_file_security import (
     SQLitePathSecurityError,
     prepare_private_sqlite_path,
@@ -130,6 +131,17 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.assertFalse((parent / "approvals.sqlite3").exists())
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_proactive_alert_store_refuses_permissive_parent(self):
+        parent = self.root / "shared-alert-state"
+        parent.mkdir(mode=0o700)
+        parent.chmod(0o755)
+        with self.assertRaisesRegex(
+            SQLitePathSecurityError, "database_parent_permissions_not_private"
+        ):
+            ProactiveAlertStore(parent / "alerts.sqlite3")
+        self.assertFalse((parent / "alerts.sqlite3").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_auth_database_is_owner_only(self):
         path = self.root / "auth.sqlite3"
         path.write_bytes(b"")
@@ -155,6 +167,7 @@ class SQLiteFileSecurityTests(unittest.TestCase):
             ("approval-audit.sqlite3", SQLiteApprovalAuditLog),
             ("pending-approvals.sqlite3", SQLitePendingApprovalStore),
             ("income.sqlite3", SQLiteIncomeOpportunityStore),
+            ("proactive-alerts.sqlite3", ProactiveAlertStore),
         )
         for filename, construct in constructors:
             with self.subTest(filename=filename):
