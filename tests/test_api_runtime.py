@@ -13,6 +13,7 @@ from automation.agent_coordinator import SpecialistAgentCoordinator
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from api.memory import AuthenticatedMemoryAPI
+from api.proactive_preferences import AuthenticatedProactivePreferencesAPI
 from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from companion.memory import MemoryConsentStore
@@ -28,6 +29,7 @@ from core.conversation_store import ConversationStore
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.oauth_connection_registry import SQLiteOAuthConnectionRegistry
 from core.owner_erasure_fence import OwnerErasureFence
+from core.proactive_preferences import ProactiveNotificationPreferences
 from core.oauth_provider_registry import OAuthProviderPresentation, PreparedOAuthProviderRegistry
 from core.mcp_oauth_provider_bootstrap import PreparedOAuthProvider
 from types import SimpleNamespace
@@ -48,6 +50,24 @@ def _loop():
 
 
 class ConversationRuntimeTests(unittest.TestCase):
+    def test_runtime_mounts_authenticated_proactive_preferences_when_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(
+                str(root / "auth.sqlite3"), password_iterations=100_000,
+            )
+            preferences = ProactiveNotificationPreferences(
+                root / "proactive-preferences.sqlite3",
+            )
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(),
+                proactive_preferences=preferences,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedProactivePreferencesAPI)
+            self.assertIs(runtime.app.preferences, preferences)
+            runtime.close()
+
     def test_runtime_composes_owner_memory_api_and_conversation_context(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
