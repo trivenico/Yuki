@@ -270,10 +270,8 @@ class BuiltInAuthService:
     def task_runtime_authorizer(self):
         """Return a fail-closed authorizer for owner-scoped task operations.
 
-        Task creation is limited to the authenticated actor's own task namespace;
-        TaskRuntime binds the durable record to that actor and validates the
-        workflow definition before persistence. Execution and approval remain
-        separate capabilities.
+        Approval is restricted to roles carrying workflow:approve and remains
+        scoped to the authenticated owner's exact queued task version.
         """
         def authorize(actor_id, action, task_id):
             if (
@@ -284,7 +282,7 @@ class BuiltInAuthService:
             if action in {"task:create", "task:list"}:
                 if task_id != "":
                     return False
-            elif action == "task:read":
+            elif action in {"task:read", "task:approve"}:
                 if (
                     not isinstance(task_id, str) or not task_id.strip()
                     or len(task_id) > 200 or "\x00" in task_id
