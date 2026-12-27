@@ -11,6 +11,7 @@ from api.inference import AuthenticatedInferenceAPI
 from api.learning import AuthenticatedLearningAPI
 from api.memory import AuthenticatedMemoryAPI
 from api.proactive_preferences import AuthenticatedProactivePreferencesAPI
+from api.recurring_automation import AuthenticatedRecurringAutomationAPI
 from api.tasks import AuthenticatedTaskAPI
 from api.skill_proposals import AuthenticatedSkillProposalAPI
 from learning.service import OwnerLearningService
@@ -23,6 +24,7 @@ from api.specialist_tool_audit import AuthenticatedSpecialistToolAuditAPI
 from api.worker_fleet import AuthenticatedWorkerFleetAPI
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 from automation.task_runtime import TaskRuntime
+from automation.recurring_automation_store import RecurringAutomationStore
 from automation.specialist_worker_deployment import SpecialistWorkerFleet
 from automation.worker_fleet_audit import WorkerFleetAuditStore
 from api.web import YukiWebApplication
@@ -130,6 +132,7 @@ def build_conversation_runtime(
     learning_service: OwnerLearningService | None = None,
     memory_service: OwnerMemoryService | None = None,
     proactive_preferences: ProactiveNotificationPreferences | None = None,
+    recurring_store: RecurringAutomationStore | None = None,
     task_runtime: TaskRuntime | None = None,
     skill_proposal_service: AuthorizedSkillProposalService | None = None,
     specialist_tool_audit_store: SpecialistToolAuditStore | None = None,
@@ -252,6 +255,11 @@ def build_conversation_runtime(
             raise TypeError("memory_service must be an OwnerMemoryService")
         if proactive_preferences is not None and not isinstance(proactive_preferences, ProactiveNotificationPreferences):
             raise TypeError("proactive_preferences must be ProactiveNotificationPreferences")
+        if recurring_store is not None:
+            if not isinstance(recurring_store, RecurringAutomationStore):
+                raise TypeError("recurring_store must be a RecurringAutomationStore")
+            if owner_erasure_fence is None or recurring_store.erasure_fence is not owner_erasure_fence:
+                raise ValueError("recurring_store must use the exact runtime owner erasure fence")
         if task_runtime is not None and not isinstance(task_runtime, TaskRuntime):
             raise TypeError("task_runtime must be a TaskRuntime")
         if skill_proposal_service is not None and not isinstance(skill_proposal_service, AuthorizedSkillProposalService):
@@ -315,6 +323,8 @@ def build_conversation_runtime(
             app = AuthenticatedMemoryAPI(app, auth_service, memory_service)
         if proactive_preferences is not None:
             app = AuthenticatedProactivePreferencesAPI(app, auth_service, proactive_preferences)
+        if recurring_store is not None:
+            app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_store)
         if task_runtime is not None:
             app = AuthenticatedTaskAPI(app, auth_service, task_runtime)
         if skill_proposal_service is not None:
