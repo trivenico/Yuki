@@ -55,6 +55,18 @@ class RecurringTaskDispatcher:
                 if schedule.workflow_definition is None:
                     results.append(RecurringDispatchResult(occurrence.occurrence_id, "blocked_configuration", error_code="workflow_definition_missing"))
                     continue
+                # Defence in depth: legacy/directly-created schedule rows must
+                # not bypass the API's per-occurrence approval requirement.
+                if any(
+                    not isinstance(step, dict)
+                    or step.get("requires_approval", True) is not True
+                    for step in schedule.workflow_definition
+                ):
+                    results.append(RecurringDispatchResult(
+                        occurrence.occurrence_id, "blocked_configuration",
+                        error_code="recurring_workflow_approval_required",
+                    ))
+                    continue
                 workflow = self.workflow_store.create(
                     idempotency_key="recurring:" + occurrence.occurrence_id,
                     workflow_name=schedule.name,
