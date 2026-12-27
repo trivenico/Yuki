@@ -108,6 +108,25 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
             self.assertEqual(create.call_args.kwargs, {"environ": {}})
             runtime.close()
 
+    def test_cloud_authority_is_rejected_for_non_hybrid_initial_provider(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "core.provider_application_runtime.create_provider"
+        ) as create:
+            with self.assertRaisesRegex(ValueError, "only valid for the hybrid provider"):
+                build_provider_application_runtime(
+                    {"provider": "openai"},
+                    state_path=Path(directory) / "selection.json",
+                    environ={},
+                    cloud_authorization_gateway=object(),
+                    cloud_principal=Principal(
+                        principal_id="owner-1",
+                        kind="human",
+                        permissions=frozenset({"provider:cloud_generate"}),
+                    ),
+                    cloud_policy_revision="policy-v1",
+                )
+        create.assert_not_called()
+
     def test_manager_construction_failure_closes_initial_provider(self):
         provider = Mock()
         adapter = SimpleNamespace(provider=provider, stream_model=Mock())
