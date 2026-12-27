@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from core.device_agent_client import (
@@ -97,6 +98,19 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             )
         self.assertEqual(total, 1024**3)
         self.assertEqual(available, 1024**3 - 256 * 1024**2)
+
+    def test_unknown_or_invalid_cpu_count_fallback_fails_closed(self):
+        for detected in (None, 0, True, -1):
+            with self.subTest(detected=detected):
+                with patch(
+                    "core.device_agent_client.os.sched_getaffinity",
+                    side_effect=OSError("affinity unavailable"),
+                    create=True,
+                ), patch(
+                    "core.device_agent_client.os.cpu_count",
+                    return_value=detected,
+                ):
+                    self.assertEqual(_effective_cpu_millicores(paths={}), 0)
 
     def test_zero_cpu_affinity_fails_closed(self):
         self.assertEqual(_effective_cpu_millicores(affinity=0, paths={}), 0)
