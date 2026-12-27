@@ -95,7 +95,8 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         })
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
-            payload={"task_type": "coding", "rating": 5, "corrected": False, "consent_epoch": 0},
+            payload={"task_type": "coding", "rating": 5, "corrected": False, "consent_epoch": 0,
+                     "source_event_id": "opt-in-denied-feedback"},
             token=self.one.token,
         )
         self.assertEqual((status, body["error"]), (403, "local_learning_consent_required"))
@@ -109,7 +110,8 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
             payload={"task_type": "coding", "rating": 5, "corrected": False,
-                     "consent_epoch": body["consent"]["consent_epoch"]},
+                     "consent_epoch": body["consent"]["consent_epoch"],
+                     "source_event_id": "opt-in-success-feedback"},
             token=self.one.token,
         )
         self.assertEqual(status, 201)
@@ -243,6 +245,24 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 201)
         self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
 
+    async def test_feedback_requires_stable_source_event_id(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        consent = await self.request("/v1/learning/consent", token=self.one.token)
+        status, body = await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={
+                "task_type": "writing", "rating": 5, "corrected": False,
+                "consent_epoch": consent[1]["consent"]["consent_epoch"],
+            },
+            token=self.one.token,
+        )
+        self.assertEqual((status, body), (400, {"error": "invalid_structured_feedback"}))
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 0)
+
     async def test_feedback_requires_observed_consent_epoch(self):
         await self.request(
             "/v1/learning/consent", method="PUT",
@@ -251,7 +271,9 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         )
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
-            payload={"task_type": "writing", "rating": 5, "corrected": False},
+            payload={"task_type": "writing", "rating": 5, "corrected": False,
+                     "consent_epoch": self.learning.consent_state_for_owner(self.one.user)["consent_epoch"],
+                     "source_event_id": "missing-epoch-feedback"},
             token=self.one.token,
         )
         self.assertEqual((status, body), (400, {"error": "invalid_structured_feedback"}))
