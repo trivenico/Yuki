@@ -207,6 +207,13 @@ def observe_provider_handler(
             except Exception as telemetry_error:
                 if succeeded:
                     raise RuntimeError("provider health telemetry could not be persisted.") from telemetry_error
+
+    # The health wrapper becomes the worker's registered callable. Preserve
+    # the underlying handler's ownership hook so worker shutdown still closes
+    # its provider adapter after health instrumentation is enabled.
+    handler_close = getattr(handler, "close", None)
+    if callable(handler_close):
+        observed.close = handler_close
     return observed
 
 def build_handlers_from_provider_manager(
