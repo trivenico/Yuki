@@ -104,3 +104,26 @@ AGI and ASI remain research ambitions, not implemented or verified product capab
 - The exact-head Actions lookup above returned no push runs; no passing CI result is claimed.
 - Do not close the release gates or advertise production readiness until supported-platform acceptance and security checks pass on the exact release commit.
 - No PR was created, merged, closed, or retargeted, and no branch was rewritten or deleted for this checkpoint.
+
+## Engineering checkpoint — 27 December 2026
+
+This checkpoint supersedes platform and packaging observations in the older dated snapshots above. It does not revise the historical completion estimate; no new test-derived scoring exercise was performed.
+
+### Supported desktop platforms
+
+- Yuki desktop CI and packaging targets are **Windows and Linux only**. macOS is explicitly out of scope under issue #367.
+- `.github/workflows/desktop-packages.yml` currently builds unsigned PyInstaller `--onedir` bundles on `windows-latest` and `ubuntu-latest`, runs each packaged executable's `--smoke-test`, generates a Python environment SBOM and SHA-256 checksums, uploads short-retention CI artifacts, and attests provenance on main pushes.
+- This workflow does **not** produce a signed Windows installer, a separately validated portable Windows distribution, or a Linux AppImage/package. It does not yet establish supported architecture coverage or end-user install/upgrade acceptance.
+- The workflow's smoke test is a packaged-process smoke test, not proof of per-user installation, writable data/config migration, missing-provider UX, camera/screen privacy permissions, or graceful shutdown across real user sessions.
+
+### Release decision
+
+Issue #367 remains open. Do not describe current CI bundles as production installers or a completed desktop release. Required next work is a documented artifact format and architecture policy, reproducible Windows installer and portable build, Linux distribution artifact, install/upgrade/uninstall acceptance, per-user data-path and permission tests, signing/provenance verification, and a release workflow that is gated on the required Windows/Linux acceptance jobs. Keep macOS out of matrices and release artifacts.
+
+### Verification discipline
+
+This is a source/workflow inspection checkpoint, not a CI result. No exact-current-head full quality-gate or packaging run was verified in this checkpoint, and no local tests were run. Do not infer success from the presence of workflow definitions or prior commits. Release status remains unverified until the required checks complete on the exact release commit.
+
+### Intelligence capability boundary
+
+The AGI/ASI roadmap remains a measurable engineering program, not a claim of achieved AGI or ASI. Prioritize evaluated memory retrieval, consent-aware preference/experience learning, planning reliability, tool-use correctness, specialist coordination, calibrated uncertainty, and task-level outcomes. Everyday adaptation should use explicit feedback, owner-scoped memory and retrieval; it must not silently train or modify foundation-model weights. Python remains the orchestration baseline; native/GPU stacks should be added only for measured workloads with reproducible benchmarks and tested fallbacks.
