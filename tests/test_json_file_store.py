@@ -1,6 +1,6 @@
 import concurrent.futures
-import multiprocessing
 import fnmatch
+import multiprocessing
 import json
 import os
 import stat
@@ -59,9 +59,9 @@ class JsonFileStoreTests(unittest.TestCase):
                 for worker in range(workers)
             ]
 
-            for process in processes:
-                process.start()
             try:
+                for process in processes:
+                    process.start()
                 for process in processes:
                     process.join(timeout=45)
                     if process.is_alive():
@@ -82,7 +82,7 @@ class JsonFileStoreTests(unittest.TestCase):
                 workers * entries_per_worker,
             )
             self.assertEqual(
-                {item["content"] for item in entries},
+                {item["text"] for item in entries},
                 {
                     f"process-{worker}-item-{index}"
                     for worker in range(workers)
