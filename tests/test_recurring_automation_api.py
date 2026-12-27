@@ -70,7 +70,9 @@ class AuthenticatedRecurringAutomationAPITests(unittest.IsolatedAsyncioTestCase)
             "interval": 1,
             "weekdays": [],
             "day_of_month": None,
-            "workflow_definition": None,
+            "workflow_definition": [
+                {"name": "review", "action": "note", "argument": "Review the scheduled report"},
+            ],
         }
         value.update(overrides)
         return value
