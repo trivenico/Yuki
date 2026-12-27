@@ -32,14 +32,12 @@ class ProviderRoutingPolicyTests(unittest.TestCase):
                 self.assertEqual(decision.provider, "local")
 
     def test_missing_cloud_consent_keeps_task_local(self):
-        decision = self.base(cloud_consent=False)
-        self.assertEqual(decision.provider, "local")
+        self.assertEqual(self.base(cloud_consent=False).provider, "local")
 
     def test_task_must_be_allowlisted(self):
-        decision = self.base(task="private_search")
-        self.assertEqual(decision.provider, "local")
+        self.assertEqual(self.base(task="private_search").provider, "local")
 
-    def test_no_implicit_cloud_fallback(self):
+    def test_no_implicit_cloud_fallback_for_private_data(self):
         decision = self.base(
             data_classification="confidential",
             local_available=False,
@@ -63,10 +61,10 @@ class ProviderRoutingPolicyTests(unittest.TestCase):
         self.assertEqual(decision.provider, "cloud")
 
     def test_invalid_classification_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "data classification"):
+        with self.assertRaisesRegex(ValueError, "classification"):
             self.base(data_classification="top-secret")
 
-    def test_string_allowlist_is_rejected_instead_of_iterated_character_by_character(self):
+    def test_string_allowlist_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "not a string"):
             self.base(cloud_task_allowlist="summarize")
 
@@ -81,6 +79,26 @@ class ProviderRoutingPolicyTests(unittest.TestCase):
     def test_invalid_consent_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "cloud_consent"):
             self.base(cloud_consent="yes")
+
+    def test_unbounded_generator_is_stopped_at_limit(self):
+        consumed = []
+        def names():
+            index = 0
+            while True:
+                consumed.append(index)
+                yield f"cap-{index}"
+                index += 1
+        with self.assertRaisesRegex(ValueError, "64-item limit"):
+            self.base(required_capabilities=names())
+        self.assertEqual(len(consumed), 65)
+
+    def test_oversized_capability_name_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "128 characters"):
+            self.base(required_capabilities=["x" * 129])
+
+    def test_task_name_is_bounded(self):
+        with self.assertRaisesRegex(ValueError, "128 characters"):
+            self.base(task="x" * 129)
 
 
 if __name__ == "__main__":
