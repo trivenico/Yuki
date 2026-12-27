@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import unittest
@@ -664,7 +665,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertEqual(reservation.status, "active")
 
     def test_offline_device_cannot_receive_new_reservation(self):
-        with sqlite3.connect(self.pairing.database_path) as db:
+        with closing(sqlite3.connect(self.pairing.database_path)) as db, db:
             db.execute(
                 "UPDATE device_agent_state SET last_seen_at=? WHERE device_id=?",
                 ("2000-01-01T00:00:00+00:00", self.device.device.device_id),
@@ -804,7 +805,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
             0,
         )
 
-        with sqlite3.connect(self.service.path) as db:
+        with closing(sqlite3.connect(self.service.path)) as db, db:
             statuses = dict(db.execute(
                 "SELECT reservation_id,status FROM resource_reservations"
             ).fetchall())
@@ -816,7 +817,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
         reservation = self.reserve(task="renew-task", key="renew-key")
         self.clock.advance(1)
         observed = []
-        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+        with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
             expiry = self.service.renew_active_reservation(
                 self.session.user.user_id, self.device.device.device_id,
@@ -825,7 +826,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
                 lambda row: observed.append(row["expires_at"]) or "committed",
             )
         self.assertEqual(expiry, "committed")
-        with sqlite3.connect(self.service.path) as db:
+        with closing(sqlite3.connect(self.service.path)) as db, db:
             row = db.execute(
                 "SELECT expires_at,status FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
@@ -837,7 +838,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
     def test_fenced_renewal_rolls_back_when_dependent_transition_fails(self):
         reservation = self.reserve(task="renew-rollback", key="renew-rollback")
         with self.assertRaisesRegex(RuntimeError, "dependent_transition_failed"):
-            with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
                 jobs_db.execute("BEGIN IMMEDIATE")
                 self.service.renew_active_reservation(
                     self.session.user.user_id, self.device.device.device_id,
@@ -845,7 +846,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
                     reservation.fencing_token,
                     lambda _row: (_ for _ in ()).throw(RuntimeError("dependent_transition_failed")),
                 )
-        with sqlite3.connect(self.service.path) as db:
+        with closing(sqlite3.connect(self.service.path)) as db, db:
             row = db.execute(
                 "SELECT expires_at,status FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
@@ -855,7 +856,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
     def test_fenced_release_rolls_back_when_dependent_transition_fails(self):
         reservation = self.reserve(task="release-rollback", key="release-rollback")
         with self.assertRaisesRegex(RuntimeError, "dependent_transition_failed"):
-            with sqlite3.connect(self.pairing.database_path) as jobs_db:
+            with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
                 jobs_db.execute("BEGIN IMMEDIATE")
                 self.service.release_active_reservation(
                     self.session.user.user_id, self.device.device.device_id,
@@ -863,7 +864,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
                     reservation.fencing_token,
                     lambda _row: (_ for _ in ()).throw(RuntimeError("dependent_transition_failed")),
                 )
-        with sqlite3.connect(self.service.path) as db:
+        with closing(sqlite3.connect(self.service.path)) as db, db:
             status = db.execute(
                 "SELECT status FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
@@ -872,7 +873,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
 
     def test_fenced_release_rejects_wrong_identity_or_fencing_generation(self):
         reservation = self.reserve(task="release-fence", key="release-fence")
-        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+        with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
             with self.assertRaises(StaleReservation):
                 self.service.release_active_reservation(
@@ -881,7 +882,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
                     reservation.fencing_token,
                     lambda _row: self.fail("dependent transition must not run"),
                 )
-        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+        with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
             with self.assertRaises(StaleReservation):
                 self.service.release_active_reservation(
@@ -894,7 +895,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
     def test_fenced_release_commits_dependent_transition_and_releases_exact_lease(self):
         reservation = self.reserve(task="release-commit", key="release-commit")
         observed = []
-        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+        with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
             outcome = self.service.release_active_reservation(
                 self.session.user.user_id, self.device.device.device_id,
@@ -904,13 +905,13 @@ class AuthenticatedReservationTests(unittest.TestCase):
             )
         self.assertEqual(outcome, "job-transition-committed")
         self.assertEqual(observed[0]["reservation_id"], reservation.reservation_id)
-        with sqlite3.connect(self.service.path) as db:
+        with closing(sqlite3.connect(self.service.path)) as db, db:
             status = db.execute(
                 "SELECT status FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
             ).fetchone()[0]
         self.assertEqual(status, "released")
-        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+        with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
             with self.assertRaises(StaleReservation):
                 self.service.release_active_reservation(
@@ -922,7 +923,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
     def test_fenced_renewal_rejects_expired_lease_without_running_callback(self):
         reservation = self.reserve(task="renew-expired", key="renew-expired")
         self.clock.advance(31)
-        with sqlite3.connect(self.pairing.database_path) as jobs_db:
+        with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
             with self.assertRaises(StaleReservation):
                 self.service.renew_active_reservation(
@@ -931,7 +932,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
                     reservation.fencing_token,
                     lambda _row: self.fail("expired lease must not authorize transition"),
                 )
-        with sqlite3.connect(self.service.path) as db:
+        with closing(sqlite3.connect(self.service.path)) as db, db:
             status = db.execute(
                 "SELECT status FROM resource_reservations WHERE reservation_id=?",
                 (reservation.reservation_id,),
