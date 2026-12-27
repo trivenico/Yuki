@@ -279,3 +279,16 @@ The remaining web-host integration gap is explicit: `api/launcher.py` constructs
 Selective recovery from historical PR #1594: the deterministic routing module was already present on current `main`, so no duplicate file or broad PR merge was needed. Hardened `providers/routing_policy.py` to bound every caller-supplied task/capability/allowlist iterable (maximum 64 entries, maximum 128 characters per name), stop consuming generators at the limit, and cap task identifiers at 128 characters. Added regressions in `tests/test_provider_routing_policy.py` for unbounded generators and oversized names/tasks.
 
 The existing privacy invariants remain unchanged: only public, explicitly consented, allowlisted tasks with complete capability coverage may route to cloud; internal/confidential/restricted/unspecified data remains local; no implicit cloud fallback; HybridProvider still requires trusted host-injected audited authorization before cloud dispatch. The patch does not enable cloud routing in shipped host composition. Exact-head CI for `eaa900ca478b538fb9ebb2ca54b0a1a3beea83a3` was queued/pending at inspection; no test pass is claimed. Existing PR #1594 remains open and unmerged.
+
+
+## Historical PR #1602 quality-gate re-audit — 27 December 2026
+
+Compared PR #1602 (`35a25590fb2459d2a43cfb4897606ac32e2a4324`) with current main and inspected its exact-head workflow logs.
+
+- Its recursive/bounded `upstream_metadata` validator is already present on main in `core/skill_packs.py`; current `tests/test_skill_pack_installation.py` already exercises nested metadata preservation, structural budgets, unsafe values and Agent Skills frontmatter import. No duplicate code port was needed.
+- The PR's failed quality-gate shards report import errors for `core.postgres_migrations` and `core.proactive_awareness`. Current main contains `core/proactive_awareness.py`, while `core/postgres_migrations.py` is absent. This confirms the PR is tied to a stale/incomplete historical base rather than establishing that current main has the same proactive-awareness import defect. PostgreSQL migration support remains unverified and should only be added with an explicit supported storage contract and migrations.
+- The macOS shard also fails a sandbox workspace equality assertion because the same temporary directory is represented through `/var` versus `/private/var`. Fix by comparing canonical paths at the owning sandbox boundary and test macOS semantics; do not weaken path-containment checks.
+- The persistent skill-review boundary on main intentionally retains an untrusted registry object while blocking invocation with `persistent_approval_required`; it does not treat absence from the registry as the security boundary.
+- Exact-head #1602 CI included successful focused/platform jobs, failed quality-gate shards, and a Linux shard interrupted by runner shutdown (exit 143). No full-suite pass is claimed.
+
+Commented on PR #1602 with the exact findings and selective reconciliation recommendation. PR remains open/draft/unmerged. No branch or PR state changed.
