@@ -132,7 +132,11 @@ def build_yuki_application_runtime(
     if memory_service_factory is not None and not callable(memory_service_factory):
         raise TypeError("memory_service_factory must be callable.")
 
-    workspace = Path(workspace_value).expanduser()
+    workspace = Path(workspace_value).expanduser().resolve()
+    # Normalize once so Brain, owner identity and encrypted memory all share
+    # the same workspace even when the user's config used a relative path.
+    resolved = dict(resolved)
+    resolved["workspace"] = str(workspace)
     brain_runtime = brain_runtime_factory(resolved, workspace=workspace)
     conversation_runtime = None
     try:
