@@ -99,3 +99,25 @@ The API intentionally rejects feedback payloads that omit the epoch; clients mus
 ### Validation status
 
 The exact final source/test commit `dc3b4d2289937b12b8ae6834c6e8680f04d74129` has 17 push workflow runs visible, all queued at the time checked; combined commit status returned no status entries. The GitHub repository connector cannot execute the Python test suite locally. Therefore this implementation is committed but **not yet test-verified**; do not describe it as passing CI until completed results are inspected.
+
+
+## Shared local application runtime — implementation checkpoint (27 Dec 2026)
+
+A new mainline composition module and focused regression suite have been added directly to `main`:
+
+- `029a4be` — `core/yuki_application_runtime.py`: compose the existing `LocalBrainApplicationRuntime`, stable local owner identity, encrypted/consent-gated `OwnerMemoryService`, and persistent `ConversationApplicationRuntime` under one application owner.
+- `0ae3f0b` — `tests/test_yuki_application_runtime.py`: add coverage for shared Brain/conversation composition, provider-manager lookup on each model call, conversation-before-provider shutdown order, startup rollback and invalid step limits.
+- `b8f6212` — align lifecycle test fixtures with the current `LocalWorkerRuntime` contract.
+- `2c09a8d` — preserve the original startup exception if Brain cleanup also fails.
+
+The conversation model adapter resolves `provider_manager.current_provider()` on every turn, so an approved provider selection change is reflected on the next chat turn instead of retaining a stale provider instance. Chat's tool registry remains deny-all; durable specialist task execution remains governed by its existing approval and worker boundaries. Conversation storage closes before the Brain-owned provider/worker lifecycle.
+
+This is a new composition foundation, **not yet wired into the default terminal/desktop/API launchers or `main.py` dispatch**. That integration is deliberately staged until the new module's tests and lifecycle behavior are verified; do not claim the full application now runs through this module.
+
+### Validation status
+
+Exact latest source commit `2c09a8d7179d81d09dae63fb24eba566bfc81dcc` currently has 17 push workflow runs queued/pending and no combined status entries. Tests were not executed locally through the available GitHub connector. This code is committed but not yet test-verified. Do not call the runtime production-ready or merge dependent PRs until exact-head CI and supported-platform tests complete.
+
+### Historical branch correction
+
+The divergent `architecture/shared-yuki-application-runtime` branch is a design reference only (1,058 commits ahead / 2,083 behind at the last comparison). Its draft implementation imports `OwnerMemoryContextFactory`, which does not exist on current `main`, and passes an unsupported `trusted_builtin_instances` keyword to `ApprovedSkillRuntime`. The mainline implementation above instead uses the existing `OwnerMemoryService.context_for_owner` contract and omits optional skill composition until it is reconciled against the current constructor. Do not merge that branch or copy its optional-skill path as-is.
