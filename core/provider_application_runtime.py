@@ -93,6 +93,9 @@ def build_provider_application_runtime(
         raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
     if cloud_principal is not None and not isinstance(cloud_principal, Principal):
         raise TypeError("cloud_principal must be an authenticated Principal.")
+    configured_provider = str(config.get("provider", "openai")).strip().lower()
+    if cloud_authorization_gateway is not None and configured_provider != "hybrid":
+        raise ValueError("cloud authorization dependencies are only valid for the hybrid provider.")
 
     def provider_factory(provider_config, *, environ):
         selected = str(provider_config.get("provider", "openai")).strip().lower()
