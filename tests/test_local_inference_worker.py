@@ -289,6 +289,56 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertIsNone(persisted.result_text)
   release_renewal.set()
 
+ def test_blocked_renewal_cannot_accumulate_heartbeat_threads(self):
+  import threading
+  import time
+  from concurrent.futures import ThreadPoolExecutor
+
+  renewal_entered=threading.Event()
+  release_renewal=threading.Event()
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  original_renew=jobs.renew_job_lease
+  def blocked_renew(*args,**kwargs):
+   renewal_entered.set()
+   release_renewal.wait(5)
+   return original_renew(*args,**kwargs)
+  jobs.renew_job_lease=blocked_renew
+
+  class SlowProvider(FakeOllamaProvider):
+   def __init__(self):
+    super().__init__(); self.timeout=1
+   def generate_chat(self,**kwargs):
+    time.sleep(0.2)
+    return super().generate_chat(**kwargs)
+
+  worker=LocalInferenceWorker(
+   jobs,self.device.token,{"local/model":SlowProvider()},
+   heartbeat_interval=0.05,provider_executor=InlineProviderExecutor(),
+  )
+  self.submit()
+  try:
+   with ThreadPoolExecutor(max_workers=1) as pool:
+    first=pool.submit(worker.run_once)
+    self.assertTrue(renewal_entered.wait(1))
+    self.assertEqual(first.result(timeout=2).status,"lease_lost")
+
+   self.submit()
+   second=worker.run_once()
+   self.assertEqual(second.status,"lease_lost")
+   active=[thread for thread in threading.enumerate()
+           if thread.name=="yuki-inference-lease-heartbeat" and thread.is_alive()]
+   self.assertEqual(len(active),1)
+  finally:
+   release_renewal.set()
+  deadline=time.monotonic()+2
+  while time.monotonic()<deadline:
+   active=[thread for thread in threading.enumerate()
+           if thread.name=="yuki-inference-lease-heartbeat" and thread.is_alive()]
+   if not active:
+    break
+   time.sleep(0.01)
+  self.assertEqual(active,[])
+
  def test_run_forever_stops_after_idle_signal(self):
   jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
   worker=LocalInferenceWorker(
