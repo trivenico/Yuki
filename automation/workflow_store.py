@@ -16,7 +16,7 @@ from core.owner_erasure_fence import OwnerErasureFence
 from core.sqlite_file_security import prepare_private_sqlite_path
 import secrets
 import sqlite3
-from typing import Any
+from typing import Any, Callable
 
 
 class WorkflowStoreError(RuntimeError):
@@ -330,10 +330,13 @@ class WorkflowRunStore:
     def claim_next(
         self, *, worker_id: str, lease_seconds: int = 60,
         require_owner: bool = False,
+        approval_session_is_live: Callable[[str], bool] | None = None,
     ) -> WorkflowRun | None:
-        """Atomically claim queued work; optionally quarantine unowned legacy tasks."""
+        """Atomically claim queued work and optionally revalidate approval sessions."""
         if type(require_owner) is not bool:
             raise ValueError("require_owner must be a boolean.")
+        if approval_session_is_live is not None and not callable(approval_session_is_live):
+            raise TypeError("approval_session_is_live must be callable or None.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
@@ -350,15 +353,23 @@ class WorkflowRunStore:
                 + ("AND owner_id IS NOT NULL " if require_owner else "")
                 + "ORDER BY created_at, run_id LIMIT 100"
             ).fetchall()
-            row = next((
-                candidate for candidate in rows
-                if not self._requires_approval(json.loads(candidate["definition_json"]))
-                or (
+            def approval_is_valid(candidate):
+                if not self._requires_approval(json.loads(candidate["definition_json"])):
+                    return True
+                if not (
                     candidate["approved_by"] and candidate["approved_at"]
                     and candidate["approved_session_hash"]
                     and candidate["approval_digest"] == candidate["request_digest"]
-                )
-            ), None)
+                ):
+                    return False
+                if approval_session_is_live is None:
+                    return True
+                try:
+                    return approval_session_is_live(candidate["approved_session_hash"]) is True
+                except Exception:
+                    return False
+
+            row = next((candidate for candidate in rows if approval_is_valid(candidate)), None)
             if row is None:
                 return None
             updated = db.execute("""

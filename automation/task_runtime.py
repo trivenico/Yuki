@@ -70,6 +70,7 @@ class TaskRuntime:
         learning_service: Any | None = None,
         learning_owner_resolver: Callable[[WorkflowRun], str] | None = None,
         worker_service_actor_ids: tuple[str, ...] | frozenset[str] = (),
+        approval_session_validator: Callable[[str], bool] | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
@@ -83,6 +84,8 @@ class TaskRuntime:
             raise TypeError("learning service and trusted owner resolver must be supplied together.")
         if learning_owner_resolver is not None and not callable(learning_owner_resolver):
             raise TypeError("learning_owner_resolver must be callable.")
+        if approval_session_validator is not None and not callable(approval_session_validator):
+            raise TypeError("approval_session_validator must be callable.")
         if isinstance(worker_service_actor_ids, str) or not isinstance(
             worker_service_actor_ids, (tuple, frozenset)
         ):
@@ -94,6 +97,48 @@ class TaskRuntime:
         self.authorize = authorize
         self.learning_service = learning_service
         self.learning_owner_resolver = learning_owner_resolver
+        self.approval_session_validator = approval_session_validator
+
+    def is_approval_session_hash_live(self, session_hash: str) -> bool:
+        """Check a task approval's session digest through a host-owned auth service."""
+        if not isinstance(session_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", session_hash):
+            return False
+        if self.approval_session_validator is None:
+            return True
+        try:
+            return self.approval_session_validator(session_hash) is True
+        except Exception:
+            return False
+
+    def is_approval_session_live(self, run: WorkflowRun) -> bool:
+        """Revalidate the approval at the worker's execution boundary."""
+        if not WorkflowRunStore._requires_approval(run.definition):
+            return True
+        if not run.approved_session_hash:
+            return False
+        return self.is_approval_session_hash_live(run.approved_session_hash)
+
+    def cancel_revoked_approval(
+        self, *, task_id: str, expected_version: int, worker_id: str,
+    ) -> TaskRecord:
+        """Cancel a claimed task when its approval session is no longer live."""
+        current = self.store.get(task_id)
+        if current is None:
+            raise KeyError("task not found.")
+        if current.state != "running" or current.lease_owner != worker_id:
+            raise WorkflowTransitionError("only the current worker may cancel a revoked approval.")
+        cancelled = self.store.transition_with_event(
+            task_id, expected_version=expected_version, to_state="cancelled",
+            event_kind="task.cancelled", actor_id="system:approval-revocation",
+            event_payload={
+                "reason": "approval_session_revoked",
+                "state_version": expected_version + 1,
+                "automatic_replay": False,
+            },
+            error_code="approval_session_revoked",
+            expected_lease_owner=worker_id,
+        )
+        return self._record(cancelled)
 
     def _capture_learning_consent(self, run: WorkflowRun) -> tuple[str | None, int | None, bool]:
         """Snapshot the task owner's consent generation before committing an outcome."""

@@ -281,6 +281,20 @@ class BuiltInAuthService:
             """, (digest, now)).fetchone()
             return self._user(row) if row else None
 
+    def is_session_hash_active(self, token_hash):
+        """Revalidate a persisted approval against the live auth session by digest."""
+        if not isinstance(token_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", token_hash):
+            return False
+        now = _timestamp(_utcnow())
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT 1 FROM auth_sessions s
+                JOIN auth_users u ON u.user_id=s.user_id
+                WHERE s.token_hash=? AND s.revoked_at IS NULL
+                    AND s.expires_at>? AND u.disabled=0
+            """, (token_hash, now)).fetchone()
+        return row is not None
+
     def revoke_session(self, token):
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return False

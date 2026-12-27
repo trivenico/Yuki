@@ -520,6 +520,7 @@ class SpecialistTaskWorker:
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, lease_seconds=self.lease_seconds,
             require_owner=True,
+            approval_session_is_live=self.runtime.is_approval_session_hash_live,
         )
         if claimed is None:
             return None
@@ -539,6 +540,12 @@ class SpecialistTaskWorker:
                 actor_id=self.service_actor_id, task_id=claimed.run_id,
                 expected_version=claimed.version, worker_id=self.worker_id,
                 error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
+            )
+        # Revalidate after claim, immediately before any provider/handler side effect.
+        if not self.runtime.is_approval_session_live(claimed):
+            return self.runtime.cancel_revoked_approval(
+                task_id=claimed.run_id, expected_version=claimed.version,
+                worker_id=self.worker_id,
             )
 
         stop_heartbeat = Event()

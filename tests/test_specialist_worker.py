@@ -222,6 +222,52 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
         self.assertEqual(self.store.get(task_id).state, "queued")
 
+    def test_worker_revalidates_approval_after_claim_before_handler(self):
+        task_id = self.create_task(approval=True)
+        queued = self.store.get(task_id)
+        self.store.approve(
+            task_id, actor_id="alice", session_id="session-that-will-be-revoked",
+            expected_version=queued.version,
+        )
+        checks = {"count": 0}
+        def validator(_session_hash):
+            checks["count"] += 1
+            return checks["count"] == 1
+
+        self.runtime.approval_session_validator = validator
+        executions = []
+        result = self.worker({
+            "code-review": lambda text: executions.append(text) or "must not execute",
+        }).run_once()
+
+        self.assertGreaterEqual(checks["count"], 2)
+        self.assertEqual(executions, [])
+        self.assertEqual(result.task_id, task_id)
+        self.assertEqual(result.state, "cancelled")
+        self.assertEqual(result.error_code, "approval_session_revoked")
+        self.assertEqual(
+            self.runtime.events(actor_id="worker-service", task_id=task_id)[-1].kind,
+            "task.cancelled",
+        )
+
+    def test_worker_does_not_claim_already_revoked_approval(self):
+        task_id = self.create_task(approval=True)
+        queued = self.store.get(task_id)
+        self.store.approve(
+            task_id, actor_id="alice", session_id="already-revoked-session",
+            expected_version=queued.version,
+        )
+        self.runtime.approval_session_validator = lambda _digest: False
+        executions = []
+
+        result = self.worker({
+            "code-review": lambda text: executions.append(text) or "must not execute",
+        }).run_once()
+
+        self.assertIsNone(result)
+        self.assertEqual(executions, [])
+        self.assertEqual(self.store.get(task_id).state, "queued")
+
     def test_approved_task_can_execute(self):
         task_id = self.create_task(approval=True)
         queued = self.store.get(task_id)

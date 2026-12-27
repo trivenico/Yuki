@@ -138,6 +138,40 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertNotIn("workers:read", user.permissions)
         self.assertNotIn("workers:manage", user.permissions)
 
+    def test_session_hash_liveness_rejects_revoked_expired_and_disabled_sessions(self):
+        user = self.auth.create_account(
+            "approval.liveness", "A sufficiently long password 8!",
+        )
+        active = self.auth.authenticate(
+            "approval.liveness", "A sufficiently long password 8!",
+        )
+        active_hash = hashlib.sha256(active.token.encode("utf-8")).hexdigest()
+        self.assertTrue(self.auth.is_session_hash_active(active_hash))
+        self.assertFalse(self.auth.is_session_hash_active("not-a-digest"))
+
+        self.assertTrue(self.auth.revoke_session(active.token))
+        self.assertFalse(self.auth.is_session_hash_active(active_hash))
+
+        expiring = self.auth.authenticate(
+            "approval.liveness", "A sufficiently long password 8!",
+        )
+        expiring_hash = hashlib.sha256(expiring.token.encode("utf-8")).hexdigest()
+        with self.auth._connect() as db:
+            db.execute(
+                "UPDATE auth_sessions SET expires_at=? WHERE token_hash=?",
+                ("2000-01-01T00:00:00+00:00", expiring_hash),
+            )
+        self.assertFalse(self.auth.is_session_hash_active(expiring_hash))
+
+        disabled_session = self.auth.authenticate(
+            "approval.liveness", "A sufficiently long password 8!",
+        )
+        disabled_hash = hashlib.sha256(
+            disabled_session.token.encode("utf-8")
+        ).hexdigest()
+        self.assertTrue(self.auth.disable_user(user.user_id))
+        self.assertFalse(self.auth.is_session_hash_active(disabled_hash))
+
     def test_login_stores_only_session_hash_and_logout_revokes(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         session = self.auth.authenticate("ALICE.USER", "A sufficiently long password 3!")
