@@ -24,6 +24,10 @@ class GuardedToolRuntimeTests(unittest.TestCase):
             max_result_chars=5,
         )
 
+    def test_tool_names_exposes_an_immutable_registry_snapshot(self):
+        self.assertEqual(self.runtime.tool_names, frozenset({"echo"}))
+        self.assertIsInstance(self.runtime.tool_names, frozenset)
+
     def test_registered_tool_runs_and_audits_metadata(self):
         self.assertEqual(self.runtime.invoke("echo", "hello"), "hello")
         self.assertEqual(self.calls, ["hello"])
