@@ -237,3 +237,13 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - This is a UX safeguard, not a new no-provider runtime mode. A true unconfigured-provider state remains future work if Yuki needs to support installations with no selected adapter.
 - Main commit: `303681bcffedfbfa57d95c76c04823f2c5318294`.
 - CI polling correction: the preceding release-doc commit initially returned no workflows, but a later poll found 17 exact-commit workflows (14 queued, 3 pending). No completed result was available at that poll; do not claim a pass.
+
+
+## Mainline verification checkpoint — 27 December 2026, 10:51 UTC
+
+- Current default branch head at review start: `bb9fbe7e0af74362f728126d065aeb66c627dc4a` (`docs(release): clarify provider deferral semantics`). The prior onboarding implementation commit `72c259788fa5cd2926ea0c550a201881137577a4` is seven commits behind this head; the onboarding and provider setup changes remain present in current `ui/desktop/launch.py`.
+- Current Qt onboarding code provides five review/setup pages plus a separately gated first-conversation completion. It preserves incomplete progress across restarts, saves non-secret provider preferences through the private configuration writer, and does not claim a live provider connection. Issue #347 remains open for live provider validation, credential-manager UX, skill-permission review, packaged Windows/Linux first-run E2E, signing and upgrade/rollback acceptance.
+- The latest push-triggered workflow lookup for this main head returned 17 workflows: 15 queued and 2 pending at the time of inspection; no completed result was available. Combined commit status returned no status entries. This is not a CI pass and no local test execution is claimed.
+- Rechecked issue #9 against current main: its three original symptoms are stale in the present source (the approval coordinator test imports the current modules, the device scanner is constructed without a workspace argument, and provider validation precedes Ollama construction). Keep the issue open until current-main full-suite CI and runtime acceptance pass.
+- Rechecked the intelligence/ASI branch PR #1593: the model-independent status and unscored benchmark catalog already exist on main. The status reports no AGI/ASI claim; resource profiling remains unknown unless a trusted profiler is injected. The historical PR imports a resource-profile module absent from current main and is not safe to merge wholesale.
+- No PR was created, merged, closed, retargeted or otherwise changed. No branch was force-pushed or deleted. Independent GitHub reads were batched concurrently; no independent agent processes were launched.
