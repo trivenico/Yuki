@@ -133,7 +133,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
 
     def test_application_runtime_forwards_only_injected_cloud_authorization_context(self):
         with tempfile.TemporaryDirectory() as directory:
-            gateway = object()
+            gateway = SimpleNamespace(require=Mock())
             principal = Principal(
                 principal_id="local-owner",
                 kind="human",
@@ -163,6 +163,30 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 self.assertEqual(observed["cloud_policy_revision"], policy_revision)
             finally:
                 runtime.close()
+
+    def test_partial_cloud_authorization_context_fails_before_brain_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = []
+            with self.assertRaisesRegex(TypeError, "gateway, principal and policy revision"):
+                build_yuki_application_runtime(
+                    {"workspace": directory},
+                    brain_runtime_factory=lambda *args, **kwargs: started.append(True),
+                    cloud_authorization_gateway=SimpleNamespace(require=Mock()),
+                )
+            self.assertEqual(started, [])
+
+    def test_untrusted_principal_shape_is_rejected_before_brain_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = []
+            with self.assertRaisesRegex(TypeError, "authenticated Principal"):
+                build_yuki_application_runtime(
+                    {"workspace": directory},
+                    brain_runtime_factory=lambda *args, **kwargs: started.append(True),
+                    cloud_authorization_gateway=SimpleNamespace(require=Mock()),
+                    cloud_principal={"principal_id": "owner-from-config"},
+                    cloud_policy_revision="policy-v1",
+                )
+            self.assertEqual(started, [])
 
     def test_cloud_authorization_context_is_not_read_from_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
