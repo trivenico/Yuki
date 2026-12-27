@@ -2,7 +2,7 @@
 
 ## Current-main verification — 27 December 2026
 
-Revalidated against canonical `main` at `1fdc6bebf39532762d82c77fb127290e98568368`.
+Source-code baseline reviewed for this section: `1fdc6bebf39532762d82c77fb127290e98568368` (historical baseline; later mainline revalidation is recorded below).
 
 The production API still returns HTTP 503 `reservation_bound_admission_unavailable` for reservation-enforced job creation and retry. This is intentional: the create route returns before `InferenceJobService.create_job()`, and the retry route returns before `retry_job()`. `tests/test_inference_api.py` explicitly asserts these behaviors.
 
