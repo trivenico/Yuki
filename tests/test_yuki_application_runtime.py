@@ -210,14 +210,7 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 memory_service_factory=lambda config, owner_id: memory,
             )
             try:
-                self.assertEqual(
-                    observed,
-                    {
-                        "cloud_authorization_gateway": None,
-                        "cloud_principal": None,
-                        "cloud_policy_revision": None,
-                    },
-                )
+                self.assertEqual(observed, {})
             finally:
                 runtime.close()
 
