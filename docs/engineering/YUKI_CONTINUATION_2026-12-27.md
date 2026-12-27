@@ -83,3 +83,18 @@ A narrower security/reliability gap remains in the feedback path:
 **Safe next patch:** expose the current epoch in the authenticated consent response (additive field); require the feedback client to send the epoch it observed when the feedback event was created; add `expected_consent_epoch` to `record_user_feedback()` and compare it under the same per-owner lifecycle lock before writing. Decide compatibility explicitly (prefer rejecting feedback without an epoch after a versioned transition rather than silently accepting stale clients). Add tests for stale epoch rejection after revoke/re-enable, current epoch acceptance, same-epoch idempotent replay, cross-owner isolation, and concurrent revocation. Keep event IDs content-free and never add conversation text to the ledger.
 
 This is a code-review finding only. No source implementation or test execution is claimed in this follow-up.
+
+
+## Implementation update — feedback consent-epoch enforcement
+
+On 2026-12-27, the consent-epoch replay hardening was implemented directly on canonical `main` in three commits:
+
+- `436e7d2` — `learning/service.py`: require a non-negative integer `expected_consent_epoch` for explicit feedback; compare it to the current consent generation while holding the existing per-owner lifecycle lock; refuse writes when consent is disabled or the generation differs.
+- `f87483b` — `api/learning.py`: include the epoch in authenticated consent GET/PUT responses, require it in feedback payloads, validate its exact integer type, and return HTTP 409 `stale_learning_consent_epoch` for stale submissions (403 remains the no-consent response).
+- `341eebe` — `tests/test_learning_api.py`: update feedback requests to carry the observed epoch and add a revoke/re-enable stale-event regression test, while retaining idempotent replay coverage.
+
+The API intentionally rejects feedback payloads that omit the epoch; clients must fetch the authenticated consent state and attach that generation to the feedback event. Task outcomes and preferences retain their existing contracts. No transcript, prompt or response content is added to the learning ledger.
+
+### Validation status
+
+The exact final source/test commit `341eebed471c8908f9f13957aa388a7a520ac206` has 17 push workflow runs visible, all queued at the time checked; combined commit status returned no status entries. The GitHub repository connector cannot execute the Python test suite locally. Therefore this implementation is committed but **not yet test-verified**; do not describe it as passing CI until completed results are inspected.
