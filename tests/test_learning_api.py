@@ -243,6 +243,20 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 201)
         self.assertEqual(self.learning.summary(self.one.user)["total"], 1)
 
+    async def test_feedback_requires_observed_consent_epoch(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.one.token,
+        )
+        status, body = await self.request(
+            "/v1/learning/feedback", method="POST",
+            payload={"task_type": "writing", "rating": 5, "corrected": False},
+            token=self.one.token,
+        )
+        self.assertEqual((status, body), (400, {"error": "invalid_structured_feedback"}))
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 0)
+
     async def test_malformed_types_are_rejected_without_server_error(self):
         status, body = await self.request(
             "/v1/learning/feedback", method="POST",
