@@ -13,7 +13,7 @@ class InferenceMetricsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = InferenceMetricsStore(Path(self.tmp.name) / "metrics.sqlite3",
-            authorize=lambda actor, action: action in {"inference_metrics:write", "inference_metrics:read"})
+            authorize=lambda actor, action: action in {"inference_metrics:write", "inference_metrics:read", "inference_metrics:erase"})
     def tearDown(self):
         self.tmp.cleanup()
     def record(self, **overrides):
