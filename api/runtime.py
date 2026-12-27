@@ -109,6 +109,7 @@ def build_conversation_runtime(
     inference_jobs: InferenceJobService | None = None,
     device_agent: DeviceAgentService | None = None,
     reservation_service: DeviceResourceReservationService | None = None,
+    allow_unreserved_legacy_inference: bool = False,
     income_opportunities: SQLiteIncomeOpportunityStore | None = None,
     oauth_connections: SQLiteOAuthConnectionRegistry | None = None,
     owner_erasure_fence: OwnerErasureFence | None = None,
@@ -150,8 +151,19 @@ def build_conversation_runtime(
             raise TypeError("agent_loop must be an AgentExecutionLoop.")
         if (device_pairing is None) != (inference_jobs is None):
             raise ValueError("device_pairing and inference_jobs must be configured together")
+        if type(allow_unreserved_legacy_inference) is not bool:
+            raise TypeError("allow_unreserved_legacy_inference must be a boolean")
+        if device_pairing is None and allow_unreserved_legacy_inference:
+            raise ValueError("legacy_unreserved_mode_requires_inference_services")
         if device_pairing is not None and inference_jobs.pairing is not device_pairing:
             raise ValueError("inference_jobs must use the configured device_pairing service")
+        if device_pairing is not None and reservation_service is None:
+            if inference_jobs.reservation_service is not None:
+                raise ValueError("exact_reservation_service_required")
+            if not allow_unreserved_legacy_inference:
+                raise ValueError("reservation_service_required_for_inference_runtime")
+        elif reservation_service is not None and allow_unreserved_legacy_inference:
+            raise ValueError("legacy_unreserved_mode_cannot_use_reservation_service")
         if reservation_service is not None:
             if not isinstance(reservation_service, DeviceResourceReservationService):
                 raise TypeError("reservation_service must be a DeviceResourceReservationService")
@@ -297,6 +309,7 @@ def build_conversation_runtime(
             app = AuthenticatedInferenceAPI(
                 app, auth_service, device_pairing, inference_jobs,
                 device_agent=device_agent, reservation_service=reservation_service,
+                allow_unreserved_legacy=allow_unreserved_legacy_inference,
             )
         if income_opportunities is not None:
             app = AuthenticatedIncomeOpportunityAPI(app, auth_service, income_opportunities)
