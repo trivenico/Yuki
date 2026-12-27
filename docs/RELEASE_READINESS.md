@@ -145,3 +145,13 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - The existing launcher also does not yet present a guided provider-selection and connectivity-validation flow before the first conversation. Lazy provider construction is in place, but it is not a substitute for onboarding.
 - Next implementation must compose the UI with the existing state machine, use real readiness/provider probes, keep credentials in OS secret storage, and preserve explicit privacy/skill-permission review. Do not mark issue #347 complete until fresh-profile Windows/Linux acceptance covers the full path.
 - The integration test commit `c6fb900e031be4fd576b994a3426c644215f6361` is present on `main`. Its inspected push workflow snapshot had 16 queued runs and one pending run, with no completed conclusions; no test or CI pass is claimed.
+
+## 27 December 2026 — historical model-selection recovery review
+
+- Reviewed `feat/desktop-model-selection-current-runtime` against current `main`: the branch is 60 commits ahead and 2,877 behind. It is not a safe merge candidate.
+- Its reusable ideas include a user-facing model catalog, bounded Ollama model discovery, and a clear distinction between catalog entries and runtime-supported providers.
+- The branch's catalog duplicates the current `providers/catalog.py`, which already reports implemented status, configured model, credential presence without exposing values, privacy class, and readiness caveats. Replacing the current catalog would regress the newer provider/runtime contract.
+- Its `model_selection.py` persists YAML by read/temporary-file/replace without the repository's shared cross-process file-lock and hardened path-validation contract. Do not copy its persistence path into production.
+- Its advertised provider list includes several adapters marked unsupported by that branch's own runtime metadata. Model selection must be driven by the live provider registry/factory, not by a static catalog claim.
+- Recovery decision: retain the current runtime-backed provider catalog; implement a dedicated model-selection UI only after it can use provider-registry capability data, a bounded loopback-only Ollama probe, OS-backed secret storage, and atomic configuration updates through the existing hardened storage primitives.
+- No source behavior or provider configuration was changed by this audit. This entry is not a provider-readiness or release-acceptance result.
