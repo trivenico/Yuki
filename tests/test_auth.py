@@ -32,6 +32,29 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertIn("task:list", user.permissions)
         self.assertIn("task:read", user.permissions)
 
+    def test_task_runtime_authorizer_is_authenticated_and_read_only(self):
+        user = self.auth.create_account("normal.user", "Another secure password 4!")
+        authorize = self.auth.task_runtime_authorizer()
+
+        self.assertTrue(authorize(user.user_id, "task:list", ""))
+        self.assertTrue(authorize(user.user_id, "task:read", "task-123"))
+        self.assertFalse(authorize(user.user_id, "task:list", "task-123"))
+        self.assertFalse(authorize(user.user_id, "task:read", ""))
+        self.assertFalse(authorize(user.user_id, "task:create", ""))
+        self.assertFalse(authorize("forged-owner", "task:list", ""))
+        self.assertFalse(authorize(user.user_id, "task:read", "bad\\x00task"))
+
+        self.assertTrue(self.auth.disable_user(user.user_id))
+        self.assertFalse(authorize(user.user_id, "task:list", ""))
+        self.assertFalse(authorize(user.user_id, "task:read", "task-123"))
+
+    def test_task_runtime_authorizer_rejects_malformed_inputs(self):
+        authorize = self.auth.task_runtime_authorizer()
+        self.assertFalse(authorize(None, "task:list", ""))
+        self.assertFalse(authorize("bad\\x00actor", "task:list", ""))
+        self.assertFalse(authorize("missing-user", "task:read", "task-1"))
+        self.assertFalse(authorize("missing-user", "task:list", ""))
+
     def test_specialist_permissions_are_role_scoped(self):
         admin = self.auth.bootstrap_admin("root.user", "Correct horse battery staple 9!")
         self.assertIn("agents:read", admin.permissions)
