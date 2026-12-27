@@ -127,3 +127,68 @@ class AgentHealthStore:
                 "last_error_code": next((row["last_error_code"] for row in fresh if row["last_error_code"]), None),
             })
         return tuple(result)
+
+    def snapshot_workers(
+        self, *, stale_after_seconds: int = 90, now: datetime | None = None,
+        limit: int = 100,
+    ) -> tuple[dict, ...]:
+        """Return one bounded, redacted lifecycle observation per worker.
+
+        The newest agent heartbeat represents the worker's latest published
+        lifecycle state. Ties are deterministic. Future, malformed, and expired
+        timestamps are stale. Agent IDs and raw error codes never leave this
+        projection.
+        """
+        if type(stale_after_seconds) is not int or not 5 <= stale_after_seconds <= 3600:
+            raise ValueError("stale_after_seconds_out_of_range")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("worker_snapshot_limit_out_of_range")
+        current_time = now or datetime.now(timezone.utc)
+        if (
+            not isinstance(current_time, datetime)
+            or current_time.tzinfo is None
+            or current_time.utcoffset() is None
+        ):
+            raise ValueError("snapshot_time_must_be_timezone_aware")
+        current_time = current_time.astimezone(timezone.utc)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """
+                SELECT worker_id, status, last_seen_at
+                FROM (
+                    SELECT worker_id, status, last_seen_at, agent_id,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY worker_id
+                               ORDER BY last_seen_at DESC, agent_id ASC
+                           ) AS row_number
+                    FROM specialist_agent_heartbeats
+                )
+                WHERE row_number = 1
+                ORDER BY worker_id
+                LIMIT ?
+                """,
+                (limit + 1,),
+            ).fetchall()
+        if len(rows) > limit:
+            raise ValueError("worker_snapshot_exceeds_limit")
+        result = []
+        for row in rows:
+            status = "stale"
+            try:
+                seen = datetime.fromisoformat(row["last_seen_at"])
+                if seen.tzinfo is not None:
+                    age = current_time - seen.astimezone(timezone.utc)
+                    if timedelta(0) <= age <= timedelta(seconds=stale_after_seconds):
+                        status = {
+                            "running": "active",
+                            "degraded": "degraded",
+                            "stopped": "stopped",
+                        }[row["status"]]
+            except (TypeError, ValueError, KeyError):
+                pass
+            result.append({
+                "worker_id": row["worker_id"],
+                "status": status,
+                "last_seen_at": row["last_seen_at"],
+            })
+        return tuple(result)
