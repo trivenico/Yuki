@@ -26,10 +26,10 @@ _ROLE_PERMISSIONS = {
     # Registry and audit visibility is read-only for operators; only admins
     # can register, enable, or otherwise manage specialist agents.
     "admin": frozenset({
-        "workflow:read", "workflow:approve", "task:create", "task:list", "task:read", "users:manage",
+        "workflow:read", "workflow:approve", "task:create", "task:approve", "task:list", "task:read", "users:manage",
         "agents:read", "agents:manage", "workers:read", "workers:manage",
     }),
-    "operator": frozenset({"workflow:read", "workflow:approve", "task:create", "task:list", "task:read", "agents:read", "workers:read"}),
+    "operator": frozenset({"workflow:read", "workflow:approve", "task:create", "task:approve", "task:list", "task:read", "agents:read", "workers:read"}),
     # Task visibility is owner-scoped by TaskRuntime and the durable store;
     # these permissions never grant cross-owner inventory or worker operations.
     "user": frozenset({"workflow:read", "task:create", "task:list", "task:read"}),
