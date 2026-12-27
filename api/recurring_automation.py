@@ -58,7 +58,7 @@ def _schedule_payload(schedule):
 
 
 class AuthenticatedRecurringAutomationAPI:
-    """Expose owner-scoped recurring schedule CRUD controls behind bearer auth."""
+    """Expose owner-scoped recurring schedule controls behind bearer auth."""
 
     def __init__(self, app, auth_service: BuiltInAuthService, store: RecurringAutomationStore):
         if not callable(app):
@@ -125,8 +125,8 @@ class AuthenticatedRecurringAutomationAPI:
                         day_of_month=payload["day_of_month"],
                     )
                     definition = payload["workflow_definition"]
-                    if definition is not None and not isinstance(definition, list):
-                        return await self._respond(send, 400, {"error": "invalid_workflow_definition"})
+                    if not isinstance(definition, list) or not definition:
+                        return await self._respond(send, 400, {"error": "workflow_definition_required"})
                     schedule = await asyncio.to_thread(
                         self.store.create, owner_id=user.user_id, name=payload["name"],
                         rule=rule, workflow_definition=definition,
