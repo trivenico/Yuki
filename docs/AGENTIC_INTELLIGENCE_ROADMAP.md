@@ -163,3 +163,30 @@ The open cloud-consent work remains unmerged and must be treated as a coordinate
 **Release rule:** keep cloud export disabled wherever the trusted request-bound grant cannot be verified. Do not merge these drafts until the real conversation/agent execution path binds authenticated owner, unique persisted execution ID, classification, exact prompt digest, exact provider/model/endpoint destination, policy revision and expiry; consumes the grant once; and preserves that scope through streaming, retries, provider switching and cancellation. Audit failure must prevent dispatch. Add adversarial end-to-end tests for cross-owner/task use, prompt/destination changes, replay, retry, cancellation, streaming and audit failure. Interactive confirmation or an allowlist is not sufficient authorization.
 
 The exact `main` code commit reviewed for the preceding CI run was `27ba7d7136bb07386d6bf1e262e62f204efad22d`. The focused dependency-manifest, workflow-engine safety, execution-evidence, specialist-worker and specialist read-tool checks reported success. The full quality-gates matrix did not complete: its Python 3.12 Ubuntu full-suite job received a GitHub runner shutdown signal and was cancelled during `test_json_file_store.py`; Python 3.10 Ubuntu and Python 3.11 Ubuntu/Windows full-suite jobs were still running at the last job inspection. The Linux desktop bundle was cancelled and the Windows bundle was still running. This is an infrastructure cancellation plus incomplete matrix, not a passing full suite and not evidence that all tests are green. The subsequent documentation-only commit `688fb0710d987ccc4eb0c401ecd10877558815c9` had no push-triggered workflow runs at inspection. Re-run the full matrix on the latest `main` SHA before release.
+
+
+## Mainline capability reconciliation — 27 December 2026
+
+This is a capability program implemented through measurable product behavior, not a claim that Yuki has achieved AGI or ASI. The roadmap's target is to make advanced intelligence capabilities available in the running assistant, with evidence and explicit safety boundaries for each capability.
+
+### Confirmed foundations on canonical main
+
+- `main.py` remains the lightweight lazy dispatcher for terminal, desktop, web/API and CLI surfaces; domain implementations stay in their packages.
+- The specialist catalog contains 100 governed capability profiles. A catalog entry is not an independently running agent; activation, authorization, runtime availability and task-scoped delegation remain required.
+- Owner-scoped learning foundations include consent epochs, preference and experience stores, bounded improvement proposals, task-outcome attribution and erasure fencing. This adapts behavior through approved context and structured signals; it does not silently retrain foundation-model weights.
+- Inference jobs use reservation identity/fencing and an encrypted operation journal. Initial owner-authorized reservation admission remains blocked by the separate integration contract in `docs/INFERENCE_RESERVATION_SAGA.md`; the production API intentionally fails closed while that coordinator is absent.
+
+### Product capability acceptance criteria
+
+1. **Memory:** demonstrate owner isolation, provenance, relevance/freshness handling, consent revocation and verified deletion across every configured store and derived index.
+2. **Learning:** demonstrate explicit consent, consent-epoch race protection, feedback attribution, measurable improvement on held-out tasks and rollback of behavior policies. Weight training remains a separate opt-in release process.
+3. **Reasoning and planning:** evaluate multi-step task completion, factual calibration, tool selection, plan repair and independent postcondition verification against versioned benchmark sets.
+4. **Decision quality:** measure success, reversibility, risk, cost, latency and escalation quality; require owner approval for privileged or externally consequential actions.
+5. **Creativity and problem solving:** evaluate novelty, usefulness, constraint satisfaction and reproducibility on representative tasks rather than relying on subjective capability claims.
+6. **Speed and analysis:** measure end-to-end latency, throughput, memory and resource use before introducing CUDA/C++, Triton, JAX, Rust, Mojo/MAX or other specialized implementations. Preserve portable fallbacks and stable provider interfaces.
+7. **Specialist collaboration:** require explicit activation, least-privilege grants, bounded budgets, authenticated task identity, cancellation, durable audit and verified outputs. The number of profiles is not a measure of autonomous workforce capacity.
+8. **Self-improvement:** allow proposal generation and sandboxed evaluation only within approved scopes. Production source changes, commits, merges and deployments require separate explicit owner approval and independent verification.
+
+### Release discipline
+
+A capability is marked implemented only when its runtime path, authorization contract, persistence/recovery behavior, tests, observability and supported-platform acceptance evidence are present. Documentation, profiles, mock adapters and roadmap entries alone do not satisfy this gate. AGI/ASI remain aspirations; Yuki's shipped capabilities must be described by the specific measured behaviors that pass these criteria.
