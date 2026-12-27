@@ -572,18 +572,20 @@ class SpecialistWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             handlers["research"]("x" * 2_001)
 
-    def test_hybrid_specialists_fail_closed_for_cloud_and_keep_local_roles(self):
+    def test_hybrid_specialist_handlers_keep_legacy_role_dispatch_local_only(self):
         from providers.hybrid import HybridProvider
         local = FakeProvider(output="local result")
         cloud = FakeProvider(output="cloud result")
         hybrid = HybridProvider(local, cloud, cloud_tasks=("research",))
         handlers = build_provider_specialist_handlers(hybrid)
 
-        with self.assertRaisesRegex(RuntimeError, "task-bound owner consent"):
-            handlers["research"]("Research this")
+        # The legacy generate_for compatibility API is deliberately local-only.
+        # Classified cloud dispatch must use generate_classified() with an
+        # authenticated principal and task-bound consent, never this handler.
+        self.assertEqual(handlers["research"]("Research this"), "local result")
         self.assertEqual(cloud.prompts, [])
         self.assertEqual(handlers["coding"]("Review this"), "local result")
-        self.assertEqual(len(local.prompts), 1)
+        self.assertEqual(len(local.prompts), 2)
 
     def test_provider_unavailable_fails_closed(self):
         handlers = build_provider_specialist_handlers(FakeProvider(available=False))
