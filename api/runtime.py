@@ -8,6 +8,7 @@ from api.conversations import YukiConversationAPI
 from api.agents import AuthenticatedAgentRegistryAPI
 from api.income import AuthenticatedIncomeOpportunityAPI
 from api.inference import AuthenticatedInferenceAPI
+from api.inference_metrics import AuthenticatedInferenceMetricsAPI
 from api.learning import AuthenticatedLearningAPI
 from api.memory import AuthenticatedMemoryAPI
 from api.proactive_preferences import AuthenticatedProactivePreferencesAPI
@@ -47,6 +48,7 @@ from core.owner_erasure_fence import OwnerErasureFence
 from core.oauth_provider_registry import PreparedOAuthProviderRegistry
 from core.mcp_runtime import MCPRuntimeService
 from evaluation.service import EvaluationService
+from evaluation.inference_metrics import InferenceMetricsStore
 from core.resource_lifecycle import ResourceLifecycle
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from core.proactive_preferences import ProactiveNotificationPreferences
@@ -125,6 +127,7 @@ def build_conversation_runtime(
     prepared_oauth_provider_registry: PreparedOAuthProviderRegistry | None = None,
     mcp_runtime: MCPRuntimeService | None = None,
     evaluation_service: EvaluationService | None = None,
+    inference_metrics_store: InferenceMetricsStore | None = None,
     agent_coordinator: SpecialistAgentCoordinator | None = None,
     agent_manifest_store: AgentManifestStore | None = None,
     agent_health_store: Any | None = None,
@@ -234,6 +237,8 @@ def build_conversation_runtime(
             raise TypeError("mcp_runtime must be an MCPRuntimeService")
         if evaluation_service is not None and not isinstance(evaluation_service, EvaluationService):
             raise TypeError("evaluation_service must be an EvaluationService")
+        if inference_metrics_store is not None and not isinstance(inference_metrics_store, InferenceMetricsStore):
+            raise TypeError("inference_metrics_store must be an InferenceMetricsStore")
         if agent_coordinator is not None and not isinstance(agent_coordinator, SpecialistAgentCoordinator):
             raise TypeError("agent_coordinator must be a SpecialistAgentCoordinator")
         if agent_manifest_store is not None and not isinstance(agent_manifest_store, AgentManifestStore):
@@ -362,6 +367,8 @@ def build_conversation_runtime(
             app = AuthenticatedWorkerFleetAPI(
                 app, auth_service, worker_fleet, worker_fleet_audit_store,
             )
+        if inference_metrics_store is not None:
+            app = AuthenticatedInferenceMetricsAPI(app, auth_service, inference_metrics_store)
         if (agent_coordinator is not None or agent_manifest_store is not None
                 or agent_activation_registry is not None):
             app = AuthenticatedAgentRegistryAPI(

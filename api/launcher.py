@@ -21,6 +21,7 @@ from core.device_pairing import DevicePairingService
 from core.device_agent import DeviceAgentService
 from core.device_resource_reservations import DeviceResourceReservationService
 from core.income_opportunities import SQLiteIncomeOpportunityStore
+from evaluation.inference_metrics import InferenceMetricsStore
 from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.resource_lifecycle import ResourceLifecycle
@@ -132,6 +133,12 @@ def create_app():
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
+        inference_metrics_store = InferenceMetricsStore(
+            profile_root / "inference-metrics.sqlite3",
+            authorize=lambda owner_id, action: (
+                action == "inference_metrics:read" and auth.is_active_user(owner_id)
+            ),
+        )
         # Conversation, memory and learning share one durable owner tombstone ledger.
         owner_erasure_fence = OwnerErasureFence(workspace / "owner-erasure.sqlite3")
         recurring_store = RecurringAutomationStore(
@@ -218,6 +225,7 @@ def create_app():
             device_pairing=device_pairing, inference_jobs=inference_jobs,
             device_agent=device_agent, reservation_service=resource_reservations,
             income_opportunities=income_opportunities,
+            inference_metrics_store=inference_metrics_store,
             learning_service=learning_service,
             proactive_preferences=proactive_preferences,
             recurring_store=recurring_store,

@@ -638,3 +638,20 @@ class ConversationRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_runtime_mounts_owner_scoped_inference_metrics_api(self):
+        from api.inference_metrics import AuthenticatedInferenceMetricsAPI
+        from evaluation.inference_metrics import InferenceMetricsStore
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            auth = BuiltInAuthService(str(root / "auth.sqlite"), password_iterations=100_000)
+            metrics = InferenceMetricsStore(root / "metrics.sqlite3",
+                authorize=lambda owner, action: auth.is_active_user(owner) and action == "inference_metrics:read")
+            runtime = build_conversation_runtime(
+                {"storage_backend": "sqlite", "workspace": directory},
+                auth_service=auth, agent_loop=_loop(), inference_metrics_store=metrics,
+            )
+            self.assertIsInstance(runtime.app, AuthenticatedInferenceMetricsAPI)
+            self.assertIs(runtime.app.store, metrics)
+            runtime.close()
