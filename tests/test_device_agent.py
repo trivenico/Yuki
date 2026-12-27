@@ -175,6 +175,30 @@ class DeviceAgentServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
             self.heartbeat(capabilities={"cpu_cores": 1, "cpu_millicores": 999})
 
+    def test_effective_cpu_cannot_exceed_physical_host_millicores(self):
+        with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
+            self.heartbeat(capabilities={
+                "host_cpu_cores": 2, "host_cpu_millicores": 2000,
+                "effective_cpu_cores": 2, "effective_cpu_millicores": 2500,
+                "cpu_cores": 2, "cpu_millicores": 2500,
+            })
+
+    def test_effective_cpu_uses_host_core_fallback_when_millicores_absent(self):
+        with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
+            self.heartbeat(capabilities={
+                "host_cpu_cores": 2,
+                "effective_cpu_cores": 2, "effective_cpu_millicores": 2500,
+                "cpu_cores": 2, "cpu_millicores": 2500,
+            })
+
+    def test_fractional_effective_cpu_within_host_bound_is_accepted(self):
+        result = self.heartbeat(capabilities={
+            "host_cpu_cores": 8, "host_cpu_millicores": 8000,
+            "effective_cpu_cores": 1, "effective_cpu_millicores": 1500,
+            "cpu_cores": 1, "cpu_millicores": 1500,
+        })
+        self.assertEqual(result.capabilities["effective_cpu_millicores"], 1500)
+
     def test_gpu_metadata_is_bounded(self):
         with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
             self.heartbeat(capabilities={"gpus": [{} for _ in range(9)]})
