@@ -636,10 +636,6 @@ class ConversationRuntimeTests(unittest.TestCase):
                 )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_runtime_mounts_owner_scoped_inference_metrics_api(self):
         from api.inference_metrics import AuthenticatedInferenceMetricsAPI
         from evaluation.inference_metrics import InferenceMetricsStore
@@ -655,3 +651,7 @@ if __name__ == "__main__":
             self.assertIsInstance(runtime.app, AuthenticatedInferenceMetricsAPI)
             self.assertIs(runtime.app.store, metrics)
             runtime.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -23,7 +23,7 @@ class AuthenticatedInferenceMetricsAPITests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.store = InferenceMetricsStore(Path(self.temp.name) / "metrics.sqlite3",
-            authorize=lambda owner, action: owner == "owner-a" and action == "inference_metrics:read")
+            authorize=lambda owner, action: owner == "owner-a" and action in {"inference_metrics:read", "inference_metrics:write"})
         self.store.record(actor_id="owner-a", task_id="task-a", model_id="model-a",
             model_digest=DIGEST, runtime_name="runtime", runtime_version="1",
             hardware_profile="cpu-8core", outcome="succeeded", generated_tokens=100,
