@@ -51,6 +51,19 @@ class KnowledgeIndexerTests(unittest.TestCase):
             self.indexer.index_file(link, workspace=self.root)
         self.assertEqual(self.memory.entries, [])
 
+    def test_rejects_hard_linked_workspace_source(self):
+        import os
+        source = self.root / "outside-target.txt"
+        source.write_text("private content", encoding="utf-8")
+        alias = self.root / "inside-workspace.txt"
+        try:
+            os.link(source, alias)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links are unavailable")
+        with self.assertRaisesRegex(ValueError, "must not be hard-linked"):
+            self.indexer.index_file(alias, workspace=self.root)
+        self.assertEqual(self.memory.entries, [])
+
     def test_rejects_files_outside_workspace(self):
         outside = self.root.parent / (self.root.name + "-outside.txt")
         outside.write_text("outside", encoding="utf-8")
