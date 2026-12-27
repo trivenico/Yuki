@@ -71,6 +71,7 @@ class TaskRuntime:
         learning_owner_resolver: Callable[[WorkflowRun], str] | None = None,
         worker_service_actor_ids: tuple[str, ...] | frozenset[str] = (),
         approval_session_validator: Callable[[str], bool] | None = None,
+        approval_execution_authorizer: Callable[[str, str, str, str], bool] | None = None,
     ):
         if not isinstance(store, WorkflowRunStore):
             raise TypeError("store must be a WorkflowRunStore.")
@@ -86,6 +87,8 @@ class TaskRuntime:
             raise TypeError("learning_owner_resolver must be callable.")
         if approval_session_validator is not None and not callable(approval_session_validator):
             raise TypeError("approval_session_validator must be callable.")
+        if approval_execution_authorizer is not None and not callable(approval_execution_authorizer):
+            raise TypeError("approval_execution_authorizer must be callable.")
         if isinstance(worker_service_actor_ids, str) or not isinstance(
             worker_service_actor_ids, (tuple, frozenset)
         ):
@@ -98,13 +101,14 @@ class TaskRuntime:
         self.learning_service = learning_service
         self.learning_owner_resolver = learning_owner_resolver
         self.approval_session_validator = approval_session_validator
+        self.approval_execution_authorizer = approval_execution_authorizer
 
     def is_approval_session_hash_live(self, session_hash: str) -> bool:
         """Check a task approval's session digest through a host-owned auth service."""
         if not isinstance(session_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", session_hash):
             return False
         if self.approval_session_validator is None:
-            return True
+            return False
         try:
             return self.approval_session_validator(session_hash) is True
         except Exception:
@@ -117,6 +121,25 @@ class TaskRuntime:
         if not run.approved_session_hash:
             return False
         return self.is_approval_session_hash_live(run.approved_session_hash)
+
+    def authorize_approval_execution(self, run: WorkflowRun) -> bool:
+        """Obtain the host's atomic approval-execution decision before side effects."""
+        if not WorkflowRunStore._requires_approval(run.definition):
+            return True
+        if (
+            not run.approved_session_hash or not run.approved_by
+            or not run.owner_id or run.approved_by != run.owner_id
+            or not run.approval_digest
+            or self.approval_execution_authorizer is None
+        ):
+            return False
+        try:
+            return self.approval_execution_authorizer(
+                run.approved_session_hash, run.owner_id,
+                run.run_id, run.approval_digest,
+            ) is True
+        except Exception:
+            return False
 
     def cancel_revoked_approval(
         self, *, task_id: str, expected_version: int, worker_id: str,

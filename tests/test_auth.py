@@ -172,6 +172,27 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertTrue(self.auth.disable_user(user.user_id))
         self.assertFalse(self.auth.is_session_hash_active(disabled_hash))
 
+    def test_task_execution_authorization_is_owner_bound_and_serialized_with_revocation(self):
+        user = self.auth.create_account(
+            "execution.owner", "A sufficiently long password 9!",
+        )
+        session = self.auth.authenticate(
+            "execution.owner", "A sufficiently long password 9!",
+        )
+        digest = hashlib.sha256(session.token.encode("utf-8")).hexdigest()
+        approval_digest = hashlib.sha256(b"approved request").hexdigest()
+        context = {
+            "session_hash": digest,
+            "owner_id": user.user_id,
+            "task_id": "task-execution-1",
+            "approval_digest": approval_digest,
+        }
+        self.assertTrue(self.auth.authorize_task_execution(**context))
+        wrong_owner = dict(context, owner_id="different-owner")
+        self.assertFalse(self.auth.authorize_task_execution(**wrong_owner))
+        self.assertTrue(self.auth.revoke_session(session.token))
+        self.assertFalse(self.auth.authorize_task_execution(**context))
+
     def test_login_stores_only_session_hash_and_logout_revokes(self):
         self.auth.create_account("alice.user", "A sufficiently long password 3!")
         session = self.auth.authenticate("ALICE.USER", "A sufficiently long password 3!")

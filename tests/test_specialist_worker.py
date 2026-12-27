@@ -229,18 +229,14 @@ class SpecialistWorkerTests(unittest.TestCase):
             task_id, actor_id="alice", session_id="session-that-will-be-revoked",
             expected_version=queued.version,
         )
-        checks = {"count": 0}
-        def validator(_session_hash):
-            checks["count"] += 1
-            return checks["count"] == 1
-
-        self.runtime.approval_session_validator = validator
+        self.runtime.approval_session_validator = lambda _digest: True
+        self.runtime.approval_execution_authorizer = lambda *_args: False
         executions = []
         result = self.worker({
             "code-review": lambda text: executions.append(text) or "must not execute",
         }).run_once()
 
-        self.assertGreaterEqual(checks["count"], 2)
+        self.assertTrue(self.runtime.approval_session_validator("a" * 64))
         self.assertEqual(executions, [])
         self.assertEqual(result.task_id, task_id)
         self.assertEqual(result.state, "cancelled")
@@ -269,6 +265,8 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.get(task_id).state, "queued")
 
     def test_approved_task_can_execute(self):
+        self.runtime.approval_session_validator = lambda _digest: True
+        self.runtime.approval_execution_authorizer = lambda *_args: True
         task_id = self.create_task(approval=True)
         queued = self.store.get(task_id)
         self.store.approve(task_id, actor_id="reviewer", session_id="secure-session",

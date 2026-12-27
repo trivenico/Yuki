@@ -7,6 +7,8 @@ should receive the operator controls.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import hmac
 from pathlib import Path
 from secrets import token_urlsafe
 
@@ -156,6 +158,21 @@ def build_local_worker_runtime(
     learning_service = OwnerLearningService(
         root / "learning", erasure_fence=erasure_fence,
     )
+    approval_session_hash = hashlib.sha256(
+        resolved_approval_session_id.encode("utf-8")
+    ).hexdigest()
+
+    def local_approval_session_is_live(candidate_hash: str) -> bool:
+        return (
+            isinstance(candidate_hash, str)
+            and hmac.compare_digest(candidate_hash, approval_session_hash)
+        )
+
+    def authorize_local_task_execution(
+        candidate_hash: str, task_owner: str, _task_id: str, _approval_digest: str,
+    ) -> bool:
+        return task_owner == owner_actor_id and local_approval_session_is_live(candidate_hash)
+
     runtime = TaskRuntime(
         WorkflowRunStore(database_path),
         authorize=authorize,
@@ -163,6 +180,8 @@ def build_local_worker_runtime(
         agent_health_store=agent_health_store,
         learning_owner_resolver=lambda _run: owner_actor_id,
         worker_service_actor_ids=(WORKER_SERVICE_ACTOR,),
+        approval_session_validator=local_approval_session_is_live,
+        approval_execution_authorizer=authorize_local_task_execution,
     )
     role_names = ("research", "coding", "testing", "reporting")
     base_agents = [

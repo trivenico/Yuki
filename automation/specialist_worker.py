@@ -542,7 +542,7 @@ class SpecialistTaskWorker:
                 error_code=("agent_activation_required" if self.activation_registry is not None else "unknown_specialist"),
             )
         # Revalidate after claim, immediately before any provider/handler side effect.
-        if not self.runtime.is_approval_session_live(claimed):
+        if not self.runtime.authorize_approval_execution(claimed):
             return self.runtime.cancel_revoked_approval(
                 task_id=claimed.run_id, expected_version=claimed.version,
                 worker_id=self.worker_id,

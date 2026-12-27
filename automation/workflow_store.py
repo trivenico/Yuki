@@ -87,6 +87,7 @@ class WorkflowRun:
     approved_by: str | None
     approved_at: str | None
     approved_session_hash: str | None
+    approval_digest: str | None
     owner_id: str | None = None
 
 
@@ -229,6 +230,7 @@ class WorkflowRunStore:
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             approved_session_hash=row["approved_session_hash"],
+            approval_digest=row["approval_digest"],
             owner_id=row["owner_id"] if "owner_id" in row.keys() else None,
         )
 

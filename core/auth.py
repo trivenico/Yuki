@@ -295,6 +295,36 @@ class BuiltInAuthService:
             """, (token_hash, now)).fetchone()
         return row is not None
 
+    def authorize_task_execution(
+        self, *, session_hash, owner_id, task_id, approval_digest,
+    ):
+        """Linearize a task's approval check against session revocation.
+
+        BEGIN IMMEDIATE serializes this decision with revoke_session and
+        disable_user. If this check commits first, the task was authorized
+        before revocation; if revocation commits first, execution is denied.
+        """
+        if not isinstance(session_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", session_hash):
+            return False
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 200 or "\x00" in owner_id):
+            return False
+        if (not isinstance(task_id, str) or not task_id.strip()
+                or len(task_id) > 200 or "\x00" in task_id):
+            return False
+        if not isinstance(approval_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", approval_digest):
+            return False
+        now = _timestamp(_utcnow())
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT u.user_id FROM auth_sessions s
+                JOIN auth_users u ON u.user_id=s.user_id
+                WHERE s.token_hash=? AND s.revoked_at IS NULL
+                    AND s.expires_at>? AND u.disabled=0
+            """, (session_hash, now)).fetchone()
+            return row is not None and row["user_id"] == owner_id.strip()
+
     def revoke_session(self, token):
         if not isinstance(token, str) or not 20 <= len(token) <= 256:
             return False

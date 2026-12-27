@@ -146,6 +146,7 @@ def create_app():
         task_runtime = TaskRuntime(
             task_store, authorize=auth.task_runtime_authorizer(),
             approval_session_validator=auth.is_session_hash_active,
+            approval_execution_authorizer=auth.authorize_task_execution,
         )
         # Auth commits revocations to its own durable outbox before dispatch.
         # The task-side operation is idempotent; startup retries anything left
