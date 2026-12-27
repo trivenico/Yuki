@@ -15,6 +15,8 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
         self.auth = BuiltInAuthService(str(root / "auth.sqlite3"), password_iterations=100_000)
+        self.admin = self.auth.bootstrap_admin("owner.admin", "correct horse battery staple")
+        self.admin_session = self.auth.authenticate("owner.admin", "correct horse battery staple")
         self.user_a = self.auth.create_account("owner.alpha", "correct horse battery staple")
         self.user_b = self.auth.create_account("owner.bravo", "correct horse battery staple")
         self.session_a = self.auth.authenticate("owner.alpha", "correct horse battery staple")
@@ -173,6 +175,60 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
             body=body, extra_headers=headers,
         )
         self.assertEqual((status, response["error"]), (400, "invalid_task_definition"))
+
+    def test_task_approval_requires_privileged_owner_and_exact_version(self):
+        task = self.store.create(
+            idempotency_key="admin-approval-task",
+            workflow_name="Approval-gated admin task",
+            definition=[{"name": "inspect", "action": "emit", "argument": "x"}],
+            owner_id=self.admin.user_id,
+        )
+        body = json.dumps({"expected_version": task.version}).encode("utf-8")
+        headers = [(b"content-type", b"application/json")]
+        status, denied = self.request(
+            "/v1/tasks/" + self.task_a.run_id + "/approve",
+            self.session_a.token, method="POST", body=body,
+            extra_headers=headers,
+        )
+        self.assertEqual((status, denied["error"]), (403, "task_access_denied"))
+        status, approved = self.request(
+            "/v1/tasks/" + task.run_id + "/approve",
+            self.admin_session.token, method="POST", body=body,
+            extra_headers=headers,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(approved["approved_by"], self.admin.user_id)
+        self.assertEqual(approved["state"], "queued")
+        self.assertEqual(approved["approval_digest"], task.request_digest)
+        self.assertEqual(
+            approved["approved_session_hash"],
+            __import__("hashlib").sha256(self.admin_session.token.encode()).hexdigest(),
+        )
+        status, stale = self.request(
+            "/v1/tasks/" + task.run_id + "/approve",
+            self.admin_session.token, method="POST", body=body,
+            extra_headers=headers,
+        )
+        self.assertEqual((status, stale["error"]), (409, "task_version_conflict"))
+
+    def test_task_approval_rejects_boolean_and_extra_fields(self):
+        task = self.store.create(
+            idempotency_key="admin-approval-invalid",
+            workflow_name="Approval task",
+            definition=[{"name": "inspect"}],
+            owner_id=self.admin.user_id,
+        )
+        headers = [(b"content-type", b"application/json")]
+        for payload in (
+            {"expected_version": True},
+            {"expected_version": task.version, "actor_id": self.user_a.user_id},
+        ):
+            status, response = self.request(
+                "/v1/tasks/" + task.run_id + "/approve",
+                self.admin_session.token, method="POST",
+                body=json.dumps(payload).encode(), extra_headers=headers,
+            )
+            self.assertEqual((status, response["error"]), (400, "invalid_approval_request"))
 
     def test_task_route_length_is_bounded(self):
         status, body = self.request(
