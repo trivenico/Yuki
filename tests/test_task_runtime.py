@@ -5,6 +5,7 @@ from pathlib import Path
 
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowConflict, WorkflowRunStore, WorkflowTransitionError
+from core.auth import BuiltInAuthService
 
 
 class TaskRuntimeTests(unittest.TestCase):
@@ -200,6 +201,28 @@ class TaskRuntimeTests(unittest.TestCase):
             self.runtime.recent_events(actor_id="supervisor", task_id=task.task_id)
         with self.assertRaises(ValueError):
             self.runtime.recent_events(actor_id="alice", task_id=task.task_id, limit=501)
+
+    def test_session_revocation_uses_privileged_task_cancel_authorization(self):
+        auth = BuiltInAuthService(
+            str(Path(self.tmp.name) / "auth.sqlite3"), password_iterations=100_000,
+        )
+        admin = auth.bootstrap_admin("task.admin", "A sufficiently long admin password 7!")
+        session = auth.authenticate("task.admin", "A sufficiently long admin password 7!")
+        runtime = TaskRuntime(self.store, authorize=auth.task_runtime_authorizer())
+        task = runtime.enqueue(
+            actor_id=admin.user_id, idempotency_key="auth-revocation-cancel",
+            name="approval-gated", steps=[{
+                "name": "inspect", "action": "emit", "argument": "safe",
+                "requires_approval": True,
+            }],
+        )
+        runtime.approve(
+            actor_id=admin.user_id, task_id=task.task_id,
+            session_id=session.token, expected_version=task.version,
+        )
+        cancelled = runtime.revoke_session_approvals(session.token)
+        self.assertEqual([item.task_id for item in cancelled], [task.task_id])
+        self.assertEqual(self.store.get(task.task_id).state, "cancelled")
 
     def test_session_revocation_pages_beyond_first_hundred_queued_tasks(self):
         session = "revoked-session"
