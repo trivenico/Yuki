@@ -92,9 +92,10 @@ On 2026-12-27, the consent-epoch replay hardening was implemented directly on ca
 - `436e7d2` — `learning/service.py`: require a non-negative integer `expected_consent_epoch` for explicit feedback; compare it to the current consent generation while holding the existing per-owner lifecycle lock; refuse writes when consent is disabled or the generation differs.
 - `f87483b` — `api/learning.py`: include the epoch in authenticated consent GET/PUT responses, require it in feedback payloads, validate its exact integer type, and return HTTP 409 `stale_learning_consent_epoch` for stale submissions (403 remains the no-consent response).
 - `341eebe` — `tests/test_learning_api.py`: update feedback requests to carry the observed epoch and add a revoke/re-enable stale-event regression test, while retaining idempotent replay coverage.
+- `dc3b4d2` — `tests/test_learning_api.py`: explicitly assert that a valid feedback payload without an observed epoch is rejected without writing a signal.
 
 The API intentionally rejects feedback payloads that omit the epoch; clients must fetch the authenticated consent state and attach that generation to the feedback event. Task outcomes and preferences retain their existing contracts. No transcript, prompt or response content is added to the learning ledger.
 
 ### Validation status
 
-The exact final source/test commit `341eebed471c8908f9f13957aa388a7a520ac206` has 17 push workflow runs visible, all queued at the time checked; combined commit status returned no status entries. The GitHub repository connector cannot execute the Python test suite locally. Therefore this implementation is committed but **not yet test-verified**; do not describe it as passing CI until completed results are inspected.
+The exact final source/test commit `dc3b4d2289937b12b8ae6834c6e8680f04d74129` has 17 push workflow runs visible, all queued at the time checked; combined commit status returned no status entries. The GitHub repository connector cannot execute the Python test suite locally. Therefore this implementation is committed but **not yet test-verified**; do not describe it as passing CI until completed results are inspected.
