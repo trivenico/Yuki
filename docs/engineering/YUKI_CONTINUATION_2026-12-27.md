@@ -154,3 +154,16 @@ Validation on exact latest source commit `39d64229cc44967f2b0dc5921854130e368b08
 
 - `f911601` and `33b9b82` preserve the existing injectable Brain factory contract: trusted cloud arguments are forwarded only when the complete explicit dependency set is supplied. With no cloud authorization, no new keyword arguments are passed to existing custom factories.
 - Latest exact source/test commit is `33b9b82b6233129acdccf3e2a7409eb82d1bc565`. Its 16 push workflows are pending/queued and combined status is empty. No local test execution is available in this connector session.
+
+
+## Explicit memory-consent controls in canonical chat (27 Dec 2026)
+
+Selective recovery from the draft shared-runtime PR #1498 adds owner-scoped memory controls to the existing `python main.py chat` surface:
+
+- `4381531` — `handle_local_memory_command()` handles `/memory context status|enable|disable` using the application runtime's stable local owner identity and existing `OwnerMemoryService` consent API.
+- Enabling memory requires a second direct confirmation. Disabling revokes future context retrieval immediately while retaining saved notes. Neither command writes conversation text into memory.
+- `b930c10` — two regression tests cover owner scoping, confirmation/cancellation, disable retention messaging and rejection of unknown subcommands. The shared application runtime test module now contains ten test methods.
+
+This makes the existing consent service manageable from the canonical persistent chat without introducing a second memory store or changing default consent (still disabled unless explicitly enabled). It is not a full terminal migration: the legacy integrated terminal still uses its separate provider/Brain composition and rich skill command surface. The safe next integration must preserve those commands and reuse one provider lifecycle; replacing the legacy terminal with the reduced chat loop would be a regression.
+
+Validation: latest source/test commit `b930c10653b27f239554963b72f29f46e97d22db` has not been run locally. CI must be checked on the exact documentation commit after this record is committed. No test pass is claimed.
