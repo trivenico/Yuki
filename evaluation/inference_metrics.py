@@ -145,7 +145,8 @@ class InferenceMetricsStore:
         ttft = [x["time_to_first_token_ms"] for x in items if x["time_to_first_token_ms"] is not None]
         throughput_items = [
             x for x in items
-            if x["generated_tokens"] is not None and x["generation_duration_ms"] not in (None, 0)
+            if x["generated_tokens"] is not None and x["generated_tokens"] > 0
+            and x["generation_duration_ms"] not in (None, 0)
         ]
         total_tokens = sum(x["generated_tokens"] for x in throughput_items)
         total_duration_ms = sum(x["generation_duration_ms"] for x in throughput_items)
