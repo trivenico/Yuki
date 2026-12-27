@@ -191,6 +191,12 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
             extra_headers=headers,
         )
         self.assertEqual((status, denied["error"]), (403, "task_access_denied"))
+        status, cross_owner = self.request(
+            "/v1/tasks/" + self.task_a.run_id + "/approve",
+            self.admin_session.token, method="POST", body=body,
+            extra_headers=headers,
+        )
+        self.assertEqual((status, cross_owner["error"]), (404, "task_not_found"))
         status, approved = self.request(
             "/v1/tasks/" + task.run_id + "/approve",
             self.admin_session.token, method="POST", body=body,
