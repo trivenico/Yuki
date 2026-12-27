@@ -6,13 +6,14 @@ schedule work, send notifications, retry tasks, or authorize actions.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import sqlite3
 import secrets
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from core.sqlite_file_security import prepare_private_sqlite_path
 
 
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_.:-]{0,63}\Z")
@@ -23,13 +24,7 @@ class ProactiveAlertStore:
     """Owner-isolated alert history with atomic deduplication and cooldowns."""
 
     def __init__(self, path: str | Path):
-        raw = Path(path).expanduser()
-        if raw.is_symlink():
-            raise ValueError("proactive alert database must not be a symlink.")
-        raw.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.path = raw.parent.resolve() / raw.name
-        if self.path.exists() and (self.path.is_symlink() or not self.path.is_file()):
-            raise ValueError("proactive alert database must be a regular file.")
+        self.path = Path(prepare_private_sqlite_path(path))
         self._initialize()
 
     def _connect(self):
@@ -91,11 +86,6 @@ class ProactiveAlertStore:
                     "ALTER TABLE proactive_notification_outbox "
                     "ADD COLUMN next_attempt_at TEXT"
                 )
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
-
     @staticmethod
     def _validate_text(value, field, maximum):
         if not isinstance(value, str) or not value.strip() or len(value) > maximum:
