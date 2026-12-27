@@ -140,7 +140,8 @@ def create_app():
             profile_root / "proactive-notification-preferences.sqlite3",
         )
         # Desktop and hosted surfaces share one durable owner-scoped task journal.
-        # This hosted adapter is read-only: it never starts workers or a scheduler.
+        # The hosted API permits owner-scoped submission and explicit approval,
+        # but never starts workers or a scheduler; queued work remains inert.
         task_store = WorkflowRunStore(str(profile_root / "tasks.sqlite3"))
         task_runtime = TaskRuntime(
             task_store, authorize=auth.task_runtime_authorizer(),
