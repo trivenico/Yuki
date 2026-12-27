@@ -128,7 +128,8 @@ class LearningReconciliationSupervisorTests(unittest.TestCase):
         release.set()
         supervisor.stop(timeout_seconds=2)
         self.assertTrue(worker.closed)
-\n
+
+
     def test_lease_heartbeat_keeps_long_batch_exclusive(self):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / "leases.sqlite3")

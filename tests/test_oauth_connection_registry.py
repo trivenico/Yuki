@@ -89,7 +89,7 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
             owner_id="owner-a", provider_id="p", account_id="a", scopes=("write",)
         ).generation, 2)
 
-    def test_delete_owner_removes_only_local_metadata_for_that_owner(self)
+    def test_delete_owner_removes_only_local_metadata_for_that_owner(self):
         self.registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
         self.registry.register(owner_id="owner-a", provider_id="p", account_id="b", scopes=())
         self.registry.register(owner_id="owner-b", provider_id="p", account_id="a", scopes=())
