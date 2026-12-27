@@ -24,6 +24,7 @@ from voice.stt import FasterWhisperSTT, STTError
 from voice.tts import LocalTTS, TTSError
 from voice.wakeword import WakeWordDetector, WakeWordError
 from voice.speaker_verification import SpeakerVerifier, SpeakerVerificationError
+from providers.hybrid import HybridProvider
 from yuki_agent import YukiAgent
 from core.task_agent import ApprovedTaskAgent
 from core.yuki_application_runtime import build_yuki_application_runtime
@@ -117,6 +118,27 @@ def _respond_to_plain_text(ai, prompt: str, output_fn=print) -> None:
     output_fn("Yuki > " + ai.ask(prompt))
 
 
+def _respond_to_conversation(conversations, owner_id, conversation, prompt: str, output_fn=print) -> bool:
+    """Persist a normal terminal turn through the owner-scoped conversation service."""
+    if not isinstance(prompt, str) or not prompt.strip():
+        return False
+    try:
+        result = conversations.reply(
+            owner_id=owner_id,
+            conversation_id=conversation["conversation_id"],
+            user_text=prompt,
+            request_id=uuid.uuid4().hex,
+            expected_version=conversation["version"],
+            tools=[],
+        )
+    except Exception as exc:
+        output_fn(f"Yuki > Conversation unavailable ({type(exc).__name__}).")
+        return False
+    conversation["version"] = result["version"]
+    output_fn("Yuki > " + result["answer"])
+    return True
+
+
 def _close_owned_provider(provider, output_fn=print):
     """Close the terminal-owned provider and report whether release succeeded."""
     close = getattr(provider, "close", None)
@@ -201,6 +223,12 @@ def main():
     ) = _build_terminal_brain_components(config, workspace, agent)
     tts = None
     try:
+        # One owner-scoped persistent conversation per terminal session. The
+        # conversation service supplies persona, history and consented memory.
+        conversation = application_runtime.conversations.create(
+            owner_id=application_runtime.owner_id,
+            title="Yuki Terminal",
+        )
         memory_path = workspace / "yuki_memory.json"
         memory = MemoryStore(memory_path)
         searchable_memory = VectorMemory(memory_path)
@@ -325,7 +353,10 @@ def main():
                 if not prompt:
                     print("Yuki > Provide a prompt: /ask explain a Python decorator")
                     continue
-                print("Yuki > " + ai.ask(prompt))
+                _respond_to_conversation(
+                    application_runtime.conversations, application_runtime.owner_id,
+                    conversation, prompt,
+                )
             elif command.startswith("/ask-cloud "):
                 payload = command[len("/ask-cloud "):]
                 if "|" not in payload:
@@ -651,7 +682,10 @@ def main():
             else:
                 # Plain text is conversational input only. Tool execution remains
                 # available exclusively through explicit, separately guarded commands.
-                _respond_to_plain_text(ai, command)
+                _respond_to_conversation(
+                    application_runtime.conversations, application_runtime.owner_id,
+                    conversation, command,
+                )
     
     finally:
         _stop_terminal_voice(tts)
