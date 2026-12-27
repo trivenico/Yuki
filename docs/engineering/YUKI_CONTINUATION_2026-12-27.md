@@ -245,3 +245,26 @@ Branch names alone do not establish code quality, test status, or integration. N
 7. Only then evaluate GPU/accelerator backends. Add CUDA C++, Triton, JAX, Rust, C++, Mojo/MAX or TypeScript where measured workloads justify them; keep Python as orchestration and avoid speculative multi-language complexity.
 
 No source-code change was made in this follow-up because the repository connector cannot run the focused terminal test suite. The current source seam is well understood, but a safe implementation requires tests for dynamic provider resolution, terminal-owned resource cleanup, dashboard/Brain continuity, startup rollback and legacy command compatibility before switching the default terminal.
+
+
+## Terminal resource-shutdown fix — 27 Dec 2026
+
+### Mainline source change
+
+- `integrated_terminal.py` now closes its terminal-owned `LocalWorkerRuntime` before closing the provider borrowed by its specialist handlers.
+- Worker cleanup failure is reported with a sanitized diagnostic and does not prevent provider cleanup.
+- Broken terminal output during cleanup does not mask shutdown.
+- Existing command behavior and the legacy composition path are unchanged; this is a lifecycle correction, not yet the shared-application-runtime migration.
+
+### Regression coverage added
+
+`tests/test_integrated_terminal.py` now additionally verifies:
+- worker shutdown occurs before provider shutdown;
+- provider cleanup still occurs if worker shutdown raises;
+- cleanup remains safe if the terminal output callback itself is broken.
+
+These tests were committed but could not be executed through the GitHub connector. Exact-head CI is required before treating the fix as validated.
+
+### Remaining terminal integration
+
+This change closes a concrete resource leak in the current terminal but does not yet consolidate its provider and worker construction into `YukiApplicationRuntime`. The migration remains blocked on preserving legacy command semantics while reusing manager-backed dynamic provider adapters, persistent conversation behavior, existing skill registration/approval, and the shared worker/Brain instance. Do not claim terminal consolidation complete.
