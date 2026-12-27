@@ -1,4 +1,5 @@
 import concurrent.futures
+import multiprocessing
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,25 @@ from unittest.mock import patch
 import yuki_learning
 import yuki_tasks
 import yuki_security
+
+
+def _record_learning_outcomes_in_process(path, batch, count):
+    yuki_learning.HISTORY_FILE = Path(path)
+    for index in range(count):
+        result = yuki_learning.record_outcome(
+            f"process-task-{batch}-{index}", "completed",
+        )
+        if not result.startswith("Outcome recorded."):
+            raise AssertionError(result)
+
+
+def _record_audit_events_in_process(path, batch, count):
+    yuki_security.AUDIT_FILE = Path(path)
+    for index in range(count):
+        if not yuki_security.write_audit_event(
+            f"process-task:{batch}:{index}", "completed",
+        ):
+            raise AssertionError("audit event was not persisted")
 
 
 class LegacyJsonStoreConcurrencyTests(unittest.TestCase):
@@ -39,6 +59,82 @@ class LegacyJsonStoreConcurrencyTests(unittest.TestCase):
                 with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
                     list(pool.map(record, range(5)))
                 self.assertEqual(len(yuki_learning.load_history()), 50)
+
+    def test_learning_outcomes_are_not_lost_between_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.json"
+            context = multiprocessing.get_context("spawn")
+            workers, records_per_worker = 4, 8
+            processes = [
+                context.Process(
+                    target=_record_learning_outcomes_in_process,
+                    args=(str(path), worker, records_per_worker),
+                )
+                for worker in range(workers)
+            ]
+            try:
+                for process in processes:
+                    process.start()
+                for process in processes:
+                    process.join(timeout=45)
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=5)
+                        self.fail("learning writer process did not finish")
+                    self.assertEqual(process.exitcode, 0)
+            finally:
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=5)
+            records = yuki_learning.load_history() if path.exists() else []
+            self.assertEqual(len(records), workers * records_per_worker)
+            self.assertEqual(
+                {item["task"] for item in records},
+                {
+                    f"process-task-{worker}-{index}"
+                    for worker in range(workers)
+                    for index in range(records_per_worker)
+                },
+            )
+
+    def test_audit_events_are_not_lost_between_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "audit.json"
+            context = multiprocessing.get_context("spawn")
+            workers, records_per_worker = 4, 8
+            processes = [
+                context.Process(
+                    target=_record_audit_events_in_process,
+                    args=(str(path), worker, records_per_worker),
+                )
+                for worker in range(workers)
+            ]
+            try:
+                for process in processes:
+                    process.start()
+                for process in processes:
+                    process.join(timeout=45)
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=5)
+                        self.fail("audit writer process did not finish")
+                    self.assertEqual(process.exitcode, 0)
+            finally:
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=5)
+            events = yuki_security.load_audit_events() if path.exists() else []
+            self.assertEqual(len(events), workers * records_per_worker)
+            self.assertEqual(
+                {item["action"] for item in events},
+                {
+                    f"process-task:{worker}:{index}"
+                    for worker in range(workers)
+                    for index in range(records_per_worker)
+                },
+            )
 
     def test_security_audit_events_are_not_lost_between_concurrent_writers(self):
         with tempfile.TemporaryDirectory() as directory:
