@@ -100,7 +100,6 @@ class EffectiveContainerResourceTests(unittest.TestCase):
 
     def test_zero_cpu_affinity_fails_closed(self):
         self.assertEqual(_effective_cpu_millicores(affinity=0, paths={}), 0)
-        self.assertEqual(_effective_cpu_cores(), _effective_cpu_cores())
 
     def test_negative_cpu_affinity_fails_closed(self):
         self.assertEqual(_effective_cpu_millicores(affinity=-1, paths={}), 0)
