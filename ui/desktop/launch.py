@@ -984,7 +984,7 @@ def run() -> int:
                 ),
                 "privacy": (
                     "Your data and privacy",
-                    "Yuki stores its desktop profile under the local application data directory. "
+                    "Yuki stores its desktop profile in the local Yuki profile directory. "
                     "Conversation and workspace data follow the configured workspace and provider. "
                     "When using a cloud provider, prompts are sent to that provider under its terms. "
                     "Saved-memory context is off by default and can be enabled per session."
@@ -1024,13 +1024,14 @@ def run() -> int:
                     + type(exc).__name__ + "). Existing progress was not reset."
                 )
                 self.onboarding_continue.setEnabled(False)
+                self.pages.setCurrentIndex(0)
 
         def _record_first_conversation_onboarding(self):
             if self.onboarding is None or self.onboarding.current_step != "first_conversation":
                 return
             try:
                 self.onboarding.complete_step("first_conversation", accepted=True)
-                self.login_status.setText("Yuki setup complete. You can review providers and permissions in Settings.")
+                self.login_status.setText("Yuki setup complete. Provider configuration remains available through Yuki's supported configuration options.")
             except Exception as exc:
                 self.chat_status.setText(
                     "Conversation succeeded, but setup progress could not be saved ("
