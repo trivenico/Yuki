@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import tempfile
 import unittest
@@ -210,7 +211,7 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         self.assertEqual(persisted.approved_by, self.admin.user_id)
         self.assertEqual(
             persisted.approved_session_hash,
-            __import__("hashlib").sha256(self.admin_session.token.encode()).hexdigest(),
+            hashlib.sha256(self.admin_session.token.encode()).hexdigest(),
         )
         with self.store._connect() as db:
             row = db.execute(
