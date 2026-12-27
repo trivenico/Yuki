@@ -520,3 +520,28 @@ Re-fetched five open draft PRs to distinguish already-recovered capabilities fro
 - **#1595 — consent-gated preference learning:** still open/draft and not mergeable; 41 files and 186 commits. Main already has the owner-isolated consent, preference and experience-learning service. Verify CLI/API/worker composition and erasure semantics path by path; local preference learning must not be conflated with automatic model-weight training or account-wide erasure. No merge.
 
 **Priority decision:** the next code milestone remains the terminal shared-runtime adapter, not another application runtime. In parallel, existing mainline blockers remain pre-claim reservation admission (#576/#568), owner-wide erasure and persistence/recovery, and OS-enforced worker isolation/resource limits. The current production admission guard remains fail-closed. No PR was created, merged, closed, retargeted or edited in this audit.
+
+### Latest mainline blocker and branch-family pass — 27 December 2026
+
+**Verified repository head:** `005fa419c7e98b29d90f2834347106dbcce0bc7c`. The latest push lookup returned 17 Actions runs, all queued or pending, and no completed combined status entries. This is not a test pass.
+
+**Branch inventory sampled in parallel (search results are paginated):**
+- Terminal: `brain/terminal-memory-consent-gating`, `feat/authenticated-terminal-entrypoints`, `fix/atomic-terminal-task-audit`, `fix/atomic-worker-lease-terminal-transition`, `fix/authenticate-terminal-tool-dispatch`, `fix/initialize-terminal-planner`, `fix/integrated-terminal-plan-command`, `fix/terminal-planner-in-unified-runtime`, `runtime/terminal-provider-shutdown`, and related branches.
+- Inference: `feat/inference-job-reservation-binding-20261121`, `feat/inference-lease-renewal-after-no-replay-20261121`, `feat/inference-reservation-lease-fencing-20261121`, `feat/inference-worker-central-authorization`, `fix/inference-cancel-releases-reservation-20261121`, `fix/inference-claim-fencing`, `fix/inference-expired-lease-no-replay`, and related branches.
+- Erasure: `fix/host-owned-oauth-erasure-composition-dec19`, `integration/conversation-erasure-knowledge-dec19`, `privacy/account-erasure-contract-clean`, `privacy/oauth-local-erasure-adapters-clean`, `privacy/owner-memory-erasure-clean`.
+- The returned branch-search cursors show these are samples, not a complete branch inventory. No branch was changed.
+
+**Current blocker acceptance facts:**
+- Issue #576 explicitly keeps `POST /v1/inference/jobs` fail-closed with `503 reservation_bound_admission_unavailable`. Main has exact worker-claim/reservation fencing, cancellation release intent and revocation reconciliation, but lacks the trusted queued-job admission coordinator and cross-database crash recovery. Do not relax the guard or reuse worker-claim authorization for pre-claim reserve/bind.
+- Issue #568 confirms scheduler planning remains read-only; no atomic capacity reservation should be inferred from idle heartbeat or planned placement.
+- Issue #339 remains open for serialized local persistence and failure semantics. Existing erasure fencing and store-level deletion are not a substitute for transaction/concurrency/recovery acceptance.
+- Issue #367 remains open; supported desktop release targets are Linux and Windows only. Packaging, frozen-runtime smoke tests and release gates remain outstanding; macOS is explicitly out of scope.
+
+**Additional old-PR review:**
+- #1611 (cloud-consent authorization) is marked mergeable but remains draft. Main already has the trusted gateway/principal/policy-revision injection foundation; the branch is not a reason to merge without current provider-selection and consent-boundary tests.
+- #1545 (POSIX worker fleet) is marked mergeable but remains draft. Its own patch uses `fork` and requires a single-threaded bootstrap; it does not establish cross-platform spawn reconstruction, OS memory limits, filesystem/secret confinement or a complete sandbox. Do not treat it as production isolation.
+- #1608 (host-owned OAuth erasure composition) is not mergeable and imports `core/oauth_erasure_service.py`, which is not present on main. Its shared-fence identity checks are useful design evidence, but the dependency and end-to-end remote revocation/recovery must be implemented and tested before integration.
+
+**Terminal integration detail:** current `integrated_terminal.py` creates its own provider, `YukiAgent`, `ApprovedTaskAgent`, local worker runtime and Brain runtime. Current `core/yuki_application_runtime.py` already composes the shared provider manager, Brain, owner memory and persistent conversation runtime. The terminal also creates separate memory, indexer, recovery audit, reminders, evolution, voice, security, sandbox and firewall helpers. A correct adapter needs an explicit ownership graph for all these resources and must preserve the command loop. It is not safe to replace the terminal with `run_local_chat()`, which has a different and intentionally smaller command surface.
+
+**Decision for this pass:** no source-code change was pushed. The available GitHub connector can inspect and commit files but cannot run the Python suite or a supported-host package matrix. A new terminal ownership adapter without executable regression validation would be an unverified lifecycle refactor. The next code change must be made with runnable tests for one provider/worker construction, borrowed-resource non-closure, startup rollback, auxiliary cleanup, dashboard session binding, existing command compatibility and shutdown ordering. CI must then run on the exact commit before default-terminal cutover.
