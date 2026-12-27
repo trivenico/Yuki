@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Dispatch CLI, authenticated web/API, desktop, or guarded terminal."""
+    """Dispatch persistent chat, CLI, authenticated web/API, desktop, or terminal."""
     arguments = list(sys.argv[1:] if argv is None else argv)
 
     if arguments and arguments[0] == "chat":
