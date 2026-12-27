@@ -35,8 +35,8 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertIn("task:read", user.permissions)
 
     def test_task_runtime_authorizer_is_authenticated_and_owner_scoped(self):
-        user = self.auth.create_account("normal.user", "Another secure password 4!")
         admin = self.auth.bootstrap_admin("approval.admin", "A sufficiently long admin password 7!")
+        user = self.auth.create_account("normal.user", "Another secure password 4!")
         authorize = self.auth.task_runtime_authorizer()
 
         self.assertTrue(authorize(admin.user_id, "task:approve", "task-123"))
