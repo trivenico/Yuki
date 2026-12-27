@@ -120,6 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     brain_commands = brain.add_subparsers(dest="brain_command", required=True)
     brain_plan = brain_commands.add_parser("plan", help="Create a durable plan; does not execute tasks")
     brain_plan.add_argument("goal", help="Goal to decompose into bounded specialist tasks")
+    brain_plan.add_argument("--request-id", help="Stable idempotency key for retrying the same plan request")
     brain_status = brain_commands.add_parser("status", help="Inspect one persisted Brain plan")
     brain_status.add_argument("plan_id")
     brain_tasks = brain_commands.add_parser("tasks", help="Inspect durable specialist tasks")
@@ -960,7 +961,12 @@ def run_cli(
             config = config_loader()
             runtime = build_local_brain_application_runtime(config)
             if args.brain_command == "plan":
-                plan = runtime.brain.create_plan(args.goal)
+                if args.request_id is None:
+                    plan = runtime.brain.create_plan(args.goal)
+                else:
+                    plan = runtime.brain.create_plan(
+                        args.goal, idempotency_key=args.request_id,
+                    )
                 _write_json({
                     "plan_id": plan.plan_id,
                     "status": getattr(plan, "status", "created"),
