@@ -32,6 +32,12 @@ def make_brain_runtime(manager, events=None):
         operator_actor_id="local-operator",
         approval_session_id="approval-session",
         learning_service=object(),
+        agent_health_store=object(),
+        provider_health_store=object(),
+        activation_registry=None,
+        learning_reconciliation_worker=SimpleNamespace(close=lambda: None),
+        learning_reconciliation_supervisor=SimpleNamespace(stop=lambda **kwargs: None),
+        recurring_automation_store=object(),
     )
     provider_runtime = SimpleNamespace(
         manager=manager,
@@ -92,21 +98,8 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
 
             store = Store()
             owner_id = "local-test-owner"
-            from core.conversation_service import ConversationService
-            from core.agent_execution_loop import AgentExecutionLoop
-            from core.guarded_tool_runtime import GuardedToolRuntime
-            from core.structured_tool_protocol import StructuredToolProtocol
-
-            class Deny:
-                def authorize_tool(self, name):
-                    return False
-
-            loop = AgentExecutionLoop(
-                lambda **kwargs: {"text": "ok", "tool_calls": {"tool_calls": []}},
-                StructuredToolProtocol(GuardedToolRuntime({}, Deny())),
-            )
             conversation = ConversationApplicationRuntime(
-                conversations=ConversationService(store, loop),
+                conversations=object(),
                 store=store,
                 owner_id=owner_id,
             )
