@@ -141,6 +141,61 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertTrue(snapshots["ollama"]["available"])
             manager.close()
 
+    def test_selected_adapter_probe_failure_retains_pinned_provider_identity(self):
+        from threading import Event, Thread
+
+        entered = Event()
+        release = Event()
+        failures = []
+
+        class BlockingFailureProvider:
+            def is_available(self):
+                entered.set()
+                if not release.wait(timeout=5):
+                    raise TimeoutError("test probe timed out")
+                raise OSError("probe transport failed")
+
+            def generate(self, _prompt):
+                return "unused"
+
+        class NextProvider:
+            def is_available(self):
+                return True
+
+            def generate(self, _prompt):
+                return "next"
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ProviderRuntimeManager(
+                {"provider": "openai"},
+                SimpleNamespace(provider=BlockingFailureProvider()),
+                Path(directory) / "selection.json",
+                environ={"YUKI_OLLAMA_MODEL": "qwen3"},
+                provider_factory=lambda cfg, environ: NextProvider(),
+                catalog_factory=_catalog,
+            )
+            selected = manager.create_selected_adapter()
+
+            def probe():
+                try:
+                    selected.probe()
+                except Exception as exc:
+                    failures.append(exc)
+
+            thread = Thread(target=probe)
+            thread.start()
+            self.assertTrue(entered.wait(timeout=2))
+            manager.select("ollama")
+            release.set()
+            thread.join(timeout=2)
+
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(len(failures), 1)
+            self.assertIsInstance(failures[0], OSError)
+            self.assertEqual(selected.probed_provider_id(), "openai")
+            self.assertEqual(manager.current_selection()[0], "ollama")
+            manager.close()
+
     def test_selected_adapter_rejects_non_boolean_availability_contract(self):
         class Provider:
             def is_available(self):
