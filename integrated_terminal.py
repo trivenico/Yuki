@@ -134,6 +134,21 @@ def _close_owned_provider(provider, output_fn=print):
             # A broken output stream must not mask the original shutdown path.
             pass
 
+def _close_terminal_resources(local_workers, provider, output_fn=print):
+    """Stop borrowed specialist workers before releasing their provider."""
+    close_workers = getattr(local_workers, "close", None)
+    if callable(close_workers):
+        try:
+            close_workers()
+        except Exception:
+            try:
+                output_fn("Yuki: Specialist worker cleanup failed.")
+            except Exception:
+                # Cleanup diagnostics must not mask the terminal shutdown path.
+                pass
+    _close_owned_provider(provider, output_fn)
+
+
 def _build_terminal_brain_components(config, workspace, agent):
     """Compose terminal AI/Brain dependencies and roll back provider ownership on failure."""
     provider = create_provider(config)
@@ -615,7 +630,7 @@ def main():
                 _respond_to_plain_text(ai, command)
     
     finally:
-        _close_owned_provider(ai.provider)
+        _close_terminal_resources(local_workers, ai.provider)
 
 if __name__ == "__main__":
     main()
