@@ -348,3 +348,17 @@ For `7869f33ef1f611c88c12da2ecb84b1e1df381ab0`, the push-triggered Actions query
 ### Change and release status
 
 This checkpoint changes documentation only. It does not implement the missing inference coordinator, run tests, certify security, or make Yuki production-ready. No PR was created or merged and no branch was mutated.
+
+
+## Specialist worker isolation re-audit — 27 December 2026
+
+Current `main` remains `3f76b3aee47d527966110a8cec4c2a8d7f0d069b`. Distinguish two separate process paths:
+
+- Local inference already uses `providers/isolated_ollama.py` with a fresh spawned child for the built-in Ollama adapter, bounded IPC, parent-owned deadline/lease/cancellation checks, and terminate/kill cleanup. Issue #562 records remaining OS memory/RSS limits, fleet process quotas, entrypoint composition and cross-platform CI acceptance.
+- Specialist orchestration uses `automation/worker_process_manager.py`, whose host-injected adapter receives a nested closure over the live supervisor. This is not a portable spawn contract. Its launch descriptor and authenticated IPC protocol are not yet composed into a child bootstrap and parent-owned broker.
+
+Historical PR #1545 (`8dbab7f84b292266609a023b9377b2c5b9c659d0`) was re-reviewed. Its readiness handshake, cooperative fleet lifecycle and POSIX process tests are useful. Its adapter uses `fork`, requires a single-threaded main-thread bootstrap, is POSIX-only, and does not supply OS sandboxing, resource limits, filesystem confinement or secret isolation. The PR is stacked on an integration branch and compares 488 commits ahead / 1,996 behind current main; its aggregate branch history is not a safe merge unit. A review comment records the selective recovery recommendation.
+
+Required next design: a cross-platform allowlisted child bootstrap that reconstructs trusted dependencies from bounded non-secret descriptors, authenticates parent/child IPC, keeps task authorization and durable state parent-owned, and applies OS resource/isolation controls. Do not serialize live runtime objects or credentials into a launch descriptor. Do not enable specialist production dispatch until Windows/Linux/macOS startup, revocation, cancellation, crash recovery, resource enforcement and isolation acceptance pass.
+
+This re-audit is not a claim of production readiness and does not change runtime code.
