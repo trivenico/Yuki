@@ -156,5 +156,20 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
         }))
 
 
+    def test_contradiction_endpoint_requires_authentication_and_get_method(self):
+        status, body = asyncio.run(self._request(
+            "GET", "/v1/memory/contradictions",
+        ))
+        self.assertEqual((status, body), (401, {
+            "error": "authentication_required",
+        }))
+        status, body = asyncio.run(self._request(
+            "POST", "/v1/memory/contradictions", token=self.token_one,
+            payload={},
+        ))
+        self.assertEqual((status, body), (405, {
+            "error": "method_not_allowed",
+        }))
+
 if __name__ == "__main__":
     unittest.main()
