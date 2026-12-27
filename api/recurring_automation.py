@@ -127,6 +127,16 @@ class AuthenticatedRecurringAutomationAPI:
                     definition = payload["workflow_definition"]
                     if not isinstance(definition, list) or not definition:
                         return await self._respond(send, 400, {"error": "workflow_definition_required"})
+                    # Every recurring occurrence must return to the owner's approval
+                    # boundary; a schedule must not silently grant future execution.
+                    if any(
+                        not isinstance(step, dict)
+                        or step.get("requires_approval", True) is not True
+                        for step in definition
+                    ):
+                        return await self._respond(
+                            send, 400, {"error": "recurring_workflows_require_approval"},
+                        )
                     schedule = await asyncio.to_thread(
                         self.store.create, owner_id=user.user_id, name=payload["name"],
                         rule=rule, workflow_definition=definition,
