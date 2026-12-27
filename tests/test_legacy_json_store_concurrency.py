@@ -87,7 +87,8 @@ class LegacyJsonStoreConcurrencyTests(unittest.TestCase):
                     if process.is_alive():
                         process.terminate()
                         process.join(timeout=5)
-            records = yuki_learning.load_history() if path.exists() else []
+            with patch.object(yuki_learning, "HISTORY_FILE", path):
+                records = yuki_learning.load_history() if path.exists() else []
             self.assertEqual(len(records), workers * records_per_worker)
             self.assertEqual(
                 {item["task"] for item in records},
@@ -125,7 +126,8 @@ class LegacyJsonStoreConcurrencyTests(unittest.TestCase):
                     if process.is_alive():
                         process.terminate()
                         process.join(timeout=5)
-            events = yuki_security.load_audit_events() if path.exists() else []
+            with patch.object(yuki_security, "AUDIT_FILE", path):
+                events = yuki_security.load_audit_events() if path.exists() else []
             self.assertEqual(len(events), workers * records_per_worker)
             self.assertEqual(
                 {item["action"] for item in events},
