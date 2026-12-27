@@ -294,10 +294,16 @@ class OAuthCredentialVaultTests(unittest.TestCase):
             fenced_vault.disconnect(
                 owner_id="owner-a", provider_id="upwork", account_id="acct-1",
             )
-        self.assertEqual(
-            self.vault.get(owner_id="owner-a", provider_id="upwork", account_id="acct-1").version,
-            1,
-        )
+        # Public vault reads are intentionally blocked after tombstoning.
+        # Inspect only the non-secret generation metadata to prove the failed
+        # disconnect did not delete the encrypted credential row.
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute(
+                """SELECT version FROM oauth_credentials
+                   WHERE owner_id=? AND provider_id=? AND account_id=?""",
+                ("owner-a", "upwork", "acct-1"),
+            ).fetchone()
+        self.assertEqual(row, (1,))
 
 
 if __name__ == "__main__":
