@@ -3304,3 +3304,38 @@ The latest inspected PR #1580 workflow snapshot had 21 jobs: 10 succeeded and 11
 **Decision:** no merge, cherry-pick or source patch from #1580 in this pass. Implement a clean current-main vertical slice only after adding owner-bound worker operation APIs, provider-manager access through a trusted host adapter (not reaching through the lazy chat provider), explicit resource ownership, session/logout fencing and regression tests. Preserve one shared `WorkflowRunStore`/ `TaskRuntime`; do not create a second desktop task database. Keep `main.py` as the lazy dispatcher.
 
 No PR was created, merged, closed, retargeted or modified; no branch was deleted or force-updated. No source-code test execution is claimed.
+
+
+## Mainline capability reconciliation — desktop worker and legacy fixes — 2026-12-27
+
+### Confirmed functionality already on main
+
+- **PR #1570 — provider health failure accounting:** current `automation/specialist_worker.py` already times a failed live probe, records a negative outcome against the provider identity captured by the probe, treats telemetry persistence failure as fatal to the request, and keeps the health gate closed. This is more complete than the older PR patch. Do not port the stale patch or its mismatched test expectation.
+- **PR #1593 — intelligence status and benchmark catalog:** `intelligence/status.py` and `intelligence/benchmark_catalog.py` are present on main. The catalog covers reasoning, learning, memory, performance, decision quality, problem solving, creativity, human benefit, and robustness/oversight. It is a measurement plan, not an AGI/ASI certification. Its unassessed state is intentional.
+- **Canonical launcher:** `main.py` remains an import-safe, lazy dispatcher for terminal, desktop, web/API and CLI. Do not make it a monolithic implementation file.
+
+### PR #1580 — additional exact-main incompatibilities
+
+A direct comparison of the PR's new `automation/desktop_worker_runtime.py`, its launcher patch, and the current mainline worker/provider contracts identified further incompatibilities:
+
+1. The PR launcher calls `provider_runtime.manager`; current mainline launcher constructs `LazyDesktopProvider` as `provider` and has no `provider_runtime` object.
+2. The PR passes `owner_id_provider` into `SpecialistTaskWorker`; the current mainline constructor does not accept that keyword. This is a runtime construction failure, not merely a naming difference.
+3. The PR creates a `WorkerSupervisor` and returns it from service composition, but its proposed lifecycle still owns only the prior auth/session/provider/runtime/coordinator tuple. The worker's close/drain path and provider-handler resource ownership are therefore not fully composed into desktop shutdown.
+4. The PR adds a UI worker-cycle action and passes `worker_supervisor` to `DesktopCompanionController`; current mainline controller does not expose that constructor contract or a corresponding owner/session-fenced cycle method.
+5. The proposed runtime reuses `tasks.sqlite3` and the existing `TaskRuntime`, which is the correct direction. Preserve this; do not wire the separate `yuki_tasks.sqlite3` local-worker runtime into desktop as a second task journal.
+
+**Recovery decision:** no cherry-pick or merge of #1580. A clean implementation needs a host-owned provider-manager adapter compatible with the current lazy provider design, an explicit owner-bound worker claim contract, a controller method that revalidates the exact authenticated session before and after a bounded cycle, and lifecycle ownership that drains/closes the worker and its provider handlers. Add focused tests for expired session, logout during execution, owner isolation, provider construction failure, partial startup cleanup, worker drain timeout/retry, and shared-store identity.
+
+### Other historical PR observations
+
+- **#1578** and **#1611** report mergeable against integration branches, not canonical main; their base dependencies must be reconciled before any selective recovery.
+- **#1595** is still draft and not mergeable against its integration base. Keep consent and owner-erasure epoch checks; do not enable silent training.
+- **#1593** remains an open historical PR despite its core intelligence files already being present on main. Treat the duplicate work as already recovered, not as a reason to merge its divergent branch.
+- **#1614** is an OpenAI dependency update targeting main but currently reports non-mergeable. Do not upgrade a major provider SDK requirement without API compatibility tests and exact-head CI.
+- **#1514** private SQLite parent/WAL hardening remains an open draft and non-mergeable; review its security guarantees against current `core/sqlite_file_security.py` before recovering anything.
+
+### CI and branch inventory
+
+The push-triggered workflow query for commit `d5714c03852a3f19129d83cfe89e05d41b9aaea1` returned 17 jobs, all queued or pending at the time of inspection. No successful full-suite result is claimed. Branch discovery has inspected four pages (400 names) and returned another continuation cursor; this is a partial inventory, not an exhaustive audit.
+
+No source-code change or local test execution is claimed in this reconciliation. No PR was created, merged, closed, retargeted or modified; no branch was deleted or force-updated.
