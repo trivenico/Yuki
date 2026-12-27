@@ -532,7 +532,7 @@ class AccountErasureLedgerTests(unittest.TestCase):
                 owner_id=self.owner, request_id=self.request["request_id"],
                 stage_name=stage, worker_id="worker-a",
                 lease_token=claim["lease_token"], adapter_version="adapter-v1",
-                evidence_ref=f"audit://erasure/{stage}/verified",
+                evidence_ref=f"test-receipt:erasure:{stage}:verified",
             )
         status = self.ledger.get_request(
             owner_id=self.owner, request_id=self.request["request_id"],
@@ -546,7 +546,7 @@ class AccountErasureLedgerTests(unittest.TestCase):
             owner_id=self.owner, request_id=self.request["request_id"],
             stage_name=ERASURE_STAGES[-1], worker_id="worker-a",
             lease_token=final_claim["lease_token"], adapter_version="verify-v1",
-            evidence_ref="audit://erasure/final/verified",
+            evidence_ref="test-receipt:erasure:final:verified",
         )
         self.assertEqual(final["request_status"], "completed")
         self.assertEqual(self.ledger.get_request(
