@@ -227,13 +227,15 @@ class OwnerLearningService:
     @_erasure_fenced("write")
     def record_user_feedback(
         self, owner: Any, *, task_type: str, outcome: str, rating: int,
-        source_event_id: str | None = None,
+        expected_consent_epoch: int, source_event_id: str | None = None,
     ) -> bool:
-        """Record an explicit, content-free human rating under owner consent."""
+        """Record explicit feedback only in the consent generation observed by its author."""
         owner_id = self._owner_id(owner)
+        if type(expected_consent_epoch) is not int or expected_consent_epoch < 0:
+            raise ValueError("learning_consent_epoch_invalid")
         with file_lock(self._owner_namespace(owner_id) / ".lifecycle"):
-            local, training = self._consent_for_owner_unfenced(owner_id)
-            if not local:
+            local, training, current_epoch = self.consent_store.get_state(owner_id)
+            if not local or current_epoch != expected_consent_epoch:
                 return False
             return self.experience_store_for_owner(owner_id).record(
                 task_type=task_type, outcome=outcome,
