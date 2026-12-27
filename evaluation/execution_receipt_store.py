@@ -19,7 +19,7 @@ from typing import Any
 
 from core.sqlite_file_security import prepare_private_sqlite_path
 from core.sandbox_runtime import SandboxRuntimeError
-from evaluation.execution_receipts import VerifiedExecutionReceipt, verify_execution_receipt
+
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
@@ -286,6 +286,15 @@ class ExecutionReceiptStore:
         now_unix: int | None = None,
     ) -> StoredExecutionReceipt:
         """Verify raw signed bytes with a constructor-pinned key, then consume nonce atomically."""
+        try:
+            from evaluation.execution_receipts import (
+                VerifiedExecutionReceipt,
+                verify_execution_receipt,
+            )
+        except ImportError as exc:
+            raise SandboxRuntimeError(
+                "execution receipt signature verifier is unavailable"
+            ) from exc
         public_key = self._trusted_runner_keys.get(expected_key_id)
         if public_key is None:
             raise SandboxRuntimeError("execution receipt key identity is not operator-trusted")
