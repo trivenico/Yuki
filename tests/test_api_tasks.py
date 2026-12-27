@@ -94,5 +94,27 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         self.assertEqual((status, body["error"]), (401, "authentication_required"))
 
 
+    def test_query_parser_rejects_oversized_and_malformed_queries(self):
+        status, body = self.request(
+            "/v1/tasks", self.session_a.token, query=b"x=" + b"a" * 2048,
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_query"))
+        status, body = self.request(
+            "/v1/tasks", self.session_a.token, query=b"limit",
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+        status, body = self.request(
+            "/v1/tasks", self.session_a.token,
+            query=b"&".join([b"limit=1"] * 9),
+        )
+        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
+    def test_task_route_length_is_bounded(self):
+        status, body = self.request(
+            "/v1/tasks/" + ("a" * 513), self.session_a.token,
+        )
+        self.assertEqual((status, body["error"]), (404, "task_not_found"))
+
+
 if __name__ == "__main__":
     unittest.main()
