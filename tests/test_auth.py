@@ -33,7 +33,7 @@ class BuiltInAuthServiceTests(unittest.TestCase):
         self.assertIn("task:list", user.permissions)
         self.assertIn("task:read", user.permissions)
 
-    def test_task_runtime_authorizer_is_authenticated_and_read_only(self):
+    def test_task_runtime_authorizer_is_authenticated_and_owner_scoped(self):
         user = self.auth.create_account("normal.user", "Another secure password 4!")
         authorize = self.auth.task_runtime_authorizer()
 
