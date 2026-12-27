@@ -33,6 +33,11 @@ def create_provider(
     if isinstance(env.get("YUKI_PROVIDER_TIMEOUT_SECONDS", cfg.get("provider_timeout_seconds", 45)), bool) or not 1 <= timeout <= 120:
         raise ValueError("Provider Timeout must be between 1 and 120 seconds.")
     selected = str(cfg.get("provider", "openai")).strip().lower()
+    # Reject unsupported provider names before constructing any adapter. In
+    # particular, an invalid selection must not instantiate Ollama (which may
+    # fail first because its model is unset and obscure the actual config error).
+    if selected not in {"mock", "openai", "gemini", "ollama", "hybrid"}:
+        raise ValueError("provider must be one of: openai, ollama, gemini, hybrid (mock is test-only).")
     cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
         raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
@@ -57,8 +62,6 @@ def create_provider(
             max_prompt_chars=cfg.get("gemini_max_prompt_chars", 20000),
             max_output_chars=cfg.get("gemini_max_output_chars", 50000),
         )
-    if selected not in {"ollama", "hybrid"}:
-        raise ValueError("provider must be one of: openai, ollama, gemini, hybrid (mock is test-only).")
     local = OllamaProvider(
         base_url=str(cfg.get("ollama_base_url", "http://127.0.0.1:11434")),
         model=str(cfg.get("ollama_model", env.get("YUKI_OLLAMA_MODEL", ""))),
