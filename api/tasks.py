@@ -67,12 +67,19 @@ class AuthenticatedTaskAPI:
                     return await self._respond(send, 400, {"error": "invalid_task_definition"})
                 if not isinstance(payload["name"], str) or not isinstance(payload["steps"], list):
                     return await self._respond(send, 400, {"error": "invalid_task_definition"})
+                # User-submitted work is always approval-gated, even if the
+                # request attempts to opt out. Approval remains a separate,
+                # authenticated operation bound to the persisted definition.
+                steps = [
+                    ({**step, "requires_approval": True} if isinstance(step, dict) else step)
+                    for step in payload["steps"]
+                ]
                 record = await asyncio.to_thread(
                     self.tasks.enqueue,
                     actor_id=user.user_id,
                     idempotency_key=idempotency_key,
                     name=payload["name"],
-                    steps=payload["steps"],
+                    steps=steps,
                 )
                 return await self._respond(send, 201, asdict(record))
             query_raw = scope.get("query_string", b"")
