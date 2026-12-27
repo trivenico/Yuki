@@ -101,28 +101,34 @@ def build_operational_awareness(
             attention.append(f"Task {task_id} ({name}) is {state} and may need review.")
 
     stale_workers = 0
+    degraded_workers = 0
     for worker in worker_rows:
         worker_id = getattr(worker, "worker_id", None)
         status = getattr(worker, "status", None)
         worker_id = _bounded_label(worker_id, "worker_id", limit=200)
-        if status not in {"active", "stopping", "stopped", "stale"}:
+        if status not in {"active", "degraded", "stopping", "stopped", "stale"}:
             raise ValueError("worker summary contains an invalid status.")
         if status in {"stale", "stopped"}:
             stale_workers += 1
             attention.append(f"worker {worker_id} is {status}.")
+        elif status == "degraded":
+            degraded_workers += 1
+            attention.append(f"worker {worker_id} is degraded and may need review.")
 
     known.extend((
         f"Authorized task snapshot: {len(task_rows)} tasks; {active} running; {queued} queued; {failed} failed, interrupted, or blocked.",
-        f"Worker snapshot: {len(worker_rows)} workers; {stale_workers} stale or stopped.",
+        f"Worker snapshot: {len(worker_rows)} workers; {stale_workers} stale or stopped; {degraded_workers} degraded.",
     ))
     if expired_running:
         events.append(f"{expired_running} running task(s) have expired leases.")
     if failed:
         events.append(f"{failed} task(s) need review.")
     if stale_workers:
-        events.append(f"{stale_workers} worker(s) are not healthy.")
+        events.append(f"{stale_workers} worker(s) are stale or stopped.")
+    if degraded_workers:
+        events.append(f"{degraded_workers} worker(s) are degraded and may need review.")
     uncertainty = "low" if task_rows or worker_rows else "unknown"
-    if expired_running or stale_workers:
+    if expired_running or stale_workers or degraded_workers:
         uncertainty = "medium"
 
     return OperationalAwareness(
