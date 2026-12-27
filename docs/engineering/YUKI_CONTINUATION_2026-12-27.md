@@ -409,3 +409,17 @@ The isolated-worktree branch is aligned with the required human-supervised impro
 ### Current-main planner and capability contracts
 
 The bounded DAG planner and evidence-backed capability manifest already exist on main. The branch comparisons surfaced stricter validation opportunities, but the current main versions include protections absent from the older branch (including strict field types and tuple checks). Keep the current implementations as canonical and add only narrowly justified tests or fixes after executable validation.
+
+
+### Focused existing-PR verification — readiness redirects and provider health
+
+Fresh open-PR discovery again returned the 100-result cap, so it is not exhaustive. Targeted checks were performed in parallel for #1570, #1599, #1611, #1510, #1526 and #1608. No PR was merged, closed, retargeted or modified.
+
+- **PR #1526 (Ollama readiness redirect prevention):** its core implementation is already present on current main: `core/readiness.py` uses a `HTTPRedirectHandler` that rejects redirects and a custom opener. Current `tests/test_readiness.py` includes a local HTTP-server regression proving the redirect target is not requested. Already recovered; do not duplicate.
+- **PR #1570 (provider health failure accounting):** current `automation/specialist_worker.py` already records a failed provider outcome when the live probe fails, with bounded probe latency and fail-closed telemetry persistence. Current tests include the failed-live-probe gate. The PR is not a clean incremental source change against current main; no cherry-pick needed.
+- **PR #1611 (trusted cloud consent):** broad changes touch Brain, provider factory/hybrid routing, erasure artifact registry and specialist worker tests. Existing shared runtime has trusted cloud gateway/principal/policy injection and validation; do not merge the broad draft without a path-by-path diff and exact-head CI.
+- **PR #1510 (approved/quarantined external skills):** current main already has `core/approved_skill_runtime.py`; reconcile catalog/pack additions only against persistent review, exact built-in identity and owner approval gates. No wholesale import.
+- **PR #1599 (owner memory erasure/security bootstrap):** broad and currently non-mergeable; spans API, memory, storage, workers, audit, Postgres and many tests. Treat as an integration proposal, not a ready fix. Account-wide erasure remains unverified.
+- **PR #1608 (host-owned OAuth erasure):** currently non-mergeable; candidate composition must preserve durable remote-revocation attempt state and ambiguous-outcome recovery. No import.
+
+Two apparent fixes are already present on main, while the remaining drafts cross trust, erasure and runtime boundaries. Bulk merging would add risk rather than accelerate a reliable release.
