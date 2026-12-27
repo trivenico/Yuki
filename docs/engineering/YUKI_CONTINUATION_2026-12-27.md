@@ -282,3 +282,26 @@ A file-by-file check confirms that the principal skill-improvement governance im
 - Regression suites: `tests/test_skill_improvement_proposals.py`, `tests/test_authorized_skill_proposals.py`, `tests/test_skill_proposal_promotion_gate.py`, and `tests/test_skill_proposals_api.py`.
 
 This is selective implementation already on main, not a reason to merge the entire draft PR. The HTTP rollback route deliberately remains fail-closed until exact trusted-registry revocation is composed. The current proposal workflow is advisory and human-reviewed; it does not grant Yuki autonomous permission to modify or activate skills. These tests were inspected but not executed in this audit.
+
+
+## Legacy specialist and desktop PR reconciliation — 27 Dec 2026
+
+### PR #1580 — desktop tasks on the shared specialist runtime
+
+The draft introduces a desktop-specific worker composition over an existing `TaskRuntime`, a bounded explicit cycle, owner-derived authorization and provider-health tracking. Current main has `automation/local_worker_runtime.py`, which already composes the durable `TaskRuntime`, `WorkerSupervisor`, specialist catalog/handlers, activation registry, provider-health store, learning reconciliation and recurring-automation state. The draft's new `automation/desktop_worker_runtime.py` is not present on main. Do not add it as a second worker supervisor without reconciling the existing runtime and desktop authenticated controller. The missing behavior to verify is whether desktop action boundaries invoke the existing shared runtime, not whether another supervisor can be constructed.
+
+### PR #1581 — bounded specialist results and explicit allowlists
+
+The proposed `core/agent_results.py` and `core/agent_orchestration.py` are present on main (both fetched from the canonical branch). The allowlist and bounded-result behavior must be reconciled against current main before any further change; do not duplicate the modules or import the PR workflow/config changes blindly.
+
+### PR #1583 — approved specialist activation in hosted Brain
+
+The current main `automation/local_worker_runtime.py` already accepts an activation registry and builds the specialist coordinator/worker composition. Current `core/approved_skill_runtime.py` also enforces exact constructor-time trusted built-in identity, persistent review for imported skills, and one-shot invocation approval. PR #1583 adds hosted-specific provider-health and activation wiring; this remains a candidate for a focused authenticated-host composition review, not wholesale merge.
+
+### PR #1585 — approval-bound sandbox foundation
+
+The PR is a broad draft containing workflow, launcher, authorization and sandbox changes. Its presence and mergeability are not evidence that a production sandbox exists. Preserve the current fail-closed approval boundary; require a concrete host isolation contract, OS resource limits, filesystem/secret confinement, process lifecycle tests and cross-platform evidence before adopting execution changes.
+
+### Exact-main CI snapshot
+
+For `7088895cb8029d818cd35d6c4963366db0b6bff7`, GitHub returned 17 push-triggered runs: 15 queued and 2 pending, all with null conclusions. The combined commit-status endpoint returned no entries. This is not a completed CI pass. The repository connector cannot execute local Python tests. No source change was made in this review because the candidate desktop/hosted-runtime changes require end-to-end command, authorization and lifecycle regression tests before they can be safely integrated.
