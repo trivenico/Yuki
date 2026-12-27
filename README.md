@@ -78,7 +78,7 @@ The threat model and backend acceptance gates for running generated code are doc
 
 ## External SSD portability
 
-Yuki now has portable data/config path resolution and starter launchers for Windows and Linux/macOS. It is not yet a zero-install self-contained executable; compatible Python and optional dependencies are still needed on each host. See [External SSD setup and security checklist](docs/PORTABLE_SSD.md) and [Upstream capability audit](docs/UPSTREAM_CAPABILITY_AUDIT.md).
+Yuki now has portable data/config path resolution and starter launchers for its supported desktop targets: Windows and Linux. macOS is not a supported packaging or release target. Yuki is not yet a zero-install self-contained executable; compatible Python and optional dependencies are still needed on each supported host. See [External SSD setup and security checklist](docs/PORTABLE_SSD.md) and [Upstream capability audit](docs/UPSTREAM_CAPABILITY_AUDIT.md).
 
 ## Course and interview coaching
 
