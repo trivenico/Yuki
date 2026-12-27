@@ -235,6 +235,22 @@ class DeviceAgentService:
             and result["effective_cpu_cores"] != result["cpu_cores"]
         ):
             raise ValueError("invalid_capabilities")
+        # Effective schedulable CPU must never exceed the reported physical
+        # host inventory. Prefer exact millicores; derive a whole-core bound
+        # only for older clients that omit host_cpu_millicores.
+        host_cpu_bound = result.get("host_cpu_millicores")
+        if host_cpu_bound is None and "host_cpu_cores" in result:
+            host_cpu_bound = result["host_cpu_cores"] * 1000
+        effective_cpu = result.get(
+            "effective_cpu_millicores", result.get("cpu_millicores")
+        )
+        if effective_cpu is None and "effective_cpu_cores" in result:
+            effective_cpu = result["effective_cpu_cores"] * 1000
+        if (
+            host_cpu_bound is not None and effective_cpu is not None
+            and effective_cpu > host_cpu_bound
+        ):
+            raise ValueError("invalid_capabilities")
         gpus = value.get("gpus", [])
         if not isinstance(gpus, list) or len(gpus) > 8:
             raise ValueError("invalid_capabilities")
