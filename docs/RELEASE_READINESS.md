@@ -265,3 +265,10 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - PR #1087's older job shape and direct reserve-then-bind tests do not implement the current owner-authorized pre-claim saga, encrypted durable intent/outcome, ambiguous provider mutation recovery, or cancellation/revocation crash reconciliation. It is not safe to merge or cherry-pick wholesale.
 - Posted the patch-level reconciliation to issue #576 (comment 8114296069). The remaining work is a host-authorized pre-claim coordinator integrated with current encrypted journal contracts. Keep HTTP 503 `reservation_bound_admission_unavailable` until the complete crash/concurrency matrix and exact-head CI pass.
 - No source code was changed because the existing APIs do not yet provide a safe pre-claim authorization/recovery contract. No PR or branch state was changed.
+
+
+## Consent-aware learning PR revalidation — 27 December 2026
+
+Rechecked PR #1595 against current `main`. Main already contains current-contract owner-scoped consent/experience/preference stores, erasure fencing, deterministic insights, authenticated learning APIs, replay-safe feedback identities, advisory strategy recommendations, and a local CLI/reconciliation path. Main also contains `TaskRuntime.reconcile_learning_events()`, bounded reconciliation worker/supervisor modules and durable owner cursor support.
+
+The remaining web-host integration gap is explicit: `api/launcher.py` constructs its `TaskRuntime` without the learning service and trusted owner resolver, and intentionally does not start a background reconciliation supervisor. The local CLI path is separately composed. Enabling web reconciliation requires a host-maintenance authorization contract, owner enumeration/authorization, consent rechecks, startup/shutdown ownership, and lease/fault-injection acceptance. PR #1595's broad auth/runtime/worker patch is not a safe wholesale merge against the newer mainline architecture. Review was recorded on the existing PR; no PR or branch state changed.
