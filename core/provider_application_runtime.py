@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from core.agent_execution_loop import AgentExecutionLoop
+from core.authorization import Principal
 from core.guarded_tool_runtime import GuardedToolRuntime
 from core.resource_lifecycle import ResourceLifecycle, ResourceShutdownError
 from core.structured_tool_protocol import StructuredToolProtocol
@@ -78,6 +79,7 @@ def build_provider_application_runtime(
     state_path: str | Path,
     environ: Mapping[str, str] | None = None,
     cloud_authorization_gateway: Any | None = None,
+    cloud_principal: Principal | None = None,
     cloud_policy_revision: str | None = None,
 ) -> ProviderApplicationRuntime:
     """Construct the shared provider stack, rolling back partial startup safely."""
@@ -86,9 +88,11 @@ def build_provider_application_runtime(
     if not isinstance(state_path, (str, Path)):
         raise TypeError("state_path must be a path")
     environment = os.environ if environ is None else environ
-    cloud_auth = (cloud_authorization_gateway, cloud_policy_revision)
+    cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
-        raise TypeError("cloud authorization requires gateway and policy revision together.")
+        raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
+    if cloud_principal is not None and not isinstance(cloud_principal, Principal):
+        raise TypeError("cloud_principal must be an authenticated Principal.")
 
     def provider_factory(provider_config, *, environ):
         selected = str(provider_config.get("provider", "openai")).strip().lower()
