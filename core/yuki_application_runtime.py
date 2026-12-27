@@ -178,9 +178,7 @@ def build_yuki_application_runtime(
         try:
             brain_runtime.close()
         except Exception as cleanup_error:
-            raise RuntimeError(
-                "Yuki startup failed and Brain cleanup failed."
-            ) from cleanup_error
+            raise startup_error from cleanup_error
         raise
 
 
