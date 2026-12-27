@@ -383,3 +383,29 @@ Open PR #1570 adds a failed health outcome for an unavailable live provider prob
 ### Production readiness reminder
 
 Current `.github/workflows/tests.yml` defines Linux Python 3.10/3.11/3.12 and Windows Python 3.11 full-suite coverage, installed CLI checks, Linux Qt smoke and Linux/Windows isolated-provider tests. These are configured gates, not evidence of a pass. Continue requiring exact-commit completed workflow conclusions before calling a change validated.
+
+
+### Additional branch comparison — evolution, planning, companion and release
+
+Ten more branches were compared to current `main`:
+
+| Branch | Ahead / behind | Decision |
+|---|---:|---|
+| `feat/unified-frontier-intelligence` | 96 / 2,989 | Adds independent evidence collection and verification concepts; assess against current specialist audit and skill proposal evidence before reuse. |
+| `feat/versioned-benchmark-registry` | 369 / 2,999 | Very large agent-runtime and infrastructure divergence; current benchmark catalog exists, so no wholesale merge. |
+| `feat/streaming-conversation-runtime` | 30 / 2,989 | Current conversation service/runtime already exists; inspect only missing streaming cancellation and recovery cases. |
+| `feat/shared-companion-application-runtime` | 6 / 2,867 | Small candidate for a companion composition seam; must not create a second owner-memory or conversation-store owner. |
+| `feat/planner-dag-validation-mainline` | 2 / 3,007 | The current main planner already has bounded DAG validation; branch is not a missing-feature import. |
+| `feat/portable-release-build-orchestrator` | 232 / 2,864 | Large stale installer/release pipeline; compare against current Windows/Linux acceptance gates before selective adoption. |
+| `feat/safe-self-evolution-worktrees` | 17 / 2,989 | Provides an isolated Git worktree/checkpoint utility with tests and no generated-code execution, merge, push or deploy. Strong candidate for a future supervised local developer tool, but it has not been integrated or tested on current main. |
+| `feat/sandbox-execution-runtime-composition` | 995 / 2,864 | Large divergent sandbox/runtime stack; no wholesale merge without a host-isolation and authorization audit. |
+| `feat/specialist-worker-fleet-lifecycle` | 380 / 2,184 | Broad worker fleet/API/workflow implementation; current local and hosted foundations differ materially. |
+| `feat/product-capability-readiness-contracts` | 3 / 2,872 | Current `core/capability_manifest.py` has stricter runtime type checks; do not replace it with the older branch version. |
+
+### Supervised self-evolution candidate review
+
+The isolated-worktree branch is aligned with the required human-supervised improvement policy: it records a checkpoint, creates a separate worktree, refuses dirty source checkouts, validates session-bound branch/tag identifiers during cleanup, preserves committed branch work, and does not execute agent-generated code or push/merge/deploy. Its six tests cover key path and destructive-action boundaries. However, the branch is nearly 3,000 commits behind and has not been executed against current main or on supported Windows/Linux hosts. It is a candidate, not a production-ready feature. Any future integration must retain explicit owner approval for test execution, review, promotion and deployment as separate actions.
+
+### Current-main planner and capability contracts
+
+The bounded DAG planner and evidence-backed capability manifest already exist on main. The branch comparisons surfaced stricter validation opportunities, but the current main versions include protections absent from the older branch (including strict field types and tuple checks). Keep the current implementations as canonical and add only narrowly justified tests or fixes after executable validation.
