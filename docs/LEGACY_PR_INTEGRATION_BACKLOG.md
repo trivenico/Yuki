@@ -3339,3 +3339,44 @@ A direct comparison of the PR's new `automation/desktop_worker_runtime.py`, its 
 The push-triggered workflow query for commit `d5714c03852a3f19129d83cfe89e05d41b9aaea1` returned 17 jobs, all queued or pending at the time of inspection. No successful full-suite result is claimed. Branch discovery has inspected four pages (400 names) and returned another continuation cursor; this is a partial inventory, not an exhaustive audit.
 
 No source-code change or local test execution is claimed in this reconciliation. No PR was created, merged, closed, retargeted or modified; no branch was deleted or force-updated.
+
+
+## Recurring automation scheduler recovery review — 2026-12-27
+
+**Canonical main at review:** `f2a124c4abb67d63a11eef05447621ccf5e6e3c1`.
+
+### Existing mainline capability — do not duplicate
+
+Current main already contains:
+- `automation/recurrence.py`: timezone-aware daily/weekly/monthly recurrence calculations and DST handling.
+- `automation/recurring_automation_store.py`: private SQLite schedule/occurrence outbox, owner-scoped operations, immutable owner/occurrence bindings, shared `OwnerErasureFence`, transactional materialization and idempotent acknowledgement.
+- `automation/recurring_dispatcher.py`: owner-scoped, bounded, idempotent handoff into the shared `WorkflowRunStore`; checks the shared erasure fence and requires per-step approval.
+- `api/recurring_automation.py`: authenticated schedule CRUD using the existing bearer-token parser, strict JSON handling and owner scope.
+- `tests/test_recurring_automation_store.py`, `tests/test_recurring_automation_api.py`, and `tests/test_recurring_dispatcher.py`: persistence, owner isolation, erasure fencing, concurrency, approval and retry coverage.
+
+The existing dispatcher is deliberately host-invoked and does not start a scheduler. This is a safety boundary, not missing recurrence-rule functionality.
+
+### PR #1429 — selective recovery assessment
+
+PR #1429 targets main but its branch is 71 commits ahead / 2,123 behind and is not mergeable. Do not merge the branch wholesale.
+
+Its scheduler/store stack is not a drop-in extension of main:
+1. It introduces a second `RecurringJobStore` schema and a second `RecurringTaskDispatcher`, while main already has `RecurringAutomationStore` and an owner-scoped dispatcher. Running both creates parallel schedule/occurrence authorities.
+2. The PR dispatcher claims occurrences by `worker_id` but its workflow creation call omits `owner_id` and the shared `OwnerErasureFence` used by main's workflow store. The mainline dispatcher explicitly supplies both owner identity and erasure fence.
+3. The PR scheduler service constructs its own recurring and workflow stores from one database path, but its process model has no trusted owner enumeration/session resolver and no per-owner authority recheck. A global scheduler worker ID is not an authenticated owner.
+4. The PR's API uses a different route and store contract. Main already has a stricter authenticated API at `/v1/recurring/schedules`, including duplicate JSON-key rejection, non-finite JSON rejection and the canonical bearer parser. Do not replace it with the PR's older API.
+5. The PR changes the full test command from `unittest discover` to `pytest` and removes `tests/test_execution_receipt_store.py`. Neither change is justified by the recurrence feature; preserve the existing receipt regression coverage and canonical test command.
+6. The systemd service template is POSIX-specific and does not constitute Windows/macOS scheduler lifecycle support or production release acceptance.
+
+### Safe next implementation contract
+
+If a scheduler is recovered, it must:
+- Use the existing `RecurringAutomationStore`, `RecurringTaskDispatcher`, `WorkflowRunStore` and shared erasure fence; no parallel schema.
+- Obtain owner IDs only from a trusted host-owned registry/session authority; never accept owner IDs from scheduler environment variables or task payloads as authority.
+- Revalidate owner/session/erasure status before materialization, before every occurrence dispatch, and before queue acknowledgement.
+- Keep dispatch bounded, idempotent and approval-gated; never approve or execute workflow steps.
+- Use durable lease fencing and crash recovery if multiple scheduler processes are supported.
+- Have explicit lifecycle ownership, shutdown/drain semantics, health reporting, Windows/Linux platform tests and a documented single-process fallback.
+- Keep scheduler startup opt-in; the web/API runtime must not silently start a background scheduler.
+
+**Decision:** preserve the current mainline recurrence implementation and its security properties. Recover scheduler orchestration only as a new adapter over the existing store/dispatcher after trusted owner enumeration and lifecycle contracts are available. No source changes or tests are claimed in this review.
