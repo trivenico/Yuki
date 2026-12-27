@@ -245,6 +245,24 @@ class ConversationAPITests(unittest.TestCase):
             with self.app._active_lock:
                 self.app._active_generations.pop(key, None)
 
+    def test_conversation_delete_reports_account_erasure_fence(self):
+        conversation = self.app.conversations.create(owner_id=self.user.user_id)
+        conversation_id = conversation["conversation_id"]
+        with self.app.conversations.store._connect() as db:
+            db.execute(
+                "INSERT INTO owner_work_fences(owner_id, request_id, fenced_at) VALUES (?, ?, ?)",
+                (self.user.user_id, "erasure-request-api", "2026-12-27T00:00:00+00:00"),
+            )
+
+        status, data, _ = self.request(
+            "DELETE", f"/v1/conversations/{conversation_id}", token=self.issued.token,
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(data, {"error": "account_erasure_in_progress"})
+        self.assertIsNotNone(self.app.conversations.store.get_conversation(
+            owner_id=self.user.user_id, conversation_id=conversation_id,
+        ))
+
     def test_login_create_send_history_and_logout(self):
         status, data, headers = self.request(
             "POST", "/v1/auth/login",
