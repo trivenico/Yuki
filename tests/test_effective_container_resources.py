@@ -334,10 +334,10 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             mount = root / "memory"
             mount.mkdir()
             membership = root / "cgroup"
-            membership.write_text("5:memory:/tenant/container123\\n")
+            membership.write_text("5:memory:/tenant/container123\n")
             mountinfo = root / "mountinfo"
             mountinfo.write_text(
-                f"37 25 0:33 /tenant {mount} rw - cgroup cgroup rw,memory\\n"
+                f"37 25 0:33 /tenant {mount} rw - cgroup cgroup rw,memory\n"
             )
             paths = _linux_cgroup_paths(
                 proc_cgroup=membership, cgroup_root=root, mountinfo=mountinfo
