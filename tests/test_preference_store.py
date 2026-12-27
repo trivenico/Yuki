@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from learning.preference_store import PreferenceStore, PreferenceStoreError
@@ -247,6 +248,29 @@ class PreferenceStoreTests(unittest.TestCase):
         persisted = json.loads(self.path.read_text(encoding="utf-8"))["records"]
         self.assertEqual(len({item["source_event_id"] for item in persisted}),
                          workers * signals_per_worker)
+
+
+    def test_failed_atomic_persist_preserves_previous_preference_signal(self):
+        self.store.record(
+            task_type="coding", preferred_strategy="plan_then_test",
+            rejected_strategy="direct_edit", allow_local_learning=True,
+            source_event_id="stable-preference-event",
+        )
+        with patch(
+            "learning.preference_store.atomic_write_json",
+            side_effect=OSError("simulated disk full"),
+        ):
+            with self.assertRaisesRegex(OSError, "simulated disk full"):
+                self.store.record(
+                    task_type="research", preferred_strategy="cite_sources",
+                    rejected_strategy="guess", allow_local_learning=True,
+                    source_event_id="uncommitted-preference-event",
+                )
+        self.assertEqual(self.store.summary()["total_comparisons"], 1)
+        persisted = json.loads(self.path.read_text(encoding="utf-8"))["records"]
+        self.assertEqual([item["source_event_id"] for item in persisted],
+                         ["stable-preference-event"])
+
 
 
 if __name__ == "__main__":
