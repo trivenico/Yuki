@@ -2,7 +2,7 @@
 
 ## Mainline revalidation — 27 December 2026
 
-This section supersedes older baseline statements below where they describe the current implementation. Rechecked against canonical `main` at `8c5e34ba92cdc7776f2e2a31d4d4287e5a0e8e01`.
+This section supersedes older baseline statements below where they describe the current implementation. Rechecked against canonical `main` at `71ee5a520758764ede34b784c9585abbe44169a0`.
 
 Implemented on current `main`:
 
