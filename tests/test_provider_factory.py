@@ -100,6 +100,12 @@ class ProviderFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provider must be one of"):
             create_provider({"provider": "automatic-cloud-fallback"})
 
+    def test_unknown_provider_is_rejected_before_local_adapter_construction(self):
+        with patch("providers.factory.OllamaProvider") as ollama:
+            with self.assertRaisesRegex(ValueError, "provider must be one of"):
+                create_provider({"provider": "automatic-cloud-fallback"}, environ={})
+        ollama.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
