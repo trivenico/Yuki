@@ -80,6 +80,7 @@ class ProviderApplicationRuntimeTests(unittest.TestCase):
             )
             self.assertEqual(create.call_count, 2)
             self.assertEqual(create.call_args.kwargs["cloud_authorization_gateway"], gateway)
+            self.assertIs(create.call_args.kwargs["cloud_principal"], principal)
             self.assertEqual(create.call_args.kwargs["cloud_policy_revision"], revision)
             runtime.close()
 
