@@ -3267,3 +3267,21 @@ No local tests were run in this session. The exact-head push workflow query is s
 - **Trust limitation:** HMAC proves that a trusted issuer created the receipt and that its claims were not modified. It does not independently prove that a real-world side effect occurred. Only trusted stage adapters may call `issue()`, and each adapter must perform and verify its stage-specific effect before issuing a receipt.
 - **Not yet production-complete:** no host runtime currently provisions or rotates the key ring, and no production stage adapter is wired to issue effect-backed receipts. Remote OAuth revocation, session invalidation, data-store erasure, backup/log/export inventory, key destruction, and final verification still require their own adapters and evidence. Account-erasure API remains unavailable until those integrations and recovery tests exist.
 
+
+
+## Mainline reconciliation update — 2026-12-27
+
+**Verified canonical main HEAD:** `43dfb455964f2bda1dd91b419e069abb7cca249c`.
+
+- Rechecked current open PRs, issues, the first three pages of branch inventory, the canonical `main.py`, desktop composition, task runtime, worker process manager, intelligence roadmap, and release-readiness document.
+- `main.py` remains a lightweight, import-safe dispatcher for terminal, desktop, web/API, and CLI. Keep application logic in modular services and runtimes.
+- PR #1580 (`Run approved desktop tasks on the shared specialist runtime`) remains draft and reports `mergeable=false`. Its PR metadata lists 17 changed files. Its head `13b83cdc57ba06b74c78c390b9d4a71dcaae6871` compares with canonical main as 572 commits ahead / 2,054 behind, status `diverged`. The large ancestry gap means this is not a cherry-pick/merge candidate as a whole. Review only its narrow desktop composition and worker changes against current-main contracts; do not import its divergent runtime wholesale.
+- PR #1578 remains draft and targets `integration/web-specialist-control-plane`, not `main`. Its reported `mergeable=true` flag does not establish dependency readiness or a safe mainline merge.
+- PR #1595 remains draft, reports `mergeable=false`, and is based on `integration/approval-bound-sandbox-execution-foundation`. Main already has owner-scoped preference/consent learning services; compare only genuinely missing functionality and tests, preserving consent epochs, owner identity, erasure fences, and no automatic model-weight updates.
+- Current main push workflow snapshot contains 17 runs: 15 queued and 2 pending. No completed pass or failure was reported in that snapshot. This is not a full-suite pass or release sign-off.
+- The intelligence roadmap and benchmark catalog are present on main. They define measurable reasoning, learning, memory, processing, decision, problem-solving, creativity, human-benefit and oversight dimensions without claiming AGI/ASI achievement. Keep AGI/ASI as capability goals requiring independent, reproducible evidence.
+- Open issue priorities remain desktop runtime parity (#347), reservation-bound inference admission (#576), atomic capacity scheduling (#568), worker deadlines/isolation (#562), persistence/recovery (#339), resource detection (#567), Agent Skills compatibility (#368), and desktop packaging (#367).
+- Branch discovery has now inspected three pages (300 names); the returned continuation cursor confirms the branch inventory is still incomplete. No claim is made that every historical branch or PR has been fully reviewed.
+- No source-code change or local test run is claimed in this audit. No PR was created, merged, closed, retargeted, or modified; no branch was deleted or force-updated. Preserve fail-closed inference admission and explicit owner approval for code changes, skill execution, and deployment.
+
+**Next integration gate:** recover the desktop shared-runtime capability only as a clean, narrowly scoped mainline change after reconciling provider construction, worker actor authorization, owner-scoped task reads/claims, session revocation, resource lifecycle, cancellation, and shutdown. Require focused regression tests and exact-head cross-platform CI before declaring the desktop path usable. Do not weaken reservation fencing or owner authorization to make historical tests pass.
