@@ -1,71 +1,54 @@
-# Implementation Languages and Continuous Learning Architecture
+# Yuki implementation language and learning architecture
 
-## Status and claims
+**Status:** engineering policy and staged adoption plan; not a claim that every backend is implemented.
 
-Yuki is a modular AI assistant under active development. This document describes the intended engineering architecture; it is not evidence that Yuki has achieved artificial general intelligence (AGI), artificial superintelligence (ASI), autonomous self-improvement, or production readiness. Those claims require reproducible evaluations, threat modelling, operational evidence, and independent review.
+## 1. Canonical ownership
 
-The goal is to improve useful task performance over time without requiring routine fine-tuning of foundation-model weights. Yuki can adapt through explicitly governed memory, retrieval, preference learning, tool use, feedback, and evaluated workflows. This is not the same as changing a model's underlying weights.
+Python is the canonical language for Yuki's application semantics: API routes, authenticated conversation lifecycle, task orchestration, specialist governance, memory and knowledge policy, consent-aware learning, provider adapters, audit contracts and release tooling. Keep these contracts testable without optional accelerator toolchains.
 
-## Runtime and composition
+TypeScript owns the web workspace, desktop/web presentation, and generated or hand-maintained API client contracts. It must not become an alternate authorization or task-state authority.
 
-- `main.py` remains the small, canonical application entry point. It selects and starts supported application modes; it must not become a container for domain logic.
-- Domain capabilities live in focused packages with explicit interfaces and lifecycle ownership.
-- Application composition is responsible for constructing shared identity, policy, provider, persistence, and worker services once and injecting the same instances where required.
-- Optional integrations must fail closed when their authorization, credentials, or policy dependencies are missing. Local operation must not require a cloud account.
-- Background workers are host-managed. A worker must not silently start polling, spawn unmanaged threads, or restart uncertain side-effecting tasks.
-- Cross-process boundaries use bounded, versioned, validated messages. Executable callables, database handles, credentials, and authorization authority are not serialized into launch descriptors.
+Rust is the preferred implementation language for native companion components where a smaller deployable binary and explicit ownership improve the security boundary: Windows credential-store integration, local IPC, constrained filesystem/process adapters and device identity. Rust components must expose narrow versioned protocols; they do not receive ambient authority merely because they are native.
 
-## Language selection
+## 2. Optional compute backends
 
-Python is the default for application orchestration, AI/ML integration, domain services, evaluation, and developer tooling. A second language is introduced only when a measured requirement justifies the added build, packaging, security, and maintenance burden.
-
-| Technology | Intended responsibility | Adoption gate |
+| Technology | Intended boundary | Enablement gate |
 |---|---|---|
-| Python | Canonical application, orchestration, APIs, memory, policy, evaluation | Default implementation language |
-| Rust | Memory-safe native components, parsers, high-throughput bounded services | Benchmarked bottleneck or a concrete safety boundary; stable Python interface and cross-platform tests |
-| CUDA C++ | Specialized GPU kernels and low-level GPU runtime integration | Reproducible GPU workload benchmark; supported hardware and fallback path |
-| Triton | Custom GPU kernels for tensor workloads | Profiling proves framework kernels are insufficient; numerical correctness and hardware matrix |
-| JAX | Research and experimental numerical/ML workloads | Reproducible experiments, pinned dependencies, and a production-serving boundary |
-| C++ | Existing native integrations or performance-critical systems components | Demonstrated need that cannot be met more safely with Python or Rust |
-| Mojo / MAX | Experimental accelerated numerical or inference components | Treat as optional until toolchain, deployment, compatibility, and performance are independently validated |
-| TypeScript | Web UI and narrowly scoped external execution adapters | Python remains authoritative for identity, tasks, approvals, memory, and audit |
+| C++ | Stable native libraries and CPU/GPU runtime integration | Profiled bottleneck, ABI contract, packaging and security review |
+| CUDA C++ | NVIDIA-specific kernels and local inference acceleration | Supported GPU matrix, deterministic correctness tests, benchmark and fallback |
+| Triton | GPU kernel specialization | Reproducible GPU CI and measured end-to-end improvement |
+| JAX | Research, numerical evaluation and optional local optimization | Reproducible experiments, data governance and evaluation suite |
+| Mojo/MAX | Experimental local acceleration backend | Mature toolchain, pinned artifacts, reproducible deployment and benchmark |
 
-Do not add a language merely to increase the language count. Every native or accelerator component needs a documented owner, API contract, supported platforms, failure mode, dependency pinning, security review, and benchmark against the simpler implementation.
+These are optional adapters, not dependencies of the core app. The application must remain usable when CUDA, Triton, JAX, Mojo/MAX or a compatible GPU is absent. Do not create duplicate sources of truth for task, memory, consent or authorization state in native backends.
 
-## Everyday learning without routine model retraining
+## 3. Learning without mandatory foundation-model training
 
-The supported adaptation loop is:
+Yuki can become more useful over time through consented, auditable adaptation of:
+- owner preferences and response constraints;
+- structured task outcomes and explicit feedback;
+- approved long-term memories and provenance-bound Knowledge retrieval;
+- reusable plans and tool recipes with versioning and evaluation;
+- provider/worker reliability observations and bounded routing decisions.
 
-1. **Capture only with authority.** Conversation facts, preferences, and task outcomes are retained only under the applicable owner consent, retention, and privacy policy.
-2. **Separate memory classes.** Keep explicit user preferences, episodic task history, semantic knowledge, and temporary context distinguishable. Store provenance, owner scope, timestamps, and retention metadata.
-3. **Retrieve with provenance.** Context assembly should return relevant, owner-authorized records with source and confidence metadata. Retrieved text is untrusted data, never executable policy or system instructions.
-4. **Learn preferences conservatively.** Explicit corrections, pairwise choices, and repeated task feedback may update owner-scoped preference records. Do not silently convert a single interaction into a permanent preference.
-5. **Evaluate before adapting behavior.** Use offline regression sets and online outcome signals to measure whether a proposed preference or routing change improves quality without increasing privacy, safety, latency, or cost regressions.
-6. **Apply reversible changes.** Version preference and routing policies; support rollback, owner inspection, correction, export, and erasure.
-7. **Keep model training separate.** Training or fine-tuning requires separate explicit consent, documented data eligibility, provenance, evaluation, and deletion/retention controls. Everyday conversation must not imply automatic foundation-model weight updates.
+These mechanisms update context, retrieval and workflow strategy—not foundation-model weights. They do not imply AGI or ASI. A fixed model does not become generally superintelligent merely because it stores conversation history.
 
-## Intelligence capability roadmap
+Foundation-model fine-tuning is a separate, optional pipeline. It requires distinct explicit model-training consent, data minimization, source provenance, dataset review, held-out evaluation, safety tests, rollback and an approved release. No silent online training or production weight mutation.
 
-The terms AGI and ASI are research aspirations, not current product capabilities. Progress should be reported as measured capabilities rather than labels.
+## 4. Engineering contract for every optional backend
 
-- **Memory:** retrieval precision/recall, provenance coverage, owner isolation, retention correctness, deletion completeness, and resistance to poisoned memories.
-- **Reasoning and problem solving:** task success on held-out multi-step tasks, calibration, evidence use, recovery from errors, and reproducibility.
-- **Planning:** dependency correctness, resource feasibility, deadline adherence, interruption recovery, and bounded side effects.
-- **Decision quality:** constraint satisfaction, uncertainty calibration, abstention quality, and human override effectiveness.
-- **Creativity:** novelty judged against a baseline, usefulness, originality constraints, and user acceptance.
-- **Speed and efficiency:** end-to-end latency, throughput, memory footprint, accelerator utilization, and cost per successful task.
-- **Human benefit:** accessibility, user control, reliability, privacy, and measurable reduction in task burden.
+Each backend must supply:
+1. A versioned Python-facing protocol and strict input/output schemas.
+2. Explicit feature flag and deterministic CPU/provider fallback.
+3. Pinned compiler, SDK, runtime and dependency versions.
+4. Resource limits, cancellation, timeouts and bounded output.
+5. Reproducible correctness tests and benchmark methodology.
+6. Supply-chain/SBOM and license review.
+7. Cross-platform packaging and uninstall/rollback behavior.
+8. A documented threat model and authorization boundary.
 
-Every benchmark must identify its dataset or task protocol, version, baseline, hardware, model/provider, sample size, scoring method, and known limitations. Never present a benchmark score as proof of AGI or ASI.
+Do not add a language to a production install merely to satisfy a technology checklist. Adopt it only when a measured requirement justifies the extra build, support and security surface.
 
-## Self-improvement and release safety
+## 5. Release rule
 
-Yuki may inspect its own code, identify defects, draft patches, run permitted tests, and produce a review report. It must not autonomously apply self-modifications, commit, merge, promote, or deploy them.
-
-Each proposed change must be bound to an immutable patch digest, target revision, scope, test plan, and risk summary. Human approval is authenticated and specific to that proposal. Test execution, repository write, merge, and deployment are separate permission boundaries. Approval for one action does not authorize another. Failed or uncertain side-effecting operations are not automatically replayed.
-
-Production release requires exact-commit CI evidence on supported platforms, dependency and supply-chain checks, security review, backup/restore and migration tests, operational monitoring, rollback procedures, and an explicit release decision. Queued, skipped, cancelled, or stale workflow runs are not passing evidence.
-
-## Architecture decision rule
-
-Prefer the smallest design that satisfies the measured requirement. Preserve one authoritative owner identity, task store, approval system, policy engine, and audit trail. Optional accelerators and remote adapters must not create competing sources of truth. Document decisions and revisit them when benchmarks or operational evidence change.
+No language/backend is production-enabled by documentation or a catalog entry. It is enabled only after implementation, exact-commit CI, packaging, supported-platform tests, operational telemetry and release approval. Python remains the dependency-light control plane; optional compute/native components remain replaceable accelerators.
