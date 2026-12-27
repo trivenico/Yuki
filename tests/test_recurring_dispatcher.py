@@ -97,6 +97,22 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         self.assertEqual(results[0].error_code, "OwnerErasureTombstoned")
         self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
 
+    def test_authority_is_rechecked_before_each_occurrence(self):
+        self._schedule(self.definition)
+        self._schedule(self.definition)
+        occurrences = self._materialize()
+        self.assertEqual(len(occurrences), 2)
+        checks = iter([None, PermissionError("owner_revoked")])
+        def authorize_each():
+            result = next(checks)
+            if isinstance(result, Exception):
+                raise result
+        dispatcher = RecurringTaskDispatcher(self.recurring, self.workflows)
+        with self.assertRaisesRegex(PermissionError, "owner_revoked"):
+            dispatcher.run_once(owner_id="alice", before_dispatch=authorize_each)
+        self.assertEqual(len(self.workflows.list_runs(owner_id="alice", state="queued")), 1)
+        self.assertEqual(len(self.recurring.list_pending_occurrences(owner_id="alice")), 1)
+
     def test_limit_is_bounded(self):
         with self.assertRaises(ValueError):
             RecurringTaskDispatcher(self.recurring, self.workflows).run_once(owner_id="alice", limit=0)
