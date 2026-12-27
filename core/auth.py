@@ -26,13 +26,13 @@ _ROLE_PERMISSIONS = {
     # Registry and audit visibility is read-only for operators; only admins
     # can register, enable, or otherwise manage specialist agents.
     "admin": frozenset({
-        "workflow:read", "workflow:approve", "task:list", "task:read", "users:manage",
+        "workflow:read", "workflow:approve", "task:create", "task:list", "task:read", "users:manage",
         "agents:read", "agents:manage", "workers:read", "workers:manage",
     }),
-    "operator": frozenset({"workflow:read", "workflow:approve", "task:list", "task:read", "agents:read", "workers:read"}),
+    "operator": frozenset({"workflow:read", "workflow:approve", "task:create", "task:list", "task:read", "agents:read", "workers:read"}),
     # Task visibility is owner-scoped by TaskRuntime and the durable store;
     # these permissions never grant cross-owner inventory or worker operations.
-    "user": frozenset({"workflow:read", "task:list", "task:read"}),
+    "user": frozenset({"workflow:read", "task:create", "task:list", "task:read"}),
 }
 
 
@@ -268,11 +268,12 @@ class BuiltInAuthService:
             return row is not None
 
     def task_runtime_authorizer(self):
-        """Return a fail-closed permission check for owner-scoped task reads.
+        """Return a fail-closed authorizer for owner-scoped task operations.
 
-        The actor is the authenticated account ID supplied by the host, never a
-        request-provided owner claim. TaskRuntime independently constrains every
-        read to that actor's owner_id in the durable workflow store.
+        Task creation is limited to the authenticated actor's own task namespace;
+        TaskRuntime binds the durable record to that actor and validates the
+        workflow definition before persistence. Execution and approval remain
+        separate capabilities.
         """
         def authorize(actor_id, action, task_id):
             if (
@@ -280,7 +281,7 @@ class BuiltInAuthService:
                 or len(actor_id) > 200 or "\x00" in actor_id
             ):
                 return False
-            if action == "task:list":
+            if action in {"task:create", "task:list"}:
                 if task_id != "":
                     return False
             elif action == "task:read":
