@@ -302,3 +302,49 @@ Commented on PR #1602 with the exact findings and selective reconciliation recom
 - Autonomous self-upgrade/promotion remains disabled. Restore a current-main, manually dispatched isolation workflow only after its runner and immutable image contract are available; preserve exact run evidence and independent review before enabling any promotion path.
 - The current `main.py` remains a minimal lazy dispatcher for CLI, desktop, web and terminal surfaces. It should not import every domain package directly; runtime builders compose services while keeping minimal imports safe.
 - Revalidation recorded on issue #327 (comment 8114380947). No PR or branch state changed; no workflow was dispatched because the referenced workflow is absent and no approved runner/image inputs were available.
+
+
+## Engineering checkpoint — 27 December 2026 (latest-main revalidation)
+
+Reviewed canonical `main` at `7869f33ef1f611c88c12da2ecb84b1e1df381ab0`. This is a documentation-only checkpoint; no runtime implementation or release gate is represented as complete.
+
+### Inference admission — issue #576
+
+Re-read `core/inference_jobs.py`, `core/device_resource_reservations.py`, `api/inference.py`, and `api/launcher.py` on this exact mainline:
+
+- The encrypted reservation-operation journal persists idempotent intents and encrypted reservation secrets/outcomes.
+- The reservation ledger enforces owner/device/task binding, capacity bounds, expiry, idempotency and fencing generations.
+- Worker claims remain bound to an exact active reservation generation; cancellation and device-revocation recovery remain in the existing lifecycle.
+- `POST /v1/inference/jobs` still rejects before job creation with HTTP 503 `reservation_bound_admission_unavailable` when reservation enforcement is enabled.
+- The missing capability is a distinct authenticated owner-session/host-authorized pre-claim coordinator. It must persist an immutable reserve intent before provider mutation, retain a stable idempotency key across restart, record the encrypted provider outcome, bind the exact reservation generation to the still-queued job, and reconcile ambiguous outcomes and cancellation/revocation races across the separate databases.
+- Do not remove the live-worker-claim fence from `begin_reservation_operation()`; do not enable dispatch until the coordinator and fault-injection/concurrency acceptance suite are implemented.
+
+### Historical integration branch review
+
+The following open draft PRs were checked against current `main` and are not safe wholesale merge candidates:
+
+| PR | Head | Ahead / behind main | Review |
+|---|---|---:|---|
+| #1592 trusted built-in skill approval | `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb` | 1,453 / 1,995 | Divergent integration branch; recover only missing approval contracts after checking current dispatch and policy APIs. |
+| #1585 approval-bound sandbox foundation | `55547c4ebdb0310490ebdea9622862e1b52a7892` | 1,636 / 1,995 | Very broad, deeply stacked branch; no wholesale merge. Independently validate the isolation backend and evidence chain. |
+| #1599 owner memory erasure/security bootstrap | `6c0f7b22d2768b03f08b3a98eefbfc5ec16a13df` | 1,692 / 1,995 | Divergent privacy integration; reconcile lifecycle stages and key/backup deletion semantics against current owner-scoped stores. |
+| #1604 Knowledge Core quality fixes | `29d2ee0cc4f466dc6bd816d619220b2309909bb6` | 1,682 / 1,995 | Stacked on #1603; review its 12-file quality delta only after its dependency is reconciled. |
+| #1603 Knowledge Core reconciliation | `824675ac4749fa85675ddf693b81d3512930ab3e` | 1,668 / 1,995 | Stacked on the approval-bound foundation; inspect individual Knowledge Core contracts, not the aggregate branch. |
+
+A GitHub mergeable flag is not acceptance evidence. No PR was merged, closed, retargeted or rewritten during this review.
+
+### Exact-head CI snapshot
+
+For `7869f33ef1f611c88c12da2ecb84b1e1df381ab0`, the push-triggered Actions query returned 17 runs: 16 queued and 1 pending. The combined commit-status endpoint returned no completed status entries. No passing CI result is inferred; no local tests were run in this connector-only review.
+
+### Architecture and intelligence capability boundary
+
+- `main.py` remains a lightweight lazy dispatcher. Keep domain services, provider orchestration, memory, learning, specialist execution and API composition in their packages.
+- AGI/ASI remain intended product capability targets, not verified current capabilities. Track memory retrieval quality, consent-aware adaptation, planning success, tool correctness, calibrated uncertainty, creativity, latency/resource efficiency and task outcomes with reproducible evaluations.
+- Everyday adaptation uses consent-controlled memory, preferences, retrieval and evaluated strategies; it does not silently retrain foundation-model weights.
+- Python remains the orchestration baseline. Add Rust, CUDA C++, Triton, JAX, C++, Mojo/MAX or TypeScript only for measured workloads with tested fallbacks and a justified maintenance cost.
+- Self-improvement remains proposal-only until an authenticated human approves the exact change; testing and deployment require separate authorization.
+
+### Change and release status
+
+This checkpoint changes documentation only. It does not implement the missing inference coordinator, run tests, certify security, or make Yuki production-ready. No PR was created or merged and no branch was mutated.
