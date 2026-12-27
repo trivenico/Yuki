@@ -15,7 +15,7 @@ Run `python main.py intelligence status` to inspect sanitized local provider met
 
 Run `python main.py intelligence benchmarks` to inspect the unscored capability dimensions and evidence requirements. Neither command assigns an AGI/ASI score or expands autonomy.
 
-## 2. Learning without silently retraining model weights
+## 3. Learning without silently retraining model weights
 
 Everyday conversations must not silently become training data or cause uncontrolled model-weight changes.
 
@@ -30,7 +30,7 @@ The default improvement loop is:
 
 Deleting an owner record must propagate to every configured store and derived index. If a downstream copy cannot be verified as deleted, report the deletion as incomplete rather than claiming success.
 
-## 3. Intelligence architecture
+## 4. Intelligence architecture
 
 The canonical control plane remains Python. It owns policy decisions, identities, task state, memory access, orchestration, provider selection, audit events, and recovery.
 
@@ -47,7 +47,7 @@ The canonical control plane remains Python. It owns policy decisions, identities
 
 Native acceleration is optional. It must not become a second control plane or a mandatory install dependency. Keep a portable CPU path and use benchmarks before adding CUDA, Triton, JAX, C++, Rust, Mojo, or MAX to a production execution path.
 
-## 4. Specialist capability model
+## 5. Specialist capability model
 
 The 100 specialist entries are governed capability profiles, not 100 independent autonomous models or processes.
 
@@ -63,7 +63,7 @@ Each profile must declare:
 
 A specialist is not executable merely because it appears in the catalog. It must pass manifest validation, explicit activation, authorization, and runtime availability checks. Delegation must remain bounded and attributable to the authenticated owner and initiating task.
 
-## 5. Safe agent execution lifecycle
+## 6. Safe agent execution lifecycle
 
 The standard lifecycle is:
 
@@ -79,7 +79,7 @@ The standard lifecycle is:
 
 No model-generated instruction may grant itself new permissions, bypass approval, alter security policy, or deploy modified code.
 
-## 6. Measurable intelligence milestones
+## 7. Measurable intelligence milestones
 
 | Milestone | Acceptance evidence |
 |---|---|
@@ -95,7 +95,7 @@ No model-generated instruction may grant itself new permissions, bypass approval
 
 Metrics should include task success, factual error rate, citation support, tool-call correctness, approval-policy violations, memory retrieval precision/recall, deletion completeness, p50/p95 latency, cancellation latency, resource consumption, and cost per successful task. Publish baselines and regressions; do not substitute a single composite “intelligence score”.
 
-## 7. Production gates
+## 8. Production gates
 
 - No production release based solely on merged code or targeted tests.
 - Full cross-platform CI must pass on the exact release commit.
@@ -106,7 +106,7 @@ Metrics should include task success, factual error rate, citation support, tool-
 - Security-critical changes require review, threat-model updates, and rollback plans.
 - Telemetry is minimized, documented, opt-in where appropriate, and owner-controlled.
 
-## 8. Current integration dependencies
+## 9. Current integration dependencies
 
 This roadmap does not declare the repository production-ready. The active integration work must be reconciled before release:
 
