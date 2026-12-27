@@ -1,5 +1,33 @@
 # Inference ↔ resource-reservation lifecycle
 
+## Current-main verification — 27 December 2026
+
+Revalidated against canonical `main` at `1fdc6bebf39532762d82c77fb127290e98568368`.
+
+The production API still returns HTTP 503 `reservation_bound_admission_unavailable` for reservation-enforced job creation and retry. This is intentional: the create route returns before `InferenceJobService.create_job()`, and the retry route returns before `retry_job()`. `tests/test_inference_api.py` explicitly asserts these behaviors.
+
+The existing encrypted `inference_reservation_operations` journal is deliberately claim-bound. In particular, `begin_reservation_operation()` requires a live worker claim for reserve/bind/renew operations. The regression tests `test_preclaim_reserve_bind_and_renew_require_a_live_worker_claim` and `test_queued_job_cannot_use_a_fabricated_worker_lease_for_reservation` protect this boundary. Do not remove or weaken that check to implement owner-facing admission: a queued job has no worker claim yet, and a fabricated or stale worker lease must never authorize reservation mutation.
+
+### Required distinct owner-admission contract
+
+Implement a separate owner-session-authorized admission path, rather than repurposing the worker-claim journal:
+
+1. Validate the authenticated owner session, active paired device, server-owned model/resource policy, request bounds and owner quota. Resource quantities must not be trusted from an arbitrary client payload.
+2. Persist the immutable admission intent and stable owner-scoped idempotency identity in the jobs database before mutating the separate reservation ledger. The intent must bind owner, device, model, request digest and job identity.
+3. Generate the reservation secret once, persist it only as authenticated ciphertext bound to the admission identity, and reuse the same secret and provider idempotency key during recovery.
+4. Call the reservation ledger outside the jobs transaction; persist the exact reservation ID and fencing generation as an encrypted/validated provider outcome; bind that exact generation to the still-queued job.
+5. Make cancellation and device revocation serialize against late reservation outcomes. If the job is no longer admissible, enqueue compensation for the exact reservation ID and fence; never release by device identity alone.
+6. Recover every ambiguous cross-database boundary through provider idempotency lookup or an authoritative ledger read. A timeout/lost response is an unknown outcome, not proof that no reservation exists. Never blindly create a second reservation or replay inference.
+
+Required tests include duplicate identical submissions, conflicting idempotency reuse, owner/device isolation, server-owned resource policy, crash injection before and after each ledger mutation and database commit, lost responses, restart recovery, capacity races, exact-generation binding, cancellation/revocation races, late outcomes, and idempotent exact-fence compensation. The worker claim journal and its tests must remain unchanged in their authorization meaning.
+
+### Current exact-SHA CI observation
+
+For `1fdc6bebf39532762d82c77fb127290e98568368`, the push workflow query returned 17 queued runs and the combined commit-status endpoint returned no status entries. This is not a passing CI result. No local test suite was executed during this review.
+
+Keep the 503 admission guard until the distinct owner-admission saga, recovery path, focused fault-injection/concurrency tests and exact-head supported-platform CI are complete.
+
+
 ## Mainline revalidation — 27 December 2026
 
 This section supersedes older baseline statements below where they describe the current implementation. Rechecked against canonical `main` at `71ee5a520758764ede34b784c9585abbe44169a0`.
