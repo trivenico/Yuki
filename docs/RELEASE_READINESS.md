@@ -247,3 +247,13 @@ The AGI/ASI roadmap remains a measurable engineering program, not a claim of ach
 - Rechecked issue #9 against current main: its three original symptoms are stale in the present source (the approval coordinator test imports the current modules, the device scanner is constructed without a workspace argument, and provider validation precedes Ollama construction). Keep the issue open until current-main full-suite CI and runtime acceptance pass.
 - Rechecked the intelligence/ASI branch PR #1593: the model-independent status and unscored benchmark catalog already exist on main. The status reports no AGI/ASI claim; resource profiling remains unknown unless a trusted profiler is injected. The historical PR imports a resource-profile module absent from current main and is not safe to merge wholesale.
 - No PR was created, merged, closed, retargeted or otherwise changed. No branch was force-pushed or deleted. Independent GitHub reads were batched concurrently; no independent agent processes were launched.
+
+
+## Phase 9 CI issue source revalidation — 27 December 2026
+
+- Rechecked issue #9's original import, skill-registry constructor and provider-factory failure signatures against main at `6d8569382ba8ac37c36514c3ee73fc75271f4764`.
+- `ActionApprovalStore` exists in `core/action_approvals.py`; the current approval tests target `ApprovalCoordinator`, `SQLitePendingApprovalStore` and `SQLiteApprovalAuditLog`, rather than the obsolete skill-dispatch/manifest/subprocess imports. The historical modules are not present at the old `core/*` paths.
+- The current skill registry instantiates `DeviceScannerSkill()` without a workspace argument, matching its current constructor.
+- Provider selection is validated before Ollama construction; `tests/test_provider_factory.py` includes an unknown-provider regression test.
+- Posted the exact source-level revalidation to issue #9 (comment 8114279610). This resolves the old reported source signatures on main but does not prove full Phase 9 acceptance. At the last Actions snapshot, all 17 workflows were queued/pending; no completed passing result was available. A local clone/test run was unavailable because the environment could not resolve github.com. Keep issue #9 open until supported CI and Phase 9 acceptance pass.
+- No PR or branch state was changed.
