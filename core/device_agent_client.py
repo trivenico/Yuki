@@ -212,7 +212,8 @@ def _effective_cpu_millicores(*, affinity: int | None = None, paths: dict[str, P
         try:
             affinity = len(os.sched_getaffinity(0))
         except (AttributeError, OSError):
-            affinity = os.cpu_count() or 1
+            detected = os.cpu_count()
+            affinity = detected if type(detected) is int and detected > 0 else 0
     # A zero/invalid affinity is not evidence of one available CPU. Keep
     # unknown capacity at zero so schedulers cannot overcommit a constrained
     # process after an unexpected platform/API response.
