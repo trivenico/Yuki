@@ -944,7 +944,8 @@ def run() -> int:
             self.onboarding_provider.addItem("OpenAI API", "openai")
             self.onboarding_provider.addItem("Ollama (local)", "ollama")
             self.onboarding_provider.addItem("Gemini CLI", "gemini")
-            self.onboarding_provider.addItem("Configure later", "defer")
+            self.onboarding_provider.addItem("Keep current configuration", "defer")
+            self.onboarding_provider.setCurrentIndex(3)
             self.onboarding_provider.currentIndexChanged.connect(self._onboarding_provider_changed)
             onboarding_layout.addWidget(QLabel("Provider"))
             onboarding_layout.addWidget(self.onboarding_provider)
@@ -1047,7 +1048,7 @@ def run() -> int:
                 "openai": "The API key is never collected here. Set OPENAI_API_KEY in your environment or OS secret manager. A saved key's presence does not prove account access.",
                 "ollama": "Install Ollama and pull the selected model first. This setup does not contact the local server.",
                 "gemini": "The Gemini CLI must be installed and authenticated. Authentication is not verified during setup.",
-                "defer": "No provider configuration will be changed. You can complete setup later.",
+                "defer": "Keep the existing provider configuration unchanged. On a fresh install, Yuki defaults to OpenAI; inference then requires OPENAI_API_KEY. No connection is tested here.",
             }.get(provider, ""))
 
         def _advance_onboarding(self):
