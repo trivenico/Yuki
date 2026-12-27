@@ -54,6 +54,25 @@ class ProviderSetupTests(unittest.TestCase):
         )
         self.assertTrue(_contains_secret_field(recursive_with_secret))
 
+    def test_each_supported_provider_is_saved_without_credentials(self):
+        for provider, model, expected_key in (
+            ("openai", "gpt-4.1-mini", "openai_model"),
+            ("ollama", "qwen2.5:7b", "ollama_model"),
+            ("gemini", "", None),
+        ):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "config.yaml"
+                saved = save_provider_preferences(path, provider, model)
+                config = yaml.safe_load(saved.read_text(encoding="utf-8"))
+                self.assertEqual(config["provider"], provider)
+                if expected_key:
+                    self.assertEqual(config[expected_key], model)
+                self.assertFalse(any(
+                    token in key.lower()
+                    for key in config
+                    for token in ("api_key", "secret", "password", "token", "credential")
+                ))
+
     def test_invalid_provider_does_not_create_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.yaml"
