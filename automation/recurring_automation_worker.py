@@ -110,19 +110,27 @@ class RecurringAutomationWorker:
             if len(seen) >= self._max_owners:
                 raise RecurringAutomationWorkerError("owner_batch_limit_exceeded")
             seen.add(owner_id)
-            try:
-                authorized = self._authorize(owner_id)
-            except Exception:
-                raise RecurringAutomationWorkerError("owner_authorization_failed") from None
-            if authorized is not True:
-                raise RecurringAutomationWorkerError("owner_not_authorized")
-            check_continue()
+            def require_owner_authorization() -> None:
+                try:
+                    authorized = self._authorize(owner_id)
+                except Exception:
+                    raise RecurringAutomationWorkerError(
+                        "owner_authorization_failed",
+                    ) from None
+                if authorized is not True:
+                    raise RecurringAutomationWorkerError("owner_not_authorized")
 
+            require_owner_authorization()
+            check_continue()
             materialized = self._store.materialize_due(
                 owner_id=owner_id,
                 max_schedules=self._max_schedules,
                 max_catch_up=self._max_catch_up,
             )
+            check_continue()
+            # Owner/session authority may be revoked while materialization runs.
+            # Revalidate immediately before crossing into the workflow outbox.
+            require_owner_authorization()
             check_continue()
             dispatch_results = self._dispatcher.run_once(
                 owner_id=owner_id,
