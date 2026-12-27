@@ -30,6 +30,8 @@ class KnowledgeIndexer:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Knowledge source must be a regular file.")
+            if info.st_nlink != 1:
+                raise ValueError("Knowledge source must not be hard-linked.")
             if info.st_size > cls.MAX_FILE_BYTES:
                 raise ValueError("File exceeds the 500 KB indexing limit.")
             with os.fdopen(descriptor, "rb", closefd=False) as stream:
