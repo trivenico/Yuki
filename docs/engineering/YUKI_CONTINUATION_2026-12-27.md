@@ -479,3 +479,32 @@ Re-read the current terminal, shared application runtime, local Brain runtime, a
 6. Keep `main.py` lazy and unchanged as the dispatcher. Default terminal behavior changes only after the complete test suite and exact-commit Windows/Linux CI pass.
 
 **Validation:** GitHub source inspection only; no Python tests were executed in this session. The latest workflow runs observed for the preceding commit were still queued/pending with no completed conclusion. This is an integration plan, not a claim that terminal migration or production readiness is complete.
+
+
+### Follow-up terminal branch and CI audit — 27 December 2026
+
+A new read-only pass checked the latest main commit, terminal/runtime branch families, the canonical launcher, the terminal composition root and its lifecycle tests.
+
+**Current main and CI**
+- Current main HEAD at inspection: `00dc593c947f13df73a55c05bd4e0520fccdc7b9` (`docs: map terminal integration ownership boundaries`).
+- `main.py` remains a small lazy dispatcher for chat, terminal, desktop, web/API and CLI. Keep implementation in modular runtime packages.
+- The 17 GitHub Actions runs associated with this push were queued or pending; the combined commit status contained no completed status entries. No CI pass is established by this observation.
+
+**Additional terminal/runtime branch comparisons**
+- `runtime/terminal-provider-shutdown`: 49 commits ahead / 2,123 behind; its diff spans API, Brain, conversation runtime, terminal, main launcher, provider manager, CLI and tests. It is not a focused patch against today's main.
+- `fix/initialize-terminal-planner`: 258 / 2,123, with a broad historical platform diff across runtime, Knowledge Core, API, provider, CLI, terminal and tests.
+- `fix/integrated-terminal-plan-command`: 232 / 2,123, likewise a broad historical integration stack, not a safe single-purpose merge.
+- `brain/terminal-memory-consent-gating`: 82 / 2,123 and touches API, memory, conversation, terminal, provider and CLI composition.
+- `feat/wire-local-worker-runtime-dashboard`: 6 / 3,020; it adds a second worker runtime/dashboard/task-control implementation. Current main already has a composed local worker runtime and dashboard path, so reconcile behavior rather than add a parallel supervisor.
+- Branch search results are paginated (the two searches returned cursors); this is a targeted audit, not a claim that every repository branch has been enumerated.
+
+**Source-level finding**
+- The current terminal builder still calls `create_provider(config)` and `build_local_worker_runtime(workspace, ai.provider)`, while `build_yuki_application_runtime()` already owns the shared Brain, provider manager, worker runtime, persistent conversation store and owner memory.
+- The terminal has a substantial auxiliary-resource surface (memory/indexer, recovery audit, reminders, evolution, voice, network/security and sandbox helpers). A safe migration must own and close those resources explicitly; simply swapping the provider/worker constructor risks double-closing shared resources or leaking terminal helpers.
+- Existing tests cover terminal worker-before-provider cleanup and provider startup rollback, but do not yet establish shared-runtime reuse, one-construction guarantees, terminal auxiliary cleanup, dashboard session wiring or full command compatibility.
+
+**Disposition**
+- No PR or branch was modified, merged, closed, retargeted or deleted. No new PR was created.
+- No source patch was pushed: the terminal migration crosses several lifecycle owners, and this connector cannot execute the Python test suite. Pushing an unexecuted ownership refactor would be unsafe.
+- Next implementation gate: introduce a testable terminal composition adapter that accepts an already-built shared runtime and explicit auxiliary-resource lifecycle, then add focused tests for exactly-once ownership, startup rollback, command compatibility, dashboard actor/session binding and shutdown order. Only then consider switching the default terminal path, after exact-HEAD CI passes on supported Linux and Windows.
+- AGI/ASI remain capability targets to evaluate through concrete benchmarked performance (reasoning, memory retrieval, planning, decision quality, creativity, adaptation and safety), not claims of achieved superintelligence. Everyday task/conversation learning should remain consent-controlled retrieval and preference/experience updates; it does not imply automatic foundation-model weight training.
