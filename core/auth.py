@@ -329,12 +329,12 @@ def task_permission_authorizer(auth_service, *, session_token_provider):
         raise TypeError("session_token_provider must be callable")
 
     required_permission = {
-        "task:create": "workflow:read",
-        "task:list": "workflow:read",
-        "task:read": "workflow:read",
+        "task:create": "task:create",
+        "task:list": "task:list",
+        "task:read": "task:read",
         "task:progress": "workflow:read",
-        "task:approve": "workflow:approve",
-        "task:cancel": "workflow:approve",
+        "task:approve": "task:approve",
+        "task:cancel": "task:cancel",
         "agent:read": "agents:read",
         "agent:plan": "agents:read",
         "agent:dispatch": "workflow:approve",
@@ -347,9 +347,18 @@ def task_permission_authorizer(auth_service, *, session_token_provider):
         permission = required_permission.get(action) if isinstance(action, str) else None
         if (
             permission is None or not isinstance(actor_id, str)
-            or not actor_id.strip() or len(actor_id) > 200 or "\\x00" in actor_id
+            or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id
         ):
             return False
+        if action in {"task:create", "task:list"}:
+            if _resource_id != "":
+                return False
+        elif action in {"task:read", "task:progress", "task:approve", "task:cancel"}:
+            if (
+                not isinstance(_resource_id, str) or not _resource_id.strip()
+                or len(_resource_id) > 200 or "\x00" in _resource_id
+            ):
+                return False
         try:
             token = session_token_provider()
             user = auth_service.resolve_session(token)
