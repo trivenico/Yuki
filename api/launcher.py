@@ -32,6 +32,8 @@ from core.skill_proposal_promotion_gate import SkillProposalPromotionGate
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from learning.service import OwnerLearningService
 from automation.specialist_tool_audit import SpecialistToolAuditStore
+from automation.task_runtime import TaskRuntime
+from automation.workflow_store import WorkflowRunStore
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from companion.memory import MemoryConsentStore
 from companion.secure_memory import EncryptedMemoryStore
@@ -137,6 +139,12 @@ def create_app():
         proactive_preferences = ProactiveNotificationPreferences(
             profile_root / "proactive-notification-preferences.sqlite3",
         )
+        # Desktop and hosted surfaces share one durable owner-scoped task journal.
+        # This hosted adapter is read-only: it never starts workers or a scheduler.
+        task_store = WorkflowRunStore(str(profile_root / "tasks.sqlite3"))
+        task_runtime = TaskRuntime(
+            task_store, authorize=auth.task_runtime_authorizer(),
+        )
         # Persistent audit evidence is host-owned and mounted behind the same
         # BuiltInAuthService as the rest of the authenticated API surface.
         specialist_tool_audit_store = SpecialistToolAuditStore(
@@ -189,6 +197,7 @@ def create_app():
             income_opportunities=income_opportunities,
             learning_service=learning_service,
             proactive_preferences=proactive_preferences,
+            task_runtime=task_runtime,
             specialist_tool_audit_store=specialist_tool_audit_store,
             agent_coordinator=specialist_control_plane.coordinator,
             agent_manifest_store=specialist_control_plane.manifest_store,
