@@ -182,4 +182,38 @@ def build_yuki_application_runtime(
         raise
 
 
-__all__ = ["YukiApplicationRuntime", "build_yuki_application_runtime"]
+
+def run_local_chat() -> int:
+    """Run the persistent, owner-scoped chat surface from the canonical launcher."""
+    from uuid import uuid4
+
+    runtime = build_yuki_application_runtime()
+    try:
+        conversation = runtime.conversations.create(owner_id=runtime.owner_id)
+        print("Yuki is ready. Type /quit to end this conversation.")
+        while True:
+            try:
+                user_text = input("You > ")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not user_text.strip():
+                continue
+            if user_text.strip().casefold() in {"/quit", "/exit"}:
+                break
+            result = runtime.conversations.reply(
+                owner_id=runtime.owner_id,
+                conversation_id=conversation["conversation_id"],
+                user_text=user_text,
+                request_id=uuid4().hex,
+                expected_version=conversation["version"],
+                tools=[],
+            )
+            conversation["version"] = result["version"]
+            print("Yuki > " + result["answer"])
+    finally:
+        runtime.close()
+    return 0
+
+
+__all__ = ["YukiApplicationRuntime", "build_yuki_application_runtime", "run_local_chat"]
