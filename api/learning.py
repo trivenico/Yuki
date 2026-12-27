@@ -89,14 +89,17 @@ class AuthenticatedLearningAPI:
 
             if path == "/v1/learning/feedback" and method == "POST":
                 payload = await self._body(receive)
-                required = {"task_type", "rating", "corrected", "consent_epoch"}
-                allowed = required | {"source_event_id"}
+                # A stable event ID is mandatory so client retries cannot
+                # create duplicate learning signals after a lost response.
+                required = {
+                    "task_type", "rating", "corrected", "consent_epoch",
+                    "source_event_id",
+                }
                 event_id = payload.get("source_event_id")
                 event_id_valid = (
-                    "source_event_id" not in payload
-                    or (isinstance(event_id, str) and bool(event_id.strip())
-                        and len(event_id) <= 256
-                        and all(33 <= ord(char) <= 126 for char in event_id))
+                    isinstance(event_id, str) and bool(event_id.strip())
+                    and len(event_id) <= 256
+                    and all(33 <= ord(char) <= 126 for char in event_id)
                 )
                 if (not required.issubset(payload) or set(payload) - allowed
                         or not event_id_valid
