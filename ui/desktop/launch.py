@@ -603,6 +603,7 @@ def run() -> int:
             self._shutdown_complete = False
             self._shutdown_worker = None
             self._startup_cleanup_failures = ()
+            self.onboarding = None
             self.current_plan = None
             self.migration_preview = None
             self._build_ui()
@@ -929,6 +930,113 @@ def run() -> int:
 
             self.pages.addWidget(tabs)
 
+            onboarding_page = QWidget()
+            onboarding_layout = QVBoxLayout(onboarding_page)
+            onboarding_layout.addWidget(QLabel("<h2>Welcome to Yuki</h2>"))
+            self.onboarding_progress = QLabel("First-run setup")
+            onboarding_layout.addWidget(self.onboarding_progress)
+            self.onboarding_heading = QLabel("Welcome")
+            onboarding_layout.addWidget(self.onboarding_heading)
+            self.onboarding_detail = QLabel("")
+            self.onboarding_detail.setWordWrap(True)
+            onboarding_layout.addWidget(self.onboarding_detail, 1)
+            self.onboarding_continue = QPushButton("Continue")
+            self.onboarding_continue.clicked.connect(self._advance_onboarding)
+            onboarding_layout.addWidget(self.onboarding_continue)
+            self.pages.addWidget(onboarding_page)
+
+        def _refresh_onboarding_page(self):
+            onboarding = self.onboarding
+            if onboarding is None:
+                self.pages.setCurrentIndex(0)
+                return
+            state = onboarding.snapshot()
+            step = onboarding.current_step
+            if step is None or step == "first_conversation":
+                self.pages.setCurrentIndex(0)
+                if step == "first_conversation":
+                    self.login_status.setText(
+                        "Setup review complete. Sign in and complete your first successful conversation."
+                    )
+                return
+            index = onboarding.STEPS.index(step)
+            self.onboarding_progress.setText(
+                f"Setup step {index + 1} of 5 · progress is saved locally"
+            )
+            content = {
+                "welcome": (
+                    "A private desktop assistant",
+                    "This guided setup records only checklist progress. It does not store passwords, "
+                    "API keys, conversation text, or permission grants. You can close Yuki and resume later."
+                ),
+                "readiness": (
+                    "Review local readiness",
+                    "Yuki requires a supported operating-system credential store for secure sign-in. "
+                    "The desktop checks that when services start. Provider connectivity and model "
+                    "availability are not verified by this checklist; the first inference will surface "
+                    "a real provider error if setup is incomplete."
+                ),
+                "provider": (
+                    "Provider setup",
+                    "Provider credentials are not entered or saved in this wizard. Provider configuration "
+                    "remains in Yuki's supported configuration/environment setup. You may safely defer it "
+                    "now and configure a real supported provider later; no mock provider is selected."
+                ),
+                "privacy": (
+                    "Your data and privacy",
+                    "Yuki stores its desktop profile under the local application data directory. "
+                    "Conversation and workspace data follow the configured workspace and provider. "
+                    "When using a cloud provider, prompts are sent to that provider under its terms. "
+                    "Saved-memory context is off by default and can be enabled per session."
+                ),
+                "permissions": (
+                    "Review permissions",
+                    "Microphone capture and spoken replies are off by default. Imported skill instructions "
+                    "are untrusted and are not executed by compatibility checks. Task side effects remain "
+                    "behind separate review and approval controls. This checklist does not grant permissions."
+                ),
+            }
+            heading, detail = content[step]
+            self.onboarding_heading.setText(heading)
+            self.onboarding_detail.setText(detail)
+            self.onboarding_continue.setText(
+                "Defer provider setup and continue" if step == "provider" else "I understand — continue"
+            )
+            self.pages.setCurrentIndex(2)
+
+        def _advance_onboarding(self):
+            if self.onboarding is None:
+                self.pages.setCurrentIndex(0)
+                return
+            step = self.onboarding.current_step
+            if step not in self.onboarding.STEPS or step == "first_conversation":
+                self._refresh_onboarding_page()
+                return
+            try:
+                self.onboarding.complete_step(
+                    step, accepted=True,
+                    provider="defer" if step == "provider" else None,
+                )
+                self._refresh_onboarding_page()
+            except Exception as exc:
+                self.onboarding_detail.setText(
+                    "Setup progress could not be saved safely ("
+                    + type(exc).__name__ + "). Existing progress was not reset."
+                )
+                self.onboarding_continue.setEnabled(False)
+
+        def _record_first_conversation_onboarding(self):
+            if self.onboarding is None or self.onboarding.current_step != "first_conversation":
+                return
+            try:
+                self.onboarding.complete_step("first_conversation", accepted=True)
+                self.login_status.setText("Yuki setup complete. You can review providers and permissions in Settings.")
+            except Exception as exc:
+                self.chat_status.setText(
+                    "Conversation succeeded, but setup progress could not be saved ("
+                    + type(exc).__name__ + ")."
+                )
+
         def _clear_migration_preview(self):
             self.migration_preview = None
             self.migration_execute_button.setEnabled(False)
@@ -1206,6 +1314,21 @@ MIGRATION COMPLETE — verified manifest written to destination."
                 )
 
         def _initialize(self):
+            try:
+                from core.portable_paths import desktop_data_root, ensure_private_directory
+                from ui.desktop.onboarding import DesktopOnboarding
+                profile_root = ensure_private_directory(desktop_data_root())
+                self.onboarding = DesktopOnboarding(profile_root / "onboarding.json")
+                self._refresh_onboarding_page()
+            except Exception as exc:
+                # Onboarding metadata is not an authentication credential. Do not
+                # reset corrupt progress, but keep the existing sign-in path usable.
+                self.onboarding = None
+                self.pages.setCurrentIndex(0)
+                self.login_status.setText(
+                    "Guided setup is unavailable (" + type(exc).__name__
+                    + "). Existing account sign-in remains available."
+                )
             try:
                 (
                     self.auth, self.sessions, self.provider,
@@ -2219,6 +2342,7 @@ Version: {version}",
             else:
                 self.transcript.appendPlainText("Yuki: " + reply)
                 self.chat_status.setText("Ready")
+                self._record_first_conversation_onboarding()
                 self._start_spoken_reply(reply)
 
         def _clear_authenticated_session_ui(self):
