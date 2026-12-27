@@ -100,7 +100,7 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
     def test_authority_is_rechecked_before_each_occurrence(self):
         self._schedule(self.definition)
         self._schedule(self.definition)
-        occurrences = self._materialize()
+        occurrences = self.recurring.materialize_due(owner_id="alice", now=self.due)
         self.assertEqual(len(occurrences), 2)
         checks = iter([None, PermissionError("owner_revoked")])
         def authorize_each():
