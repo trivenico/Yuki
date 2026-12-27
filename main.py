@@ -14,6 +14,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Dispatch CLI, authenticated web/API, desktop, or guarded terminal."""
     arguments = list(sys.argv[1:] if argv is None else argv)
 
+    if arguments and arguments[0] == "chat":
+        if len(arguments) != 1:
+            print("The chat command does not accept additional arguments.", file=sys.stderr)
+            return 2
+        from core.yuki_application_runtime import run_local_chat
+
+        return int(run_local_chat())
+
     if arguments and arguments[0] in {"standby", "terminal"}:
         if len(arguments) != 1:
             print("The standby command does not accept additional arguments.", file=sys.stderr)
