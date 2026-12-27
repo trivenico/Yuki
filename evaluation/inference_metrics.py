@@ -16,7 +16,8 @@ from uuid import uuid4
 from core.sqlite_file_security import prepare_private_sqlite_path
 
 _ID = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.:@/-]{0,199}$")
-_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,119}$")
+_LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,159}$")
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
 _MAX_DURATION_MS = 7 * 24 * 60 * 60 * 1000
 _MAX_BYTES = 2 ** 60
@@ -58,9 +59,6 @@ class InferenceMetricsStore:
             db.execute("""CREATE TRIGGER IF NOT EXISTS inference_metrics_no_update
                 BEFORE UPDATE ON inference_metrics
                 BEGIN SELECT RAISE(ABORT, 'inference_metrics_are_append_only'); END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS inference_metrics_no_delete
-                BEFORE DELETE ON inference_metrics
-                BEGIN SELECT RAISE(ABORT, 'inference_metrics_are_append_only'); END""")
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=5.0)
@@ -87,7 +85,7 @@ class InferenceMetricsStore:
             raise ValueError("invalid_task_id")
         for name, value in (("model_id", model_id), ("runtime_name", runtime_name),
                             ("runtime_version", runtime_version), ("hardware_profile", hardware_profile)):
-            if not isinstance(value, str) or not value.strip() or len(value) > 160 or "\x00" in value:
+            if not isinstance(value, str) or not _LABEL.fullmatch(value):
                 raise ValueError(f"invalid_{name}")
         if not isinstance(model_digest, str) or not _DIGEST.fullmatch(model_digest):
             raise ValueError("invalid_model_digest")
@@ -155,6 +153,15 @@ class InferenceMetricsStore:
                 "p50_time_to_first_token_ms": percentile(ttft, .50),
                 "mean_generated_tokens_per_second": round(sum(rates) / len(rates), 3) if rates else None,
                 "records": items, "automatic_routing_changed": False}
+
+    def erase_owner(self, *, actor_id):
+        """Erase an owner's telemetry after trusted coordinator authorization."""
+        if not self._allowed(actor_id, "inference_metrics:erase"):
+            raise PermissionError("metrics erasure is not authorized")
+        with self._lock, self._connect() as db:
+            return db.execute(
+                "DELETE FROM inference_metrics WHERE actor_id=?", (actor_id,)
+            ).rowcount
 
 
 class _Connection:

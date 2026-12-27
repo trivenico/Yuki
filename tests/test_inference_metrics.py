@@ -42,14 +42,29 @@ class InferenceMetricsTests(unittest.TestCase):
     def test_task_record_is_append_only(self):
         self.record()
         with self.assertRaises(ValueError): self.record()
-    def test_database_rejects_direct_update_and_delete(self):
+    def test_database_rejects_direct_update(self):
         self.record()
         db = sqlite3.connect(Path(self.tmp.name) / "metrics.sqlite3")
         try:
             with self.assertRaises(sqlite3.IntegrityError): db.execute("UPDATE inference_metrics SET outcome='failed'")
-            with self.assertRaises(sqlite3.IntegrityError): db.execute("DELETE FROM inference_metrics")
         finally:
             db.close()
+
+    def test_owner_erasure_requires_explicit_authorization(self):
+        self.record()
+        denied = InferenceMetricsStore(Path(self.tmp.name) / "denied.sqlite3",
+            authorize=lambda actor, action: action != "inference_metrics:erase")
+        with self.assertRaises(PermissionError):
+            denied.erase_owner(actor_id="owner-1")
+        self.assertEqual(self.store.erase_owner(actor_id="owner-1"), 1)
+        self.assertEqual(self.store.summary(actor_id="owner-1", model_digest=DIGEST)["sample_count"], 0)
+
+    def test_metadata_rejects_arbitrary_text_and_urls(self):
+        for values in ({"model_id": "https://private.example/model"},
+                       {"runtime_name": "ollama\\nsecret"},
+                       {"hardware_profile": "GPU token=secret"}):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                self.record(**values)
     def test_authorization_required_for_read_and_write(self):
         denied = InferenceMetricsStore(Path(self.tmp.name) / "denied.sqlite3", authorize=lambda actor, action: False)
         with self.assertRaises(PermissionError):
