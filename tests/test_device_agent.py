@@ -140,6 +140,29 @@ class DeviceAgentServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_sequence"):
             self.heartbeat(sequence=True)
 
+    def test_explicit_host_and_effective_capacity_fields_are_validated(self):
+        result = self.heartbeat(capabilities={
+            "host_cpu_cores": 8, "host_cpu_millicores": 8000,
+            "effective_cpu_cores": 1, "effective_cpu_millicores": 1500,
+            "cpu_cores": 1, "cpu_millicores": 1500,
+            "host_ram_total_bytes": 16_000, "host_ram_available_bytes": 8_000,
+            "effective_ram_limit_bytes": 2_000, "effective_ram_available_bytes": 1_000,
+            "ram_total_bytes": 2_000, "ram_available_bytes": 1_000,
+        })
+        self.assertEqual(result.capabilities["host_cpu_cores"], 8)
+        self.assertEqual(result.capabilities["effective_cpu_millicores"], 1500)
+        self.assertEqual(result.capabilities["host_ram_total_bytes"], 16_000)
+        self.assertEqual(result.capabilities["effective_ram_limit_bytes"], 2_000)
+
+        with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
+            self.heartbeat(sequence=2, capabilities={
+                "host_ram_total_bytes": 100, "effective_ram_limit_bytes": 200,
+            })
+        with self.assertRaisesRegex(ValueError, "invalid_capabilities"):
+            self.heartbeat(sequence=2, capabilities={
+                "host_cpu_cores": 4, "host_cpu_millicores": 8000,
+            })
+
     def test_cpu_millicores_are_accepted_and_bounded(self):
         result = self.heartbeat(capabilities={"cpu_cores": 1, "cpu_millicores": 1500})
         self.assertEqual(result.capabilities["cpu_millicores"], 1500)

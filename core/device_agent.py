@@ -146,7 +146,10 @@ class DeviceAgentService:
     def _validate_capabilities(value: Any) -> dict[str, Any]:
         allowed = {
             "os", "architecture", "cpu_cores", "cpu_millicores", "ram_total_bytes",
-            "ram_available_bytes", "gpus", "storage_free_bytes",
+            "ram_available_bytes", "effective_cpu_cores", "effective_cpu_millicores",
+            "host_cpu_cores", "host_cpu_millicores", "host_ram_total_bytes",
+            "host_ram_available_bytes", "effective_ram_limit_bytes",
+            "effective_ram_available_bytes", "gpus", "storage_free_bytes",
         }
         if not isinstance(value, dict) or set(value) - allowed:
             raise ValueError("invalid_capabilities")
@@ -159,21 +162,52 @@ class DeviceAgentService:
                 result[key] = item
         for key in (
             "cpu_cores", "cpu_millicores", "ram_total_bytes", "ram_available_bytes",
+            "effective_cpu_cores", "effective_cpu_millicores", "host_cpu_cores",
+            "host_cpu_millicores", "host_ram_total_bytes", "host_ram_available_bytes",
+            "effective_ram_limit_bytes", "effective_ram_available_bytes",
             "storage_free_bytes",
         ):
             item = value.get(key)
             if item is not None:
                 if type(item) is not int or not 0 <= item <= _MAX_VALUE:
                     raise ValueError("invalid_capabilities")
-                if key == "cpu_cores" and item > 4096:
+                if key in {"cpu_cores", "effective_cpu_cores", "host_cpu_cores"} and item > 4096:
                     raise ValueError("invalid_capabilities")
-                if key == "cpu_millicores" and item > 4_096_000:
+                if key in {"cpu_millicores", "effective_cpu_millicores", "host_cpu_millicores"} and item > 4_096_000:
                     raise ValueError("invalid_capabilities")
                 result[key] = item
         if (
             "ram_available_bytes" in result
             and "ram_total_bytes" in result
             and result["ram_available_bytes"] > result["ram_total_bytes"]
+        ):
+            raise ValueError("invalid_capabilities")
+        if (
+            "host_ram_available_bytes" in result
+            and "host_ram_total_bytes" in result
+            and result["host_ram_available_bytes"] > result["host_ram_total_bytes"]
+        ):
+            raise ValueError("invalid_capabilities")
+        if (
+            "effective_ram_available_bytes" in result
+            and "effective_ram_limit_bytes" in result
+            and result["effective_ram_available_bytes"] > result["effective_ram_limit_bytes"]
+        ):
+            raise ValueError("invalid_capabilities")
+        if (
+            "effective_ram_limit_bytes" in result
+            and "host_ram_total_bytes" in result
+            and result["effective_ram_limit_bytes"] > result["host_ram_total_bytes"]
+        ):
+            raise ValueError("invalid_capabilities")
+        if (
+            "ram_total_bytes" in result and "effective_ram_limit_bytes" in result
+            and result["ram_total_bytes"] != result["effective_ram_limit_bytes"]
+        ):
+            raise ValueError("invalid_capabilities")
+        if (
+            "ram_available_bytes" in result and "effective_ram_available_bytes" in result
+            and result["ram_available_bytes"] != result["effective_ram_available_bytes"]
         ):
             raise ValueError("invalid_capabilities")
         # cpu_cores is a legacy whole-core view of the same effective
@@ -183,6 +217,22 @@ class DeviceAgentService:
             "cpu_cores" in result
             and "cpu_millicores" in result
             and result["cpu_cores"] != result["cpu_millicores"] // 1000
+        ):
+            raise ValueError("invalid_capabilities")
+        for core_key, milli_key in (
+            ("effective_cpu_cores", "effective_cpu_millicores"),
+            ("host_cpu_cores", "host_cpu_millicores"),
+        ):
+            if core_key in result and milli_key in result and result[core_key] != result[milli_key] // 1000:
+                raise ValueError("invalid_capabilities")
+        if (
+            "effective_cpu_millicores" in result and "cpu_millicores" in result
+            and result["effective_cpu_millicores"] != result["cpu_millicores"]
+        ):
+            raise ValueError("invalid_capabilities")
+        if (
+            "effective_cpu_cores" in result and "cpu_cores" in result
+            and result["effective_cpu_cores"] != result["cpu_cores"]
         ):
             raise ValueError("invalid_capabilities")
         gpus = value.get("gpus", [])

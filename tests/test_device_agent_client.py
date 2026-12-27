@@ -145,6 +145,25 @@ class DeviceAgentClientTests(unittest.TestCase):
         self.assertEqual(sorted(values), list(range(1, 13)))
         self.assertEqual(self.sequence.read_text(), "12")
 
+    def test_discovery_distinguishes_host_inventory_from_effective_limits(self):
+        from unittest.mock import patch
+
+        with patch("core.device_agent_client._host_memory_bytes", return_value=(16 * 1024**3, 8 * 1024**3)), \
+             patch("core.device_agent_client._memory_bytes", return_value=(2 * 1024**3, 1 * 1024**3)), \
+             patch("core.device_agent_client._effective_cpu_cores", return_value=1), \
+             patch("core.device_agent_client._effective_cpu_millicores", return_value=1500), \
+             patch("core.device_agent_client.os.cpu_count", return_value=8):
+            caps = discover_capabilities()
+
+        self.assertEqual(caps["host_ram_total_bytes"], 16 * 1024**3)
+        self.assertEqual(caps["host_ram_available_bytes"], 8 * 1024**3)
+        self.assertEqual(caps["effective_ram_limit_bytes"], 2 * 1024**3)
+        self.assertEqual(caps["effective_ram_available_bytes"], 1 * 1024**3)
+        self.assertEqual(caps["host_cpu_cores"], 8)
+        self.assertEqual(caps["host_cpu_millicores"], 8000)
+        self.assertEqual(caps["effective_cpu_millicores"], 1500)
+        self.assertEqual(caps["cpu_millicores"], 1500)
+
     def test_discovery_reports_only_bounded_host_metadata(self):
         caps = discover_capabilities()
         self.assertIn("os", caps)

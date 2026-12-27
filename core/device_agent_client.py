@@ -268,7 +268,8 @@ def _effective_cpu_cores() -> int:
     return _effective_cpu_millicores() // 1000
 
 
-def _memory_bytes() -> tuple[int | None, int | None]:
+def _host_memory_bytes() -> tuple[int | None, int | None]:
+    """Return physical host RAM, without applying process/container limits."""
     if os.name == "nt":
         try:
             import ctypes
@@ -294,29 +295,48 @@ def _memory_bytes() -> tuple[int | None, int | None]:
             total = page * os.sysconf("SC_PHYS_PAGES")
             available = page * os.sysconf("SC_AVPHYS_PAGES")
             total, available = _positive_int(total), _positive_int(available)
-            if sys.platform.startswith("linux"):
-                return _effective_linux_memory(total, available)
-            return total, available
+            return total, min(available, total) if total is not None and available is not None else available
         except (AttributeError, OSError, ValueError):
             pass
     return None, None
 
 
+def _memory_bytes() -> tuple[int | None, int | None]:
+    """Return effective process RAM limit and remaining available RAM."""
+    total, available = _host_memory_bytes()
+    if sys.platform.startswith("linux"):
+        return _effective_linux_memory(total, available)
+    return total, available
+
 def discover_capabilities() -> dict[str, Any]:
-    """Return conservative, privacy-minimal effective process capabilities."""
+    """Return bounded host inventory and explicitly separate effective limits."""
+    host_total, host_available = _host_memory_bytes()
     total, available = _memory_bytes()
     cpu_cores = _effective_cpu_cores()
     cpu_millicores = _effective_cpu_millicores()
+    host_cpu_cores = _positive_int(os.cpu_count())
     result: dict[str, Any] = {
         "os": platform.system()[:80],
         "architecture": platform.machine()[:80],
+        # Legacy names remain aliases of effective capacity for existing schedulers.
         "cpu_cores": cpu_cores,
         "cpu_millicores": cpu_millicores,
+        "effective_cpu_cores": cpu_cores,
+        "effective_cpu_millicores": cpu_millicores,
     }
+    if host_cpu_cores is not None and host_cpu_cores <= 4096:
+        result["host_cpu_cores"] = host_cpu_cores
+        result["host_cpu_millicores"] = host_cpu_cores * 1000
+    if host_total is not None:
+        result["host_ram_total_bytes"] = host_total
+    if host_available is not None and (host_total is None or host_available <= host_total):
+        result["host_ram_available_bytes"] = host_available
     if total is not None:
         result["ram_total_bytes"] = total
+        result["effective_ram_limit_bytes"] = total
     if available is not None and (total is None or available <= total):
         result["ram_available_bytes"] = available
+        result["effective_ram_available_bytes"] = available
     try:
         free = shutil.disk_usage(Path.home()).free
         if _positive_int(free) is not None:
