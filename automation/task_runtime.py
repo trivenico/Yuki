@@ -240,6 +240,8 @@ class TaskRuntime:
         if not self._allowed(actor, "task:approve", task_id):
             raise PermissionError("task approval is not authorized.")
         run = self._owned_run(actor, task_id)
+        if not any(step.get("requires_approval", True) is True for step in run.definition):
+            raise WorkflowTransitionError("task does not require approval.")
         approved = self.store.approve_with_event(
             task_id, actor_id=actor, session_id=session_id,
             expected_version=expected_version,
