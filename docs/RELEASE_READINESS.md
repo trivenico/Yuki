@@ -380,3 +380,33 @@ The missing component is a distinct trusted pre-claim admission coordinator. It 
 Historical PRs #1087 and #1088 remain reference material, not safe merge units: their API/service contracts predate the current encrypted journal and release/revocation recovery. Keep the production HTTP 503 admission guard and explicit non-production legacy-mode requirement until cross-store fault-injection, concurrency, idempotency-conflict and owner/device-isolation acceptance passes.
 
 No runtime code was changed in this checkpoint; no test pass or production readiness is claimed.
+
+
+## Engineering checkpoint — 27 December 2026 (main bd4371dccbb9c2164e61ce3d23bdb05d678c0c3e)
+
+This checkpoint records a source-level reconciliation against the current canonical branch. It is not a release approval.
+
+### Effective container resource discovery — issue #567
+
+- The current implementation is in `core/device_agent_client.py`, not a separate resource-capabilities module. It resolves cgroup v2 and v1 memberships from process membership and mountinfo, bounds file reads, rejects hierarchy escapes, and applies conservative memory and CPU limits.
+- Memory discovery clamps host physical/available values to cgroup limits and usage. An unreadable/malformed discovered limit or unknown usage does not advertise the host budget as available.
+- CPU discovery respects process affinity and cgroup v2 `cpu.max` or v1 quota/period, reporting fractional capacity in millicores. Invalid or unreadable quota data yields zero schedulable CPU capacity.
+- `tests/test_effective_container_resources.py` already exercises v1/v2 memory and CPU limits, malformed/unreadable values, fractional quotas, mountinfo hierarchy mapping, escaped paths, and symlink escape rejection. Issue #567's principal implementation is therefore already present on main; do not duplicate it or port an older branch over it. Remaining release work is to verify exact-head CI, production scheduler consumption of the effective values, and platform acceptance.
+
+### Current-main and historical integration posture
+
+- The latest commit at inspection is `bd4371dccbb9c2164e61ce3d23bdb05d678c0c3e` (`bd4371dccbb9c2164e61ce3d23bdb05d678c0c3e`). The repository default branch is `main`.
+- The first 100 branch-search results were inspected. The result is paginated and is not an exhaustive branch inventory; continue with the returned cursor before making claims about all branches. Branch existence alone is not evidence that its changes are missing from main.
+- Open draft integration PRs #1610/#1611 remain stacked and dependent on trusted cloud-consent contracts. PR #1606 remains a broad, draft integration candidate. Do not merge these based solely on a mergeable flag; compare exact changed files, current-main APIs, exact-head CI, and dependency order.
+- The hosted inference admission route remains fail-closed with HTTP 503 until the separate owner-authorized pre-claim reservation coordinator can persist and recover immutable encrypted reservation intent/outcome across crashes and cancellation/revocation races.
+- Account-wide erasure, production specialist worker isolation, cloud-consent host composition, clean-install/upgrade, backup/restore, signed packaging, and operational acceptance remain release blockers.
+
+### Verification snapshot
+
+- The push-triggered workflow query for this exact commit returned 17 runs: 1 pending and 16 queued. The combined status endpoint returned no status entries. This is not a passing CI result.
+- No local tests or clean-install verification were run in this connector-only review.
+- No PR was created, merged, closed, retargeted or otherwise changed. No branch was pushed, deleted or rewritten.
+
+### Intelligence capability boundary
+
+Yuki's AGI/ASI direction remains a product capability target expressed through measurable evaluation: memory retrieval and provenance, consent-controlled adaptation, multi-step planning success, tool correctness, calibrated uncertainty, creative task quality, decision quality, latency/resource efficiency and owner-accepted outcomes. Everyday adaptation is through consent-controlled memory, preferences, retrieval and evaluated workflows; it is not automatic foundation-model weight training. Keep Python as the orchestration layer and add Rust, CUDA C++, Triton, JAX, C++, Mojo/MAX or TypeScript only for measured workloads with tested fallbacks. Self-improvement remains proposal-only pending explicit human approval; testing and deployment require separate authorization.
