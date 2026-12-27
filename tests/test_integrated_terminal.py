@@ -151,6 +151,67 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
 
         self.assertEqual(provider.close_calls, 1)
 
+    def test_worker_runtime_closes_before_provider_when_planner_startup_fails(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from integrated_terminal import _build_terminal_brain_components
+
+        events = []
+
+        class Provider:
+            def close(self):
+                events.append("provider")
+
+        class Workers:
+            def close(self):
+                events.append("workers")
+
+        provider = Provider()
+        workers = Workers()
+        config = {"max_agent_steps": 4}
+        with (
+            patch("integrated_terminal.create_provider", return_value=provider),
+            patch("integrated_terminal.YukiAgent", return_value=SimpleNamespace(provider=provider)),
+            patch("integrated_terminal.ApprovedTaskAgent", return_value=object()),
+            patch("integrated_terminal.build_local_worker_runtime", return_value=workers),
+            patch("integrated_terminal.Planner", side_effect=RuntimeError("planner startup failed")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "planner startup failed"):
+                _build_terminal_brain_components(config, object(), object())
+
+        self.assertEqual(events, ["workers", "provider"])
+
+    def test_worker_runtime_closes_before_provider_when_brain_startup_fails(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from integrated_terminal import _build_terminal_brain_components
+
+        events = []
+
+        class Provider:
+            def close(self):
+                events.append("provider")
+
+        class Workers:
+            def close(self):
+                events.append("workers")
+
+        provider = Provider()
+        workers = Workers()
+        config = {"max_agent_steps": 4}
+        with (
+            patch("integrated_terminal.create_provider", return_value=provider),
+            patch("integrated_terminal.YukiAgent", return_value=SimpleNamespace(provider=provider)),
+            patch("integrated_terminal.ApprovedTaskAgent", return_value=object()),
+            patch("integrated_terminal.build_local_worker_runtime", return_value=workers),
+            patch("integrated_terminal.Planner", return_value=object()),
+            patch("integrated_terminal.BrainRuntime", side_effect=RuntimeError("Brain startup failed")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Brain startup failed"):
+                _build_terminal_brain_components(config, object(), object())
+
+        self.assertEqual(events, ["workers", "provider"])
+
 
 if __name__ == "__main__":
     unittest.main()
