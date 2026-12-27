@@ -74,10 +74,12 @@ def test_task_event_monitor_is_idempotent_across_repeated_scans(tmp_path):
     second = monitor.run_once(actor_id="owner-a")
 
     assert first.notification_events_queued == 1
+    assert first.alerts_created == 1
     assert second.notification_events_queued == 0
+    assert second.alerts_created == 0
     history = store.notification_history(owner_id="owner-a")
     assert len(history) == 1
-    assert store.recent(owner_id="owner-a")[0]["occurrence_count"] == 2
+    assert store.recent(owner_id="owner-a")[0]["occurrence_count"] == 1
 
 
 def test_monitor_records_alert_history_but_respects_disabled_notifications(tmp_path):
