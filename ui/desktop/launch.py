@@ -1030,8 +1030,19 @@ def run() -> int:
             provider = self.onboarding_provider.currentData()
             needs_model = provider in {"openai", "ollama"}
             self.onboarding_model.setEnabled(needs_model)
-            if provider == "openai" and not self.onboarding_model.text().strip():
+            current_model = self.onboarding_model.text().strip()
+            if provider == "openai" and (not current_model or current_model == "qwen2.5:7b"):
                 self.onboarding_model.setText("gpt-4.1-mini")
+            elif provider == "ollama" and current_model == "gpt-4.1-mini":
+                self.onboarding_model.clear()
+            elif provider == "gemini" and current_model == "gpt-4.1-mini":
+                self.onboarding_model.clear()
+            self.onboarding_model.setPlaceholderText({
+                "openai": "OpenAI model, e.g. gpt-4.1-mini",
+                "ollama": "Installed Ollama model, e.g. qwen2.5:7b",
+                "gemini": "Model is selected by the authenticated Gemini CLI",
+                "defer": "Provider setup deferred",
+            }.get(provider, "Model name"))
             self.onboarding_provider_status.setText({
                 "openai": "The API key is never collected here. Set OPENAI_API_KEY in your environment or OS secret manager. A saved key's presence does not prove account access.",
                 "ollama": "Install Ollama and pull the selected model first. This setup does not contact the local server.",
@@ -1061,9 +1072,16 @@ def run() -> int:
                             else user_config_path()
                         )
                         saved_path = save_provider_preferences(target, provider_choice, model)
+                        from core.provider_readiness import build_provider_readiness
+                        readiness = build_provider_readiness({
+                            "provider": provider_choice,
+                            "openai_model": model,
+                            "ollama_model": model,
+                        })
                         self.onboarding_provider_status.setText(
-                            f"Non-secret provider preferences saved to {saved_path}. "
-                            "Credentials remain outside configuration."
+                            f"Non-secret preferences saved to {saved_path}. "
+                            + readiness["detail"] + " "
+                            + "This is a local setup check, not a live connection or inference test."
                         )
                 self.onboarding.complete_step(
                     step, accepted=True, provider=provider_choice,
