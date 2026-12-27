@@ -197,3 +197,45 @@ Both branches are based on the intermediate `security/compose-persistent-skill-r
 ### Review boundary and verification
 
 The open-PR inventory was fetched from GitHub, and the named PR file lists and patches were inspected. No PR was merged, closed, retargeted, or edited; no side branch was changed or deleted. No local tests were run for this source review. This review does not establish production readiness or a complete audit of all repository folders, PRs, issues, or branches.
+
+
+## Follow-up capability reconciliation — 27 December 2026
+
+**Reviewed source baseline:** `main` at `f2d633ad1649a2b804b6d408411df7f2471f6851`.  
+**Method:** parallel source, test, PR-patch, workflow, and branch-reference reads. No local test execution was available in this review.
+
+### PR disposition against current main
+
+| PR | Current-main evidence / review | Decision |
+|---|---|---|
+| #1492 — 100 specialist profiles | Main already has a 356-line deterministic 100-profile catalog and local Brain worker composition. The PR's catalog patch is an older 181-line version. Desktop composition still uses four generalist profiles; the 100-profile catalog is not universal runtime coverage. | Do not merge the older catalog. Track desktop runtime parity as a separate integration gap. |
+| #1545 — POSIX specialist worker fleet | Main has a host-injected manager with readiness deadlines, shutdown, handle retention and health snapshots. Its target remains a nested closure over the live supervisor/runtime; the adapter owns actual process isolation. Historical POSIX/fork assumptions do not prove Windows spawn safety. | Do not merge wholesale. Recover only a portable module-level child bootstrap, bounded descriptor and authenticated parent-owned IPC/authorization contract, with real spawn-context tests. |
+| #1592 — trusted built-in skill approval | Main's `ApprovedSkillRuntime` compares the exact constructor-time trusted built-in object, keeps imported skills behind persistent manifest review, and consumes one-shot argument-bound invocation approvals. | Main has the core trust boundary. Reconcile any narrow revocation/audit race fixes individually; no broad historical merge. |
+| #1593 — intelligence / ASI catalog | Main already contains the benchmark catalog, status surface and AGI/ASI measurement roadmap. | Avoid duplicate catalog files. Continue implementing and measuring product capabilities; do not claim AGI/ASI achievement. |
+| #1595 — consent-gated learning | Main has owner-scoped consent, preference and experience stores, task feedback, bounded event reconciliation and a host-supervised reconciliation worker. | Do not duplicate the learning ledger. Audit missing API/desktop event composition and end-to-end deletion/retention/restore evidence individually. |
+| #1614 — OpenAI SDK dependency update | PR changes only optional image/vision requirement pins to OpenAI 3.76.0. The previously reviewed PR-head quality run had unrelated failing test groups and the 3.x image/vision adapter compatibility was not established. | Keep open; do not merge until exact-head supported-platform checks and provider contract tests pass. |
+
+### Additional branch-level findings
+
+- `feat/inference-job-reservation-binding-20261121`: 60 commits ahead / 2,177 behind; 12 changed files. Current main has since evolved reservation generation checks, encrypted operation journaling and revocation recovery. The branch is not a safe wholesale merge; the separate owner-authorized pre-claim coordinator remains the blocker documented in `INFERENCE_RESERVATION_SAGA.md`.
+- `feat/hybrid-memory-retrieval`: 10 ahead / 2,941 behind; 7 files. Its retriever applies explicit scope ACL filtering before embedding calls and has useful dimension/error tests. Its separate collective vault is not the canonical owner-encrypted memory/consent service. Treat it as an algorithm reference, not a storage integration to merge wholesale.
+- `feat/desktop-onboarding-state-machine`: 46 ahead / 2,177 behind. Main already has `ui/desktop/onboarding.py` and tests, but `ui/desktop/launch.py` does not instantiate that state machine. The actual first-run UI remains a separate integration task; do not mark onboarding complete based on the state module alone.
+- `feat/specialist-worker-readiness-handshake`: 368 ahead / 2,136 behind; 99 changed files. `feat/worker-fleet-operational-reports`: 391 ahead / 2,136 behind; 103 changed files. Both are broad historical stacks, not safe cherry-pick/merge units.
+- `integration/approval-bound-sandbox-execution-foundation`: 1,636 ahead / 2,070 behind and 300 files in the compare response. It must be decomposed into independently reviewed security contracts; never merge this branch wholesale.
+
+Seven pages of branch-name inventory (700 entries) and targeted inference, memory, desktop, sandbox and worker branch searches were inspected. This is not proof that every branch's source was audited. No branch was modified or deleted.
+
+### Current runtime gaps and release implications
+
+1. The authenticated reservation-enforced inference create/retry paths still return HTTP 503 before creating/retrying a job. Preserve this guard until the separate owner-session pre-claim saga and cross-store recovery tests pass.
+2. Desktop first-run onboarding state exists but is not wired into the desktop launcher UI.
+3. The 100 specialist profiles are present in local Brain composition, but the desktop launcher currently composes four generalist agents. Profile count is not evidence of 100 active or independent model workers.
+4. Specialist process lifecycle management is not yet a spawn-safe, OS-isolated child runtime. Fake/thread adapters are not isolation evidence.
+5. Main's local `VectorMemory` is explicitly lexical BM25-style retrieval. Hybrid semantic retrieval remains a candidate capability, but must be integrated through owner-scoped encrypted memory and consent policy, not a parallel ungoverned vault.
+6. The README continues to mark Yuki as not production-ready. Release readiness requires exact-commit supported-platform CI and end-to-end acceptance, not documentation or module presence.
+
+### Verification snapshot
+
+For documentation commit `f2d633ad1649a2b804b6d408411df7f2471f6851`, the push-workflow query returned 17 queued runs and the combined-status endpoint returned no status entries. This is not a passing CI result. No local tests were run in this audit.
+
+No PR was created, merged, closed, or retargeted. No branch was rewritten or deleted. No source-code change is claimed by this documentation review.
