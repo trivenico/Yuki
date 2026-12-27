@@ -58,7 +58,7 @@ class AuthenticatedLearningAPI:
 
             if path == "/v1/learning/consent" and method == "GET":
                 try:
-                    consent = await asyncio.to_thread(self.learning.get_consent, user)
+                    consent = await asyncio.to_thread(self.learning.consent_state_for_owner, user)
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, {"consent": consent})
@@ -81,11 +81,15 @@ class AuthenticatedLearningAPI:
                     return await self._respond(send, 400, {"error": "invalid_consent_transition"})
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
+                try:
+                    consent = await asyncio.to_thread(self.learning.consent_state_for_owner, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_unavailable"})
                 return await self._respond(send, 200, {"consent": consent})
 
             if path == "/v1/learning/feedback" and method == "POST":
                 payload = await self._body(receive)
-                required = {"task_type", "rating", "corrected"}
+                required = {"task_type", "rating", "corrected", "consent_epoch"}
                 allowed = required | {"source_event_id"}
                 event_id = payload.get("source_event_id")
                 event_id_valid = (
@@ -100,6 +104,8 @@ class AuthenticatedLearningAPI:
                         or payload.get("task_type") not in _TASK_TYPES
                         or type(payload.get("rating")) is not int
                         or not 1 <= payload["rating"] <= 5
+                        or type(payload.get("consent_epoch")) is not int
+                        or payload["consent_epoch"] < 0
                         or type(payload.get("corrected")) is not bool):
                     return await self._respond(send, 400, {"error": "invalid_structured_feedback"})
                 outcome = "user_corrected" if payload["corrected"] else (
@@ -110,7 +116,9 @@ class AuthenticatedLearningAPI:
                     recorded = await asyncio.to_thread(
                         self.learning.record_user_feedback, user,
                         task_type=payload["task_type"], outcome=outcome,
-                        rating=payload["rating"], source_event_id=event_id,
+                        rating=payload["rating"],
+                        expected_consent_epoch=payload["consent_epoch"],
+                        source_event_id=event_id,
                     )
                 except ExperienceStoreError as exc:
                     if "source_event_id_conflicts_with_existing_signal" in str(exc):
@@ -121,6 +129,14 @@ class AuthenticatedLearningAPI:
                 except Exception:
                     return await self._respond(send, 503, {"error": "learning_unavailable"})
                 if not recorded:
+                    try:
+                        current = await asyncio.to_thread(
+                            self.learning.consent_state_for_owner, user,
+                        )
+                    except Exception:
+                        return await self._respond(send, 503, {"error": "learning_unavailable"})
+                    if current["consent_epoch"] != payload["consent_epoch"]:
+                        return await self._respond(send, 409, {"error": "stale_learning_consent_epoch"})
                     return await self._respond(send, 403, {"error": "local_learning_consent_required"})
                 return await self._respond(send, 201, {"recorded": True, "outcome": outcome})
 
