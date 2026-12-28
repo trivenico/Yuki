@@ -3960,3 +3960,41 @@ A fresh clean-main check reconciled the open issue titled **“fix(ci): restore 
 - The old authenticated inference API branch is 18 commits ahead and 2,980 behind. Remote transport/firewall branch is 289 ahead and 2,927 behind. Their security boundaries and API contracts require selective review, not a bulk merge.
 
 **Disposition:** the module-presence issue is no longer a valid reason to recreate files; exact-head cross-platform CI remains unverified. Preserve current mainline worker supervisor and inference lease fencing. No issue was closed and no PR/branch mutation was performed as part of this reconciliation.
+
+## Canonical-main integration audit — 2026-12-28 (follow-up)
+
+Audit base: `89addf87ffbec12b0f5d0cbf208b1cb17ed53558`. This entry records verified source/PR comparisons; it does not assert that the repository is production-ready.
+
+### Runtime identity and approval composition
+
+- `core/yuki_application_runtime.py::build_yuki_application_runtime()` constructs the Brain runtime before calling `load_or_create_local_owner_id(workspace)`.
+- `core/local_brain_application_runtime.py::build_local_brain_application_runtime()` does not accept or forward `owner_actor_id` or `approval_session_id` to the worker factory.
+- `automation/local_worker_runtime.py::build_local_worker_runtime()` already supports both trusted host inputs, but defaults to `LOCAL_OPERATOR_ACTOR` and generates a new approval session when none is supplied.
+- `core/brain_runtime.py` submits plans under the worker runtime's actor identity. Consequently, persistent conversation owner identity and Brain worker identity are not currently composed from one trusted host session.
+- Corrective contract: resolve the authenticated owner and create a host-controlled approval session before Brain construction; propagate them through typed factory parameters; never derive either from model output, prompt text, workspace config or untrusted request fields. The local owner UUID is an identifier, not an authentication credential. Hosted/API composition must use an authenticated principal.
+- Do not connect ordinary chat to `BrainRuntime.create_plan()` directly. A future handoff requires durable request identity, conversation/owner binding, canonical task digest, one-time approval, replay protection, crash recovery and authorization checks at each side-effect boundary. Keep the current deny-all chat tool default until this contract exists.
+
+### Historical PR reconciliation
+
+- PR #1499's specialist intent-routing patch is already represented in current `automation/specialist_catalog.py`: `SpecialistIntentPlanner` and ordered intent rules are present, with current-main tests. Do not copy its branch over main.
+- PR #1611's cloud-consent changes have already been selectively integrated into the current provider/application composition. Its comparison against current main is extremely divergent (1,893 commits ahead and 2,185 behind in the inspected comparison); no wholesale merge is justified.
+- PRs #1598 and #1599 remain large historical erasure/security candidates. Their concepts and tests must be reconciled individually against current owner-erasure, memory-consent and artifact-registry contracts; no blanket merge or branch rewrite.
+- PRs #1480 and #1491 overlap the current dedicated Brain and local application runtime implementations. Inspect only unique residual behavior, not their historical compositions.
+- Branch/PR search results are paginated/capped. This is a targeted audit, not an exhaustive review of every remote ref.
+
+### Open production blockers revalidated
+
+- Issue #339: the current conversation path can materialize memory before the later consent guard, creating a consent-generation/snapshot race. The guard also spans provider inference/tool rounds while holding the owner lifecycle lock and SQLite `BEGIN IMMEDIATE`. Do not remove the guard without replacing it with a bounded generation-bound snapshot/lease, cancellation and pre-dispatch/pre-persistence validation. Add deterministic revoke/re-enable, erasure-during-inference, hung-provider, lease-expiry, late-result, renewal-failure and cross-owner tests.
+- Issue #576: exact reservation-generation worker fencing is present, but the owner-authorized queued-job reserve/bind admission saga remains missing. Preserve fail-closed HTTP 503 admission until durable intent, idempotent provider outcome recording, exact reservation binding and crash recovery are implemented.
+- Issue #562: the narrow isolated Ollama executor is not a general specialist worker process boundary. The specialist manager still needs a spawn-safe child bootstrap, authenticated IPC, parent-owned task/lease broker, OS-enforced resource limits and real cross-platform process tests.
+- Issue #345: durable task idempotency/lease foundations are present, but skill execution remains in-process; do not enable general autonomous side-effecting execution before isolated execution, actor-attributed audit and independent security review.
+
+### Intelligence capability direction
+
+The current `docs/INTELLIGENCE_AND_AGI_ROADMAP.md` already defines measurable capability dimensions and a staged delivery sequence. Continue implementing consented preference learning, verified task-outcome feedback, owner-isolated memory, evidence-grounded planning, specialist routing, calibrated decisions, creativity evaluation and performance benchmarks. Everyday conversation can improve personalization through retrieval and versioned preference/feedback systems; it does not imply automatic foundation-model weight training. Treat AGI/ASI as evaluated capability targets, not claims or permission to bypass safety controls. Introduce CUDA, Triton, Rust, JAX, C++, Mojo/MAX or TypeScript only when profiling and product requirements justify them.
+
+### Verification and repository actions
+
+- Exact-head workflow snapshot for the audit base: 17 push runs observed; 12 queued, 5 pending, 0 completed. Combined status returned no entries. No passing CI claim is made.
+- This entry is documentation-only. No runtime source was changed, no tests were executed, and no PR was created, merged, closed, retargeted or rewritten. No branch was deleted.
+- Keep `main.py` as the lazy entry-point/dispatcher; keep implementation in modular packages and compose supported services through the application runtime.
