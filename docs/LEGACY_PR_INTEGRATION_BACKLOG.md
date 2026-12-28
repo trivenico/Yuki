@@ -4296,3 +4296,32 @@ Reviewed `production/phase136-isolated-self-upgrade-pipeline` against canonical 
 - Decision: preserve as a strong, narrow RSI safety candidate for a clean-base port with current-main tests and a verified isolated test runner. Do not merge the stale branch or claim the pipeline is implemented.
 
 No source code or tests were changed or run in this review.
+
+
+
+## Chronological legacy PR recovery audit — 2026-12-28
+
+A second PR search sorted by creation time (first 100 results) exposed the original PR series, including PRs #1–#102. This is a bounded oldest-page sample, not a complete all-PR review. The repository also has 34 currently open issues in the latest issue search. The branch inventory pagination was previously completed through its final cursor (1,606 branch names returned); branch existence alone is not evidence that a branch should be merged.
+
+### Exact-head checks on original PR candidates
+
+- PR #1, `feat/production-readiness-foundations`, exact head `487ad43e0b8898e72ee8616d17fdd18f1fae5c12`: open draft, 70 changed files, base `main`, GitHub reports non-mergeable. Too broad and stale for wholesale integration.
+- PR #2, `phase-3/resilience-foundation`, exact head `9bd314c682c9c965a355e78a2498ee45f742d6a4`: open draft, four files, GitHub reports non-mergeable. Compare its resilience/self-healing contracts with current recovery and worker supervision before any clean-base recovery.
+- PRs #3–#6 are stacked on prior phase branches (#3 on #2's branch, #4 on #3, #5 on #4, #6 on #5). Their mergeability flags do not make them safe for main; reconcile each feature independently against current persistence, memory, research and orchestration services.
+- PR #7, exact head `53e1f1b1021f291a4eb920b8458796b138bdb62a`: six commits ahead and 3,334 behind main; four changed files covering readiness and competitive-gap documentation/tests. Compare unique checks against the current production-readiness and intelligence roadmaps.
+- PR #8, exact head `7aff1b7734a49f4c7092972b855d30469ae16ec6`: three commits ahead and 3,334 behind main; three changed files. Its 120-role catalogue and ten-role council are declarative. The PR explicitly distinguishes role profiles from running model workers and dispatches only to explicitly registered handlers. Current main already has a bounded specialist-profile/coordinator architecture; recover only missing role taxonomy or useful tests, not the stale dispatcher.
+- PR #13, exact head `79c2d8927e1a34af75c63034c60c828590cc5e62`: four commits ahead and 3,334 behind main; three changed files. It adds a standalone SQLite queue with atomic claims, leases, retries and cancellation, while explicitly not executing tools or granting permissions. Current main has a durable workflow/task store; perform a contract-by-contract gap review before deciding whether any queue semantics remain missing. Do not introduce a second competing persistence authority.
+- PR #17, exact head `fdb083a9c7e5f0fba09d8735cb0edbb8a37e6a14`: open, 65 changed files, 16 commits ahead and 3,334 behind main, GitHub reports non-mergeable. It is a broad older runtime rewrite; inspect isolated fixes only.
+- PRs #14–#16 and #18–#21 continue the old phase chain (queue integration, worker lifecycle, CI and approval execution) with bases on preceding PR branches. They require clean-base extraction and current-main regression coverage, not chain merging.
+
+### Mainline and governance evidence
+
+- The chronological search returned the first 100 oldest PRs; it does not establish that every historical PR has been inspected. The most recently updated open-PR search independently returned 100 records. Continue in bounded pages/queries and record exact head SHAs before reviewing patches.
+- The latest main ref remained `766621ee69e044338ead02e2e892e41e10e68550`; GitHub reported the `main` branch as not protected.
+- The latest push workflow snapshot for that SHA contained 17 queued runs. No passing quality gate or production certification is established by queued runs.
+- Do not enable branch protection blindly without confirming required checks, bypass policy, maintainers and release workflow; the unprotected default branch is a release-governance gap to resolve.
+- No PRs were created, merged, closed, retargeted or rewritten in this audit. No branch was deleted or rewritten. No source code or tests were changed or run.
+
+### Recovery rule
+
+Old PRs are a feature archive, not a merge queue. For each candidate: pin the exact head, compare it to current main, inspect the actual patch and dependencies, identify functionality already present, extract only a missing bounded capability, add tests on a clean main base, execute the relevant tests and full required CI, and preserve explicit approvals and fail-closed security boundaries. Keep main.py as the canonical lightweight entry point; implementation remains in modular packages.
