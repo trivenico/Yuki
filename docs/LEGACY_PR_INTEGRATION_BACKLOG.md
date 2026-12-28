@@ -4060,3 +4060,34 @@ This pass compared selected long-lived branches against canonical `main`, inspec
 - A fresh query of the 17 push workflow runs associated with `7be538237e7d9b1fa51e77ee73c7e6b6af0179ad` still returned queued or pending states, with no completed conclusions at the time of this check. This is not a green CI result; no local test runner was available in this pass.
 - The latest repository search returned 100 open PR results (the query limit) and 34 open issues. Branch searches also returned paginated results. These are bounded observations, not exhaustive counts of all repository work.
 - No PR was created, merged, closed, retargeted or rewritten; no branch was deleted or rewritten. This update is documentation-only and records no runtime implementation completion.
+
+
+## Owner-to-Brain identity handoff audit — 2026-12-28
+
+A focused source-and-test review revalidated the remaining integration gap in the current application composition. This entry records the concrete call chain so the implementation can be completed against explicit identity and approval contracts rather than passing an owner identifier as if it were authentication.
+
+- `core/yuki_application_runtime.py`: `build_yuki_application_runtime()` currently constructs `brain_runtime_factory(...)` before calling `load_or_create_local_owner_id(workspace)`. The persistent local owner ID is then passed to memory and conversation composition, but not to the Brain/worker factory.
+- `core/local_brain_application_runtime.py`: `build_local_brain_application_runtime()` accepts cloud authorization context and an erasure fence, but does not accept or forward a trusted local owner principal or approval-session credential to `build_local_worker_runtime()`.
+- `automation/local_worker_runtime.py`: the worker factory supports `owner_actor_id` and `approval_session_id`, but defaults to the shared `local-operator` actor and generates a fresh random approval session when omitted. Its own docstring correctly requires these values to come from a trusted host session, never prompts, request bodies or workspace configuration.
+- `core/brain_runtime.py`: plan creation is attributed to the worker runtime's configured operator actor. It does not currently provide a conversation-bound durable request handoff, replay fence or explicit per-subtask approval contract.
+- `tests/test_yuki_application_runtime.py` and `tests/test_local_brain_application_runtime.py`: composition fixtures currently use a fixed `local-operator` actor and do not assert trusted owner/session propagation. Add regression coverage for the host-authenticated principal, approval-session lifetime, owner isolation, startup rollback and rejection of untrusted identity inputs before enabling conversational Brain dispatch.
+
+### Required implementation boundary
+
+1. Resolve the owner identity before constructing dependent services, but do not treat the persistent owner UUID as proof of authentication.
+2. Obtain a typed, host-authenticated local principal and approval session from a trusted desktop/CLI host boundary. Hosted/API paths must use the authenticated request principal. Never accept actor/session identity from model output, prompt text, ordinary request bodies or workspace configuration.
+3. Propagate that trusted context through the application and Brain factories into the worker runtime; remove the shared-operator fallback from production application composition while preserving any explicitly isolated test fixtures.
+4. Before connecting a conversation to plan creation, add a durable idempotent handoff bound to owner, conversation, request ID, exact task digest and approval-session generation, with replay protection and crash recovery. Side-effecting subtasks require separate explicit one-time approval; task execution and deployment remain distinct approvals.
+5. Keep conversational tool dispatch deny-all until the handoff and authorization tests pass. A UUID reorder alone is not a security fix.
+
+### Related historical PR review
+
+- PR #1498 remains an open draft with 953 commits and 301 changed files. Its broad historical composition is not a safe substitute for the narrow owner/session handoff above; current-main source already contains the shared runtime, but the trusted context is not propagated.
+- PR #1599 remains an open draft and GitHub reports it non-mergeable. Its PostgreSQL owner-operation and memory-erasure work needs contract-by-contract comparison with current SQLite/local owner services, consent-generation semantics and deployment configuration. Do not bulk-merge the divergent security rewrite.
+- The repository search returned the first 100 open PRs and branch search returned a paginated first page; the wider backlog still requires pagination and targeted review. No claim of exhaustive review is made.
+
+### Verification and next gate
+
+- Current-main source and focused composition tests were inspected through GitHub. Tests were not executed locally in this environment.
+- The 17 push workflow runs associated with commit `5d8b678aaaffea772c118c3899b37a61d8ae88c1` were queued at the time of this audit; no completed passing result is claimed.
+- No source code was changed in this pass. Do not enable conversational Brain execution until the trusted principal/session handoff, durable request binding and regression tests are implemented and verified on the exact main commit.
