@@ -4664,3 +4664,32 @@ The branch inventory was extended through pages 8 and 9 (900 branch entries samp
 - Current `main` at this audit is `73dc08fc7924e030b99efccd7eb8163457b5b450`. Its 17 push-triggered workflows are still queued or pending; no pass is claimed.
 - `main.py` remains the small lazy dispatcher. Do not move runtime implementation into the entry point.
 - No source files were changed in this audit. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No local tests were executed.
+
+
+
+### Approval-store and provider-routing branch reconciliation — 28 December 2026
+
+The paginated branch inventory has now been sampled through pages 10 and 11 (1,100 branch entries sampled cumulatively; page 11 is full and pagination continues). Focused comparisons were run in parallel against current `main`.
+
+**Provider privacy/routing candidates**
+- `fix/provider-routing-privacy-boundaries` is five commits ahead / 3,099 behind and diverged. Its exact branch-head workflows (Yuki quality gates, durable workflow store, workflow engine safety, dependency manifest audit) all passed.
+- Its proposed provider capability change is already present in current `providers/capabilities.py`: strict bounded iterable consumption, normalized provider identities, privacy classification, unknown-capability rejection, deterministic selection, and explicit cloud opt-in. The candidate's tests assume `ProviderManager.routing_registry()`, while current main's `ProviderRuntimeManager` uses the existing catalog and selection APIs. No code needs to be imported.
+- `fix/runtime-provider-capability-routing` is 29 commits ahead / 3,095 behind and diverged. Its exact branch-head workflows also passed, but the changes overlap current `providers/capabilities.py`, `providers/catalog.py`, worker routing and tests. Reconcile any genuinely missing catalog semantics at file/function level only; do not merge the branch.
+- The small task-aware routing branch reviewed earlier is similarly incompatible with the current runtime manager. Continue using the existing capability and privacy policy layer as canonical.
+
+**Skill approval-store candidates**
+- `fix/skill-approval-store-hardening` (8 commits ahead / 3,033 behind) and `fix/verify-skill-approval-sessions` (12 commits ahead / 3,033 behind) add a strict data-only skill manifest, digest-bound invocation binding, SQLite one-shot approval/launch-intent store, worker lease/fencing transitions, and tests. The first branch's four returned exact-head workflows passed; the later branch has a cancelled quality-gate run and an earlier failed quality-gate run, although its three focused supporting workflows passed.
+- Current main does not contain these new `core/skill_execution_manifest.py` or `core/skill_invocation_approval.py` files. They are therefore a real candidate capability, not a duplicate already recovered.
+- The candidate implementation is not yet a production execution boundary: it does not launch or supervise a sandbox process, verify runtime image contents, enforce OS isolation, or connect to the trusted desktop/web host handoff. Its SQLite approval store also calls `resolve_session()` before its own approval transaction in issue/authorize/consume paths; a session-revocation race must be addressed with a host-authenticated, revocation-linearized authorization contract rather than assuming the earlier session lookup remains live.
+- The branch's recovery method only accepts supervisor-confirmed dead-worker evidence; retain that property. An expired lease alone must never authorize replay of an external side effect. Preserve uncertain outcomes as terminal until an authoritative supervisor/provider reconciliation proves safety.
+- Decision: retain these branches as a selective design candidate. Before porting, add deterministic tests for logout/revocation between session validation and approval issue/consume, actor mismatch, revision change, replay, approval expiry, concurrent consumers, launch crash boundaries, and late worker results. Then integrate the authenticated host principal and a real process/container supervisor. Do not connect it to the current in-process `DurableSkillWorker`.
+
+**Other focused branch families**
+- The 1,100-entry sample includes additional portable Windows reparse-point and wheel-completeness branches, provider consent regression branches, workload-key registry branches, PostgreSQL workflow lifecycle branches, and workspace-search central authorization branches. Their names are not evidence of safety or completeness; continue reviewing exact heads and file-level diffs before any selective integration.
+- Large sandbox-execution, production-security lifecycle, worker database-role separation, and reservation-recovery branches remain deeply divergent multi-subsystem stacks. Do not merge them wholesale.
+
+**CI and current-main status**
+- Canonical `main` remains `44177d98d3c5d6bb990bdca32124472cfc7debe0`.
+- Its 17 push-triggered workflows are still queued or pending at this recheck (14 queued, 3 pending); no pass is claimed.
+- No application source code was changed in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No local tests were executed.
+- Keep the entry point lightweight, cloud routing opt-in, skill execution default-deny, inference admission fail-closed, and all self-evolution actions subject to explicit human approval.
