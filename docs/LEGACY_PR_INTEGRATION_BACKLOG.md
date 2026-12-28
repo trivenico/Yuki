@@ -4990,3 +4990,25 @@ Revalidated the current-main implementation and searched historical worker/appro
 
 **Disposition**
 No historical branch is a safe wholesale merge. No source implementation changed and no tests were run in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
+
+
+## Worker authorization and memory lifecycle branch re-audit — 28 December 2026
+
+A focused parallel comparison against canonical `main` revisited six existing branches:
+
+- `fix/local-worker-security-bootstrap`: 535 commits ahead / 2,304 behind, diverged; broad changes spanning API composition, authorization, worker/task runtime, browser tools, audit infrastructure and PostgreSQL security. It is not a safe cherry-pick unit.
+- `feat/durable-worker-central-authorization`: 151 ahead / 2,304 behind, diverged; introduces workload identity/credential issuer-verifier and authorization gateway dependencies alongside broad task/runtime changes. The concepts are relevant, but identity claims alone do not establish a trusted host session, revocation, atomic replay protection, or process isolation. Review the complete trust chain before selective recovery.
+- `fix/fence-expired-authorization-workers`: 781 ahead / 2,968 behind, diverged; broad changes across conversation, tools, provider and runtime boundaries. Not safe to merge wholesale.
+- `test/memory-lifecycle-invariants`: 190 ahead / 3,042 behind, diverged; large overlapping memory, embedding, inference, device, API and reasoning integration.
+- `fix/memory-retrieval-lifecycle-revalidation`: 193 ahead / 3,042 behind, diverged; substantially overlaps the preceding memory integration and is not an isolated patch.
+- `feat/evolution-planner-approval-gate`: three commits ahead / 3,093 behind, diverged; a narrow planner plus tests and documentation. Its approval gate is a useful design reference, but caller-supplied actor identity is not trusted authentication and cannot authorize execution.
+
+Current-main source recheck:
+- `main.py` remains a 64-line lazy dispatcher. Keep it as the single user-facing entry point; domain/runtime composition belongs in modular packages.
+- `automation/local_worker_runtime.py` still defaults `owner_actor_id` to `LOCAL_OPERATOR_ACTOR` and generates a process-local approval-session token when none is supplied. Its own contract says hosts must provide trusted authenticated inputs. This is not yet a revocable authenticated host session.
+- `core/conversation_service.py` still has a conversation-generation lease heartbeat, but that is distinct from the owner-memory consent/erasure generation lease required to protect a retrieved memory snapshot through every model/tool dispatch and persistence boundary.
+- The existing AGI/ASI roadmap already defines measurable capability dimensions and explicitly separates consented everyday learning from silent model-weight retraining. Preserve those gates.
+
+Decision: do not merge or cherry-pick any of these branches as a unit. Prioritize a host-issued, revocable local principal and durable worker handoff; then close memory snapshot-generation fencing. Keep side-effecting execution fail-closed until exact-current-main race, replay, cancellation and recovery tests pass. No autonomous code promotion, merge or deployment.
+
+This was a repository comparison and source-contract review only; no application source was changed and no tests were executed in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
