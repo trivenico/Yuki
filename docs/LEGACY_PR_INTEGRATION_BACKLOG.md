@@ -3749,3 +3749,35 @@ The compare endpoint caps the returned per-file list for very large comparisons;
 The branch search has now been paged through the first 500 results. Later pages expose substantial additional desktop/onboarding/voice, local inference, worker lease, MCP/OAuth, memory backup, owner-scoped workflow, persistent agent/session/provider, and companion-runtime work, in addition to agent authorization, sandbox, device/inference, conversation, annotation and research branches. This remains a sampled/paginated inventory, not an assertion that every branch or every closed PR has been inspected. Continue remaining branch pages and group by capability/dependency before any migration decision.
 
 **No branch was merged, rewritten, deleted or retargeted.** The purpose of this checkpoint is to prevent stale branch ancestry from contaminating the current mainline.
+
+
+## Runtime follow-up: memory lock scope and inference recovery — 28 December 2026
+
+### Newly confirmed memory/erasure lock-scope hazard (#339)
+
+A line-level read of current `core/owner_memory_service.py`, `core/owner_erasure_fence.py` and `core/conversation_service.py` adds a second concern to the previously documented stale-snapshot race:
+
+- `LazyOwnerMemoryContext.context_guard()` acquires the per-owner lifecycle file lock, then enters `OwnerErasureFence.owner_read_guard()`.
+- `owner_read_guard()` opens SQLite and executes `BEGIN IMMEDIATE`, yielding while the guard remains active.
+- `ConversationService._reply_unleased()` holds `context_guard()` around `agent_loop.run()`, which can perform remote model inference and tool rounds.
+- The fence's own contract explicitly says not to hold its SQLite write guard around network calls or long-running jobs.
+
+Therefore the current conversation path can retain a SQLite write transaction for the duration of model execution. This is a concrete lock-scope/code-path finding, not a reproduced deadlock or data-loss incident. A fix must separate short tombstone admission checks from the long-lived lifecycle/read lease, while ensuring tombstone creation and consent revocation still fence any not-yet-dispatched memory snapshot. Do not simply remove the erasure check or release all guards before dispatch. Required tests: deterministic pause between snapshot and provider dispatch; revoke/erase/re-enable; tombstone race; two concurrent owners; long provider call does not retain a SQLite write transaction; lock timeout/recovery; provider failure releases every lease. Never hold SQLite `BEGIN IMMEDIATE` across inference.
+
+### Inference/device capability recovery (#559, PRs #534–#538)
+
+Current main contains all six files named by issue #559:
+- `core/device_pairing.py`
+- `core/inference_jobs.py`
+- `automation/local_inference_worker.py`
+- `automation/remote_inference_client.py`
+- `tests/test_local_inference_worker.py`
+- `tests/test_remote_inference_client.py`
+
+This confirms the original missing-import diagnosis is stale. The issue remains open for exact-main test evidence and end-to-end device/provider acceptance.
+
+The old inference chain is not a clean mainline patch: PR #534–#537 are closed but their feature branches compare as 19–26 commits ahead and 2,991 behind current main; PR #538 is open and its branch compares 67 ahead / 2,991 behind. The compare file lists span conversations, runtime composition, device pairing, scheduler, durable task engine, memory and evaluation. Do not merge these branches wholesale or assume the closed PRs were integrated into main. Compare the current main implementations and tests against narrowly scoped protocol/security requirements before porting anything.
+
+### Exact-main CI snapshot for latest docs commit
+
+Latest documentation commit at this checkpoint: `a168c84b2e33c8295a7e228c9c3cf7179c94c157`. Its push workflow query returned 17 runs: 16 queued and 1 pending; combined status returned zero entries. This is not a passing CI result. No local checkout/test runner was available and no tests were executed in this session.
