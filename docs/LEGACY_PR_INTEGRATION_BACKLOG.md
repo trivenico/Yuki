@@ -3665,3 +3665,64 @@ Do not port this helper as an authorization boundary. A production lifecycle nee
 The latest inspected main commit before this documentation update was `d78874a02e20639947dd293674c0d953ed18f933`. Its push-triggered Actions query returned 17 runs: 14 queued and 3 pending; none had a completed conclusion. Combined status returned no status entries. Historical PR #1381 and #1390 head status endpoints also returned no status entries. This is pending/unknown, not a pass. No local checkout or test runner was available in this session.
 
 No source code or tests were changed in this audit. No PR was created, merged, closed or retargeted; no branch was deleted or rewritten.
+
+
+## Fresh mainline capability and legacy PR reconciliation — 28 December 2026
+
+Canonical main HEAD at inspection: `7d38a7988bf9eeb10055423832140b9e56c96a64`. Repository default branch is `main`; connected GitHub permissions include push/admin. This is a targeted audit of the recently active integration PRs, not an exhaustive review of every historical PR or every repository file.
+
+### Capabilities already present on current main — do not re-import from stale PRs
+
+- **PR #1593 — intelligence status and ASI research catalog:** current main contains `intelligence/status.py` and `intelligence/benchmark_catalog.py`. The status path is read-only and explicitly avoids provider probes/tool execution/AGI claims; benchmark dimensions remain unassessed until evidence exists. Treat the PR as represented, not a reason to merge its old integration branch.
+- **PR #1591 — conservative production release evidence gate:** current main contains `core/production_release_gate.py`. It is a read-only inventory and does not certify production readiness from source presence. Keep each release requirement unverified until evidence is attached to the exact release.
+- **PR #1595 — consent-gated owner preference learning:** current main contains `learning/preference_store.py`; `learning/service.py` composes owner-scoped preference storage, experience and proposal stores, and erasure-fenced cleanup; `api/learning.py` exposes authenticated learning endpoints including preferences. Do not merge the stale 41-file branch wholesale. Verify exact missing lifecycle behavior against current main tests before changing it.
+- **PR #1598 — account-erasure ledger:** current main contains `core/account_erasure_ledger.py`. This is a durable stage/request ledger, not proof that all deletion adapters, remote revocation, backup cleanup or end-to-end account erasure are composed. The large historical PR must be reviewed adapter-by-adapter; do not merge wholesale.
+- **Canonical launcher:** retain the current lazy `main.py` dispatcher. Do not copy older monolithic launcher implementations from historical branches.
+
+### Active PRs: dependency and merge decisions
+
+| PR | Current base / head relationship | Finding and next action |
+|---|---|---|
+| #416 / #417 | Legacy Phase 107/108 stack; hundreds of commits divergent from main | Useful guarded-execution and explicit handoff concepts only. Preserve owner/authentication, approval-session and durable-outbox requirements; do not merge wholesale. |
+| #1513 | Dirty/conflicted; prior exact-head checks incomplete | Awareness/execution-spec contracts may be useful, but resolve conflicts and rerun exact-head CI before considering selective recovery. |
+| #1593 | Base is old integration foundation; head `92cf5ee` | Core intelligence catalog/status already exist on main. Compare only genuinely missing docs/tests. |
+| #1591 | Base is old integration foundation; head `1452aef` | Release gate already exists on main. Verify parity and tests; do not merge duplicate implementation. |
+| #1595 | Base is old integration foundation; head `5df5938`, 41 files | Preference ledger and service/API integration already exist on main. Audit remaining differences, especially consent epochs, owner erasure and API auth; no wholesale merge. |
+| #1598 | Base is old integration foundation; head `6afab86`, 64 files | Ledger exists on main, but adapter orchestration and end-to-end erasure evidence remain separate. Inspect missing adapter contracts only. |
+| #1603 / #1604 | Stacked on non-main approval-bound / Knowledge Core bases | Knowledge Core integration and quality fixes are not proven to be on main. The base stack is not mainline; reconstruct a clean-base port only after source/API and migration review. |
+| #1610 / #1611 | Stacked cloud-consent base; #1610 conflicts | Valuable request-bound cloud consent and trusted runtime composition. Not on main as inspected; do not enable Hybrid cloud routing without the full trusted principal, audited policy, request-bound grant and regression tests. |
+| #1599 | Divergent privacy integration base | Owner-memory erasure design is valuable, but it changes many security-sensitive files. Preserve as a reference until its lifecycle/lock/fence semantics are reconciled and tested on main. |
+| #1597 | Dirty/conflicted | Owner-scoped conversation deletion is a useful gap candidate; verify generation lease and cross-store erasure semantics before a clean-base port. |
+| #1592 | Dirty/conflicted | Trusted built-in approval dispatch is security-sensitive. Review exact instance identity and one-shot approval consumption; require tests before integration. |
+| #1602 / #1604 | Stacked quality-fix branches | Test-fixture corrections may be valid, but must not weaken fail-closed assertions. Reproduce each failure on the current main SHA before porting. |
+| #1429 | Directly targets main but not mergeable; 29 files | Timezone-aware recurring scheduler is a distinct capability. It only queues workflows, but its single-host SQLite lease/scheduler model is not distributed. Review exact-head CI and duplicate scheduling/recovery semantics; no merge now. |
+| #1614 | Directly targets main; OpenAI requirement changes from 1.x range to 3.x | Treat as a breaking SDK-major upgrade. Audit provider adapters, streaming, structured outputs, retries, Python support and dependency constraints; require complete matrix CI before adoption. |
+
+### Open issue priorities confirmed in the current issue search
+
+- **#339** local persistence serialization and failure semantics; related to the stale memory-context snapshot race. Keep owner lifecycle locking and erasure-fence semantics central.
+- **#559 / #9** CI and missing inference-module/test integrity. Reproduce against exact current main; never remove tests or stub required modules merely to make CI green.
+- **#367 / #347** Windows/Linux desktop packaging, first-run onboarding and install/upgrade acceptance.
+- **#269 / #1072** Windows authentication database permissions and desktop encrypted-memory owner isolation.
+- **#345 / #562 / #561 / #576 / #568** durable task idempotency, inference deadlines, worker claim fencing, resource reservation and dispatch integration.
+- **#566 / #565 / #531 / #532** owner-authenticated device pairing, revocation and heartbeat lifecycle.
+- **#327 / #331** production approval/security review and rootless container isolation acceptance.
+- **#1112** persistent proactive monitoring and consent-gated alerts.
+- **#1100–#1105** optional language-specific accelerators/adapters/formal verification; add only when a bounded workload and measured benefit justify each runtime.
+
+### Current source-level gaps and engineering sequence
+
+1. **Brain handoff:** main composes Brain and persistent chat, but ordinary chat intentionally has deny-all tools and no explicit Brain handoff action. Thread authenticated owner identity through the application factory chain; never infer it from prompts or local owner ID possession. Establish an explicit live approval-session lifecycle, a durable handoff outbox, stable request/digest idempotency and forced approval for all conversational subtasks.
+2. **Memory snapshot race (#339):** snapshot retrieval currently precedes the later context guard. Introduce one owner-lifecycle snapshot API with consent/erasure generation and revalidation before model dispatch. Avoid nested acquisition of the same cross-process lifecycle lock and avoid holding SQLite write transactions across remote inference.
+3. **Knowledge Core:** current `knowledge/__init__.py` is only a local indexing helper entry point; the inspected expected Knowledge Core service/API modules were not found at the queried paths. Reconcile #1603's migrations, schema, authorization, citations and storage against main before porting.
+4. **Cloud inference:** queried mainline paths do not contain the proposed cloud-consent service modules. Keep cloud fallback disabled until #1610/#1611's trusted gateway/principal/policy dependencies and request-bound grants are cleanly integrated and tested.
+5. **Erasure:** current main has the ledger and learning cleanup primitives, but the existence of a ledger does not prove a complete coordinator, provider revocation receipts, device/key deletion, exports/logs/backups cleanup or verified terminal completion.
+6. **CI/CD:** require exact-head full quality, dependency/security, migration, packaged-install, Windows/Linux acceptance and release checks. Queued/pending/no-status results are not passes. Keep signed distribution and install/upgrade acceptance separate from unsigned developer bundles.
+7. **AGI/ASI capability program:** implement and measure memory retrieval quality, consent-aware adaptation, reasoning/task success, planning reliability, tool correctness, calibrated uncertainty, creativity, latency/resource efficiency, robustness and human benefit. Benchmarks do not grant permissions. Conversation-based improvement means consented memory/preferences/evaluation—not silent foundation-model weight updates. No achieved AGI/ASI claim.
+
+### Verification and mutation boundary
+
+- The audit read current-main source files, PR metadata/diffs and the first two pages of branch search results. It did not inspect every repository branch or every open/closed PR; the branch inventory is larger than the sampled pages.
+- No local checkout or test runner was available through this GitHub session. No tests were run.
+- PRs #416, #417, #1513 and the reviewed integration PRs were not merged, closed, retargeted or rewritten. No branches were deleted.
+- No new PR was created. This update is documentation-only; source integration remains gated on reproducible tests and exact-head CI.
