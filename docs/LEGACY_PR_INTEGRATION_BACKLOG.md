@@ -4226,3 +4226,32 @@ A further exact-head review checked the current shared-runtime, launcher, memory
 - The push workflow snapshot for `d81b436baee10bf57214b4c3fdcdb07ce1c50ae2` returned 17 runs: the quality gate and native desktop package jobs were queued; the other 15 jobs were cancelled. No passing current-main quality-gate result is claimed.
 - Branch inventory pagination has advanced through the first 400 branch names. A continuation cursor remains; this is not an exhaustive branch audit.
 - No source-code changes or test executions were made in this pass. No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
+
+
+
+## Owner-to-Brain factory contract recheck — 2026-12-28
+
+A fresh exact-main source read of the application, Brain and worker factories confirms the identity handoff gap and narrows the safe integration requirements.
+
+### Current call sequence
+
+- `core/yuki_application_runtime.py::build_yuki_application_runtime()` calls `brain_runtime_factory(...)` before `load_or_create_local_owner_id(workspace)`.
+- The owner ID loader's own contract explicitly says its value is a local conversation-scope identifier, not an authentication credential.
+- `core/local_brain_application_runtime.py::build_local_brain_application_runtime()` does not accept a trusted owner principal or approval-session object and does not forward either to the worker factory.
+- `automation/local_worker_runtime.py::build_local_worker_runtime()` accepts `owner_actor_id` and `approval_session_id`, but defaults to `LOCAL_OPERATOR_ACTOR` and generates a fresh approval-session token when omitted. Its docstring requires desktop/API hosts to derive these inputs from an authenticated session, never prompts, request bodies or workspace configuration.
+- `core/authorization.py::Principal` is a typed authenticated identity contract, but the existing Brain composition only uses it for optional cloud-provider authorization. It is not yet a host-authenticated local task principal or an approval credential.
+
+### Required implementation boundary
+
+1. Define a host-issued local operator session/principal contract whose constructor/issuer is owned by the trusted CLI/desktop host. Do not construct it from the persisted owner UUID, prompt text, config or arbitrary command-line arguments.
+2. Bind that host session to the local owner scope and an explicit approval-session lifecycle. Session creation, expiry, revocation and logout must be owned by the host.
+3. Pass the typed session through `YukiApplicationRuntime` -> `LocalBrainApplicationRuntime` -> `build_local_worker_runtime()`; reject missing or mismatched context for any owner-facing task operation. Preserve a deliberately restricted non-interactive/read-only mode where no authenticated session exists.
+4. Introduce a durable conversation-to-task handoff only after the session contract exists. Bind owner, conversation, request/idempotency ID, canonical task digest, policy revision and approval-session generation. Reject replay, stale generation, cross-owner access and mismatched task digests.
+5. Require a separate explicit, one-time approval for each side-effecting subtask. Test execution, code modification, deployment and self-upgrade require separate scopes/approvals; no autonomous promotion.
+6. Keep chat tool execution deny-all and worker cycles manually initiated until the above contract, durable audit linkage, recovery semantics and regression tests are complete.
+
+### Validation boundary
+
+- Current composition tests construct fake worker runtimes and verify provider/lifecycle composition; they do not establish an authenticated host session or a conversation-to-task authorization handoff.
+- The persistent owner UUID is not authentication proof. Simply moving its lookup earlier or passing it as `owner_actor_id` would not close the security gap.
+- No source change or test execution is claimed in this review. The safe next implementation is the trusted host session contract and its factory-level tests, not direct chat-to-Brain dispatch.
