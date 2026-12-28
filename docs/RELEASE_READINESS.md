@@ -465,3 +465,34 @@ Canonical main inspected: `c782f4138cd16d98b4fcadf2607c0ac46322f181`.
 - No local checkout or test runner was available through this connector session; no local test execution is claimed.
 - No source files were changed. No PR was created, merged, closed or retargeted, and no branch was rewritten or deleted.
 - Keep the release blocked until required CI completes successfully on the exact release SHA and platform/security acceptance gates pass.
+
+
+## Engineering checkpoint — 28 December 2026 (agent bridge and memory lock review)
+
+Canonical main at review start: `550a6ecab3dfda53feda365d2883fe77e06a968f`.
+
+### Memory dispatch / erasure serialization
+
+- Re-read `core/conversation_service.py` lines 300–355, `core/owner_memory_service.py`, and `core/owner_erasure_fence.py`.
+- The conversation runtime builds a memory context before entering `memory.context_guard()`, then holds that guard around the complete `agent_loop.run()`. The owner adapter's guard also holds its per-owner lifecycle file lock and the erasure fence's SQLite `BEGIN IMMEDIATE` transaction for the entire model/tool loop.
+- This is a deliberate linearization boundary for revocation, but the current implementation uses a database writer transaction across potentially unbounded provider/network work. It conflicts with the fence contract that says not to hold its guard around network calls or long-running jobs.
+- Do not remove the guard without replacement. Design and test a bounded owner-context lease with a snapshot/generation binding, short DB transactions, dispatch-time and persistence-time generation checks, absolute lease lifetime, provider deadlines/cancellation, and rejection of late workers. A renewal thread must not extend a lease forever or keep erasure blocked indefinitely.
+- Existing tests verify that revocation waits for an in-flight context guard; they do not establish bounded revocation latency or safe late-worker behavior. Required additions include stalled-provider, revoke/re-enable, erasure during inference, lease expiry/resumption, renewal failure, multi-owner writer concurrency and crash recovery.
+
+### Phase 107/108 legacy bridge audit
+
+- PR #416 adds `core/agent_execution_service.py` as a facade over planner, coordinator, approval and worker supervisor; PR #417 adds an explicit persistent-conversation agent bridge and preflight authorization checks. The designs preserve the important rule that ordinary chat remains tool-free and agent-task submission is a separate authenticated path.
+- Compared with current main `550a6ecab3dfda53feda365d2883fe77e06a968f`, PR #416's head is 698 commits ahead and 3,089 behind; PR #417's head is 712 ahead and 3,089 behind. GitHub reports both as mergeable, but both compare results are `diverged` and their bases are old. Do not merge either branch wholesale.
+- Recover the narrow service/bridge concepts only after validating owner identity propagation, authenticated actor/workspace binding, durable outbox/reconciliation, idempotent replay, exact approval digest/scope, cancellation and crash recovery against the current runtime. A caller-supplied actor string is not authentication.
+- PR #1498 remains the newer candidate for composing Brain and persistent chat under one application runtime; it also needs exact-main integration and tests before adoption.
+- PR #1513 restores bounded execution-spec and operational-awareness contracts; review it independently rather than treating its open PR status as evidence of runtime wiring.
+
+### Legacy work and current release state
+
+- PR #1599 remains draft; its own threat model calls out missing Windows destructive-cleanup coverage and the need for a real atomic distributed writer-admission fence. It is not a complete account-erasure workflow.
+- PR #1595 and #1380/#1388 contain consent-separated preference/outcome learning concepts. Keep local-learning consent distinct from model-training consent; only structured, minimized task outcomes should enter a ledger, never raw conversation content by default.
+- PR #1011 provides a side-effect-free voice-session state machine; PR #1053 addresses a narrow wake-word worker lifecycle bug. Neither by itself delivers a secure, production-ready always-listening voice service.
+- The open-PR search returned its 100-result cap; the inventory is therefore at least 100 and remains paginated. The open-issue search also returned a large active backlog; prioritize #339 persistence integrity, #576 reservation fencing, #562 worker isolation, and #347 desktop onboarding acceptance.
+- Current-main push workflows for `550a6ecab3dfda53feda365d2883fe77e06a968f` were still 14 queued and 3 pending at this review. No completed conclusion was available. No local test execution is claimed.
+- No source-code changes were made in this review. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No independent agent processes were launched; independent repository reads were batched concurrently.
+- Production readiness remains unverified. Keep autonomous code promotion/deployment disabled until persistence, owner authorization, worker isolation, cross-platform packaging, security scans and exact-SHA CI acceptance pass.
