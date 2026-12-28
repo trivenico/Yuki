@@ -4853,3 +4853,42 @@ A focused source-and-test review of `feat/provenance-aware-memory-evidence-ledge
 6. Add deterministic cross-owner, spoofed-review, erasure/review race, stale revision, WAL/backup permissions and crash/recovery tests before any current-main integration.
 
 **Disposition:** no candidate files were copied, no source code was changed and no tests were run. Preserve the branch as a reference until the above contract and current-main test evidence exist. Issue #327 remains open: the current-main rootless Docker workflow referenced by its checklist is absent, and no trusted runner or immutable worker image evidence has been established. Autonomous skill execution and self-upgrade remain disabled.
+
+
+### Current-main approval and worker composition gap — 28 December 2026
+
+This pass traced the current mainline source from `main.py` through `build_yuki_application_runtime()`, `build_local_worker_runtime()`, `DurableSkillWorker`, `ApprovedSkillRuntime`, `OneShotInvocationApprovalStore`, and `BuiltInAuthService`.
+
+**Verified mainline capabilities**
+- `core/auth.py` persists opaque session-token digests, expiry, revocation and disabled-user state. Session revocation and account disable write durable rows to `auth_session_revocation_outbox`; the host may install a handler with `set_session_revocation_handler()` and retry pending deliveries with `dispatch_pending_session_revocations()`.
+- `core/skill_invocation_approval.py` persists digest-bound one-shot approvals, approval revisions, durable launch intents, worker leases and monotonic fencing tokens. It refuses automatic reassignment after a claimed worker lease expires because expiry alone does not prove external side effects stopped.
+- `core/durable_skill_worker.py` supports one fixed task type, single-attempt policy, lease heartbeat, conservative result persistence and ambiguous-outcome handling.
+- `core/approved_skill_runtime.py` requires current persistent manifest approval for imported skills and exact-argument one-shot approval for higher-risk invocations. It does not import arbitrary entrypoints.
+
+**Critical composition gaps**
+1. `build_yuki_application_runtime()` composes Brain, conversation and owner memory but does not construct or inject a `BuiltInAuthService`, `OneShotInvocationApprovalStore`, authenticated host principal, or revocation handler.
+2. `build_local_worker_runtime()` is a separate opt-in builder. It accepts trusted host-supplied actor/session values, but defaults to `LOCAL_OPERATOR_ACTOR` and generates a process-local random approval-session secret when the host omits one. Its task authorization is a local per-runtime digest fence, not a revocable authenticated account session.
+3. The production durable skill path currently calls `DurableSkillWorker._invoke_with_lease_heartbeat()`, which invokes `ApprovedSkillRuntime.invoke()` directly in the same process. That runtime uses the separate in-memory `OneShotSkillApprovals` mechanism; it is not connected to `OneShotInvocationApprovalStore` launch intents or an isolated OS process.
+4. `BuiltInAuthService.set_session_revocation_handler()` initializes to no handler. No handler registration or durable outbox dispatch is composed by the current application runtime. Therefore the presence of an outbox does not yet revoke/fence durable skill launch intents.
+5. `OneShotInvocationApprovalStore.issue()`, `authorize_launch()` and `consume()` validate auth sessions with `resolve_session()` before opening their separate approval-store transaction. A session can be revoked between those operations. Existing tests cover already-revoked sessions and concurrent consumption, but not a deterministic validation/revocation barrier race.
+6. The authentication and invocation-approval stores are separate SQLite WAL databases. Do not "fix" the race by claiming two independent commits are crash-atomic or by holding an auth write transaction across process launch/provider execution. Choose a single transactional authority or a durable, idempotent outbox/reconciliation protocol with explicit fail-closed launch states.
+
+**Required dependency-ordered integration**
+- Define a host-owned authenticated local principal/session lifecycle; do not treat the persistent workspace owner UUID or generated local approval token as authentication.
+- Make approval issue/launch authorization linearizable against session revocation and account disable. Define crash behavior for the cross-store commit boundary before enabling it.
+- Register and supervise durable revocation delivery; revocation must fence not-yet-launched intents and prevent stale workers from creating side effects.
+- Build a portable spawn-safe worker supervisor with bounded data-only launch descriptors, parent-owned authenticated IPC, OS resource/network/filesystem restrictions, cancellation and process reaping.
+- Revalidate exact invocation digest, owner, approval revision, session/revocation generation and live lease immediately before process creation and at every side-effect boundary.
+- Only then compose the persistent approval store and isolated worker into the canonical runtime. Keep manual activation and default-deny tool policy until end-to-end acceptance passes.
+
+**Required deterministic tests**
+- Pause between session lookup and approval commit; race `revoke_session()` and `disable_user()` against issue, launch authorization and consumption in both serialization orders.
+- Crash after each cross-database write/commit boundary and replay the revocation outbox; prove no revoked session can start a new process.
+- Exercise stale approval revision, changed invocation digest, cross-owner binding, replay, worker death, late result, lease loss, process reaping and host shutdown.
+- Assert auth write transactions are never held during staging, process creation, skill execution, model inference or network calls.
+- Run current-main Linux, Windows and macOS tests plus rootless isolation evidence and independent security review.
+
+**Disposition**
+- No source behavior changed: the approval and worker pieces cannot safely be connected by simply adding imports or passing the workspace owner ID.
+- No tests were run in this pass. Keep autonomous skill execution and self-upgrade disabled until the full host-authenticated, isolated, revocable path is proven.
+- No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. `main.py` remains the thin single entry point.
