@@ -4035,3 +4035,28 @@ This pass reviewed additional open historical PRs against the current canonical 
 - `main.py` remains a 64-line lazy dispatcher. Keep it as the single launcher; do not move domain implementations into it.
 - The 17 workflow runs queried for the audit base are not evidence of a completed green run; this pass did not execute local tests.
 - No source code was changed in this follow-up. No PR was created, merged, closed, retargeted or rewritten, and no branch was deleted.
+
+
+## Follow-up branch and learning reconciliation — 2026-12-28
+
+This pass compared selected long-lived branches against canonical `main`, inspected the current learning implementation, and rechecked the push workflows for the current audit commit. It is a targeted reconciliation, not an exhaustive review of every remote branch or open PR.
+
+### Learning outcome integration — already represented on main
+
+- Current `main` contains `learning/experience_store.py`, `learning/service.py`, and `tests/test_task_runtime_learning.py`.
+- `ExperienceStore` records bounded structured task outcomes rather than conversation transcripts. It validates schema, consent metadata, timestamps, duplicate source-event identifiers, secrets, and local file boundaries.
+- `OwnerLearningService` scopes experience, preference and improvement-proposal stores by owner and integrates the shared erasure fence. `TaskRuntime` resolves learning attribution from the persisted task owner rather than the worker identity; focused tests cover this distinction and disabled local-learning consent.
+- The branch `learning/task-outcome-integration-v1` is only 9 commits ahead but 2,256 behind current `main`. Its core experience-store and task-runtime learning capability is already represented in mainline. Do not merge its historical branch. Compare any unique test coverage individually.
+- This is structured, consented personalization and strategy feedback, not automatic foundation-model weight training. Keep model-training consent separate from local learning and do not describe recorded outcomes as a training corpus.
+
+### Historical branch comparisons
+
+- `feat/approval-broker-worker-integration`: 115 commits ahead / 3,007 behind, diverged. It contains potentially relevant approval credential broker, authenticated task service and inference worker concepts, but the branch is not a safe merge base. Recover only narrowly scoped contracts after comparing against current worker IPC, task authorization, replay fencing and owner identity.
+- `feat/host-worker-process-manager`: 356 ahead / 2,253 behind, diverged, with a broad API, scheduler, worker and recurring-automation rewrite. Do not merge wholesale. Current main already has newer owner-scoped stores and worker primitives; selectively inspect unique process lifecycle tests and spawn-safe bootstrap behavior.
+- `brain/idempotent-plan-submission`: 107 ahead / 2,187 behind, diverged. Its historical `main.py` expansion and application composition are superseded by the current lazy dispatcher and shared application runtime. Do not restore the monolithic entry point. The remaining owner/session and durable handoff gap is tracked in the canonical-main integration audit above.
+
+### Current workflow observation
+
+- A fresh query of the 17 push workflow runs associated with `7be538237e7d9b1fa51e77ee73c7e6b6af0179ad` still returned queued or pending states, with no completed conclusions at the time of this check. This is not a green CI result; no local test runner was available in this pass.
+- The latest repository search returned 100 open PR results (the query limit) and 34 open issues. Branch searches also returned paginated results. These are bounded observations, not exhaustive counts of all repository work.
+- No PR was created, merged, closed, retargeted or rewritten; no branch was deleted or rewritten. This update is documentation-only and records no runtime implementation completion.
