@@ -4360,3 +4360,31 @@ Reviewed `production/phase97-auth-session-retention` and its open PR #271 agains
 - Before source recovery: review prerequisite PR #270 and the exact auth-storage diff, verify its exact-head CI/security reviews, port only the auth service contracts onto current main, add cross-owner/replay/expiry/revocation/permission-escalation and lifecycle tests, and run the complete supported CI matrix. Keep chat tool execution deny-all and task workers manually initiated until then.
 
 Decision: retain this branch as the strongest identified local-auth foundation, but do not merge or retarget PR #271 and do not claim authenticated local task execution is implemented. No source files/tests changed or run in this review.
+
+
+## Fresh recovery audit — 2026-12-28 11:35 UTC
+
+Reviewed against canonical `main` at `8b3db6faea1c0dc54adcc358eac4dfd0b272bf98`. This is a recovery triage record, not a merge authorization.
+
+### Intelligence and learning PRs
+
+- **PR #1593** (`intelligence/evidence-catalog-clean`, head `92cf5ee5a17913202460ae06d17cd6bb2f469bc1`) is draft and targets the obsolete `integration/approval-bound-sandbox-execution-foundation` base. Compared with current main, GitHub reports 1,403 commits ahead / 2,199 behind (diverged); no exact-head pull-request workflow runs were returned. Its principal additions are `intelligence/benchmark_catalog.py`, `intelligence/status.py`, CLI wiring, tests, and `docs/INTELLIGENCE_AND_AGI_ROADMAP.md`. Current main already contains the intelligence status implementation and benchmark/roadmap foundation; the main `intelligence/status.py` blob differs from the PR branch and has additional provider/status safeguards. Do not merge or cherry-pick this stacked branch. Recover only a demonstrably missing test or behavior after a focused diff against main.
+- **PR #1595** (`learning/preference-feedback-clean`, head `5df5938e7f1898f3522e524bccfee82470e76343`) is draft on the same obsolete integration base, 1,554 commits ahead / 2,199 behind (diverged); no exact-head pull-request workflow runs were returned. It adds a pairwise preference ledger, learning reconciliation supervisor, maintenance leases, API/runtime/CLI integration, and tests. Current main already has `learning/preference_store.py`, owner-scoped `OwnerLearningService` preference recording/summary/deletion, learning consent checks, and CLI learning commands. The main preference store and service differ from the PR versions and must remain canonical. Audit the reconciliation supervisor and lease additions as isolated capabilities before considering any port; do not import the PR's broad integration wholesale.
+
+### Account-erasure / inference integration
+
+- **PR #1606** (`integration/conversation-erasure-knowledge-dec19`, head `96eacbaa6c8d3a213689472cc05d0b3edcfd6700`) is draft, targets stale `fix/knowledge-runtime-protocol-contracts-dec19`, and compares 2,756 commits ahead / 2,199 behind current main (diverged; comparison capped at 300 files). Exact-head Actions returned 40 runs: 38 success, one failure (Yuki quality gates), and one cancelled learning run. A green majority is not a passing gate. The 272-file/42k-line change set spans account erasure, cloud consent, device revocation, reservations, learning, and runtime composition; preserve the mainline encrypted inference schema and current service authorities. Do not merge. Extract individual missing capabilities only after per-file current-main parity, exact-head CI, security review, and restart/cross-owner tests.
+
+### Authentication chain
+
+- **PRs #268 → #270 → #271** are a stacked local-auth chain (CLI authentication, auth database path hardening, session retention). Each branch is based on its predecessor; all are draft. Their exact branch workflows report 15/15 success, but their shared comparison to current main is 3,174 commits behind, so the green historical runs do not validate current-main integration. Main already has `core/auth.py` and the local auth/session primitives reviewed in the earlier sections of this backlog. Do not merge or retarget the stale chain. Reuse only missing, independently reviewed retention or platform-hardening behavior after comparing against the current auth implementation and adding current-main tests.
+
+### Recurring automation and open production gates
+
+- **PR #1429** remains 71 commits ahead / 2,265 behind main and is not mergeable. Its old recurring store/dispatcher duplicates current `automation/recurrence.py`, `automation/recurring_automation_store.py`, and `automation/recurring_dispatcher.py`; it also removes `tests/test_execution_receipt_store.py`. Current main has the recurrence persistence and dispatch primitives but deliberately does not start a scheduler. The remaining work is a supervised host adapter with trusted owner enumeration, live auth/erasure rechecks, per-occurrence approvals, durable lease fencing, bounded catch-up, restart recovery, and opt-in startup.
+- **Issue #576** remains the inference admission blocker: a trusted owner-authorized reserve/bind coordinator and crash-safe resolution of uncertain provider outcomes are still missing. Keep inference admission fail-closed; do not infer that resource planning or a reservation API alone makes dispatch production-ready.
+- Other open acceptance gates reconfirmed: #345 (isolated durable task execution and audit linkage), #1072 (account-scoped desktop encrypted memory/backup), #568 (atomic resource reservation integration), #562 (OS resource limits and worker composition), #327 (isolated upgrade worker evidence), #367 (Windows/Linux package and release smoke tests), and #559 (current-main cross-platform CI evidence; original missing-module diagnosis is stale).
+
+### Branch and release policy
+
+Keep `main` as the only canonical integration target. A branch being mergeable, a historical branch workflow passing, or a large commit count is not sufficient evidence. No PR was created, merged, closed, retargeted, or force-updated during this audit. No feature branch was changed. Do not claim AGI/ASI capability: expose measurable, independently validated intelligence functions and label unassessed dimensions honestly. Keep model-weight training disabled unless separately consented, governed, and independently evaluated.
