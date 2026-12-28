@@ -496,3 +496,36 @@ Canonical main at review start: `550a6ecab3dfda53feda365d2883fe77e06a968f`.
 - Current-main push workflows for `550a6ecab3dfda53feda365d2883fe77e06a968f` were still 14 queued and 3 pending at this review. No completed conclusion was available. No local test execution is claimed.
 - No source-code changes were made in this review. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No independent agent processes were launched; independent repository reads were batched concurrently.
 - Production readiness remains unverified. Keep autonomous code promotion/deployment disabled until persistence, owner authorization, worker isolation, cross-platform packaging, security scans and exact-SHA CI acceptance pass.
+
+
+## Engineering checkpoint — 28 December 2026 (consent-generation and lease design)
+
+Canonical main at review: `784f71402b7f2bd3ef5410373a7178a0d75ce25c`.
+
+### Newly verified consent-state limitation
+
+- `companion/memory.py` implements `MemoryConsentStore` as a cross-process locked JSON mapping from hashed owner IDs to boolean consent values. Missing entries fail closed. The persisted value has no monotonic generation or version.
+- `OwnerMemoryService.context_guard()` serializes the turn using the per-owner lifecycle file lock and `OwnerErasureFence.owner_read_guard()`. The latter holds SQLite `BEGIN IMMEDIATE` until the context exits. `ConversationService` holds this guard across `agent_loop.run()`, including provider and tool work.
+- A boolean alone cannot distinguish an old enabled snapshot from a later disable/re-enable cycle. A lease expiry alone is also insufficient: a stalled worker could resume after expiry and dispatch or persist using stale authorization unless each sensitive boundary checks a current fencing generation.
+- The existing consent file and the erasure/lease databases are separate persistence authorities. A future implementation must not pretend that independently updated files/databases provide one atomic transaction.
+
+### Required implementation contract before changing the runtime
+
+1. Establish one authoritative transactional owner-authorization ledger for memory consent generation, erasure tombstones, and context-lease admission/checks, or document and prove an equivalent cross-store protocol with crash-safe ordering. Avoid a non-atomic JSON/SQLite dual-write.
+2. Migrate legacy boolean consent entries fail-closed and compatibly; assign a monotonic generation. Every consent transition, including disable followed by re-enable, must invalidate all snapshots and leases from prior generations.
+3. Acquire a short-lived, owner-scoped lease against the exact consent generation and memory snapshot. The lease has an absolute maximum lifetime; renewal must not extend it indefinitely. Revocation/erasure must prevent new dispatch promptly and expose bounded drain semantics.
+4. Revalidate owner, lease token, expiry, consent generation, and erasure state immediately before every model/provider dispatch, every tool dispatch, and result persistence. Reject late results from expired, revoked, replaced, or cancelled workers.
+5. Keep provider deadlines and cancellation bounded. A provider that ignores cancellation must not retain authorization or be able to commit a result after the lease/generation is invalid.
+6. Add fault-injection and concurrency tests for revoke/re-enable during inference, erasure during inference, stale worker resumption after expiry, renewal failure, provider timeout, process crash at each lease transition, cross-owner isolation, and unrelated-owner write progress.
+
+### Historical generation-lease branch review
+
+- Compared `feat/conversation-generation-leases` with current `main`: 8 commits ahead, 3,047 behind, status `diverged`; the compare lists changes to `core/conversation_service.py`, `core/conversation_store.py`, one focused test, and a short contract document.
+- The branch's SQLite generation lease is useful as a conversation-level single-flight primitive, but it is not an owner-memory consent-generation fence. Its test only checks that a second store cannot claim an active conversation. Its contract permits a lease up to 3,600 seconds and explicitly relies on provider timeouts; it does not demonstrate bounded consent revocation, late-worker dispatch rejection, or cross-store atomicity with memory consent and erasure.
+- Decision: do not merge the branch wholesale. Reuse only the conversation single-flight concept after the owner authorization/generation protocol is designed and tested against current mainline.
+
+### Verification and change status
+
+- Exact-SHA push workflow lookup for `784f71402b7f2bd3ef5410373a7178a0d75ce25c` returned 17 runs (12 queued, 5 pending in the latest snapshot); no completed conclusion was available.
+- No local checkout or test runner was available in this connector session. No local tests or CI pass are claimed.
+- This checkpoint records source inspection and a design/branch audit only. It does not change runtime behavior or certify production readiness. No PR was created, merged, closed or retargeted, and no branch was rewritten or deleted.
