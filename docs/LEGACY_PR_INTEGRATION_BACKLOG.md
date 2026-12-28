@@ -3866,3 +3866,26 @@ Fresh source inspection confirms the memory race and lock-scope issue described 
 **Deterministic acceptance suite:** revoke → erase → re-enable between snapshot and dispatch must reject the stale marker; concurrent toggles and restart must preserve generation monotonicity/fail closed; lease loss must cancel and block result persistence; owner isolation must hold; no nested lifecycle lock and no SQLite write transaction across inference.
 
 PR #1599 was freshly compared at 1,692 commits ahead / 2,177 behind main, with a 62-file cross-cutting delta. Treat as design evidence only; no wholesale merge. No source code was changed in this checkpoint because this connector session cannot execute the required deterministic concurrency tests or full suite. Do not claim the fix is implemented.
+
+
+## Fresh exact-main checkpoint — inference reservation cancellation reconciliation (28 December 2026)
+
+**Canonical repository state:** default branch remains `main`; latest main commit observed is `13e0d1228d1ceb40a6cef7caa27ef61d3c49abdc`. The current `core/inference_jobs.py` blob is `02994e74ea6384c89e6f2522f6b794625f396389`.
+
+### PR #1088 review — do not merge the historical stack wholesale
+
+PR #1088 (`fix/inference-cancel-releases-reservation-20261121`) remains open/draft, with 229 commits and 12 changed files. It targets the historical `feat/inference-job-reservation-binding-20261121` base, not current `main`. Its head is `9eec350b48be4ea1797a8f28be7fb1f108b47c52`; GitHub reports mergeable, but that only describes its own base relationship and is not evidence of safe integration with current main.
+
+A focused comparison of the PR's `core/inference_jobs.py` patch against current main shows that the mainline has already implemented a distinct durable terminal-release protocol:
+
+- `cancel_job()` commits the terminal cancellation and encrypted reservation-release intent in the same pairing/jobs SQLite transaction through `_enqueue_terminal_reservation_release()`.
+- `reconcile_pending_reservation_releases()` processes bounded pending release operations and validates owner, device, job/task, reservation ID, fencing token and terminal job state before acknowledging the ledger release.
+- The current tests include atomic journaling for a known reservation, idempotent reconciliation, ledger identity mismatch rejection, unresolved reservation outcome fail-closed behavior, cancellation/completion race, and cancellation/lease-renewal race.
+
+The PR's branch describes a broader alternative saga covering reservation binding, completion, cancellation, device revocation, lease renewal, expiry recovery and startup/poll reconciliation. Its API names and journal schema differ from current main (`operation_type`/completion-result journal versus main's `operation_kind`/encrypted terminal-release journal). Copying only the PR's cancellation or journal methods would create competing protocols. The correct next step is a test-by-test contract comparison of the remaining reservation bind/complete/revoke/expiry paths, then narrow clean-main fixes only where a current-main regression is demonstrated. Keep PR #1088 draft; do not merge its 229-commit historical stack based solely on GitHub's mergeable flag.
+
+### Exact-head CI snapshot
+
+For `13e0d1228d1ceb40a6cef7caa27ef61d3c49abdc`, the push workflow query returned 17 runs (15 queued and 2 pending in the observed snapshot); combined commit status returned no entries. This is not a passing CI result. No local checkout/test runner was available in this session and no tests were executed. No source code was changed by this checkpoint.
+
+**Mutation boundary:** no PR created, merged, closed, retargeted or rewritten; no branch rewritten or deleted. Continue prioritizing issue #339's memory snapshot/lease lifecycle and exact-main CI before any release claim.
