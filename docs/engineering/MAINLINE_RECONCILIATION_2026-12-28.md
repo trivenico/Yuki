@@ -254,3 +254,70 @@ or test execution was available in this connector-only session.
 No source implementation was changed in this follow-up sweep. No test suite is
 claimed as passing. No new PR was created, and no existing PR or branch was
 merged, closed, retargeted, rewritten or deleted.
+
+
+## Runtime-level verification follow-up — 28 December 2026
+
+A focused second-pass source inspection verified the inference path against
+current `main` rather than relying on old PR descriptions.
+
+### Device and inference runtime: integrated API, intentionally blocked admission
+
+The authenticated device API is already composed in `api/inference.py` and
+mounted through the runtime. Browser owner sessions and device bearer
+credentials are distinct; pairing challenge creation is owner-authenticated,
+device pairing is one-time, and heartbeat/registry/revocation routes exist.
+The API constructor rejects mismatched pairing, authentication, reservation
+and inference-job service instances. It also requires an encrypted reservation
+journal when reservation-backed inference is enabled.
+
+The inference-job service already has:
+- owner/device/task-bound reservation binding;
+- active-reservation and fencing-token checks during worker claim, renewal and
+  completion;
+- a hashed worker lease token and explicit expiry behavior;
+- encrypted durable reservation-operation intent/outcome journaling;
+- bounded reconciliation of terminal reservation releases.
+
+However, the owner-facing `POST /v1/inference/jobs` and retry routes deliberately
+return HTTP 503 with
+`reservation_bound_admission_unavailable` when the production reservation
+service is enabled. This is correct fail-closed behavior, not a missing API
+route. The remaining work is the authenticated reserve/bind orchestration:
+validate the owner session and active device, create an idempotent queued job,
+reserve capacity using an execution-scoped secret and exact owner/device/job
+identity, bind the returned reservation ID and fencing token, and durably
+reconcile every partial-failure/crash window. Do not enable the endpoint until
+that workflow and its race/crash tests are complete.
+
+### Memory consent snapshot race: exact acceptance contract
+
+`CompanionMemory.context_entries()` reads and ranks the bounded snapshot under
+its in-process lock and owner read fence, then returns it. The conversation
+service composes that text before appending the user turn. The later
+`context_guard()` serializes session consent changes with provider execution,
+but does not identify which consent generation produced the already-built
+snapshot. A disable followed by re-enable between retrieval and dispatch can
+therefore make an old snapshot appear authorized by the new consent state.
+
+The corrective change must add a monotonic, durable consent/erasure generation
+(or an equivalent unforgeable snapshot revision) to the retrieval result.
+Immediately before dispatch, the conversation service must validate that the
+snapshot's generation is still current while holding the short lifecycle
+guard. A mismatch must discard the snapshot and either rebuild under the
+current generation or proceed without memory. Do not hold a SQLite write
+transaction across model/provider execution. Add a deterministic barrier test
+for retrieve -> disable/erase -> re-enable -> resume, plus normal consent,
+contention, cross-process fencing and provider-failure cleanup tests.
+
+### Current workflow and change status
+
+For commit `6a06e3cfff8a2ae66ee389c2ec392d4c3837e0fb`, the latest queried push
+workflow response still showed 16 queued runs and 1 pending run, with no
+completed conclusions. No local checkout or test runner was available through
+the connected repository interface, so no tests are claimed as executed.
+
+This pass made no source-code changes. It corrects and sharpens the integration
+status: device API routes are present; reservation-bound job admission remains
+deliberately unavailable until orchestration is complete. No PR was created,
+merged, closed or retargeted.
