@@ -3726,3 +3726,26 @@ Canonical main HEAD at inspection: `7d38a7988bf9eeb10055423832140b9e56c96a64`. R
 - No local checkout or test runner was available through this GitHub session. No tests were run.
 - PRs #416, #417, #1513 and the reviewed integration PRs were not merged, closed, retargeted or rewritten. No branches were deleted.
 - No new PR was created. This update is documentation-only; source integration remains gated on reproducible tests and exact-head CI.
+
+
+## Branch divergence checkpoint — 28 December 2026 (page 3)
+
+A fresh compare against canonical `main` confirms that the recently active legacy PR branches are not small deltas from today's tree. GitHub compare results:
+
+| PR | Branch | Ahead | Behind | Status |
+|---|---|---:|---:|---|
+| #1429 | `feat/recurring-schedule-rules` | 71 | 2,235 | Diverged |
+| #1614 | `dependabot/pip/openai-gte-3.76.0-and-lt-4.0` | 1 | 381 | Diverged |
+| #1593 | `intelligence/evidence-catalog-clean` | 1,403 | 2,169 | Diverged |
+| #1591 | `ops/production-release-gate-clean` | 1,374 | 2,169 | Diverged |
+| #1595 | `learning/preference-feedback-clean` | 1,554 | 2,169 | Diverged |
+| #1598 | `privacy/account-erasure-contract-clean` | 1,871 | 2,169 | Diverged |
+| #1603 | `integration/knowledge-core-reconciled-dec19` | 1,668 | 2,169 | Diverged |
+| #1611 | `integration/cloud-consent-provider-composition-dec19` | 1,893 | 2,169 | Diverged |
+| #1599 | `privacy/owner-memory-erasure-clean` | 1,692 | 2,169 | Diverged |
+
+The compare endpoint caps the returned per-file list for very large comparisons; counts are the authoritative metadata returned for these refs. In particular, #1593/#1591/#1595/#1598 already have important corresponding primitives on current main, so their high ahead counts are not evidence that the full feature is missing. Reconcile actual source contracts and tests, not branch commit counts.
+
+The branch search has now been paged through the first 300 results. It exposes a very broad historical surface (agent authorization, runtime composition, sandbox, device/inference, conversation, memory, desktop, annotation and research branches). This remains a sampled/paginated inventory, not an assertion that every branch or every closed PR has been inspected. Continue branch pages and group by capability/dependency before any migration decision.
+
+**No branch was merged, rewritten, deleted or retargeted.** The purpose of this checkpoint is to prevent stale branch ancestry from contaminating the current mainline.
