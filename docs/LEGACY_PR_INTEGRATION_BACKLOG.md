@@ -3781,3 +3781,18 @@ The old inference chain is not a clean mainline patch: PR #534–#537 are closed
 ### Exact-main CI snapshot for latest docs commit
 
 Latest documentation commit at this checkpoint: `a168c84b2e33c8295a7e228c9c3cf7179c94c157`. Its push workflow query returned 17 runs: 16 queued and 1 pending; combined status returned zero entries. This is not a passing CI result. No local checkout/test runner was available and no tests were executed in this session.
+
+
+### #1599 memory-context candidate: snapshot plus renewable use lease (targeted review)
+
+A direct read of PR #1599's head (`6c0f7b22d2768b03f08b3a98eefbfc5ec16a13df`) found a concrete candidate design for the current mainline memory issue:
+
+- `OwnerMemoryContextAdapter.context_snapshot()` reads consent, matching entries and conflict metadata through one short coordinator operation.
+- `context_use_scope()` obtains a renewable owner-bound distributed lease. The PR's `ConversationService` enters this scope before snapshot retrieval and retains it through provider execution; lease loss is folded into cancellation and checked before and after model execution.
+- This avoids holding the current mainline SQLite `BEGIN IMMEDIATE` erasure read transaction across inference.
+
+This is a design reference, not a port recommendation yet. PR #1599 is draft, based on `integration/approval-bound-sandbox-execution-foundation`, with 62 changed files and 323 commits; its PostgreSQL coordinator, migrations, pool lifecycle, runtime composition and recovery paths form a coherent dependency set. A partial copy of the adapter or context lease would create a false safety boundary.
+
+Before a clean-main port, require deterministic tests for atomic snapshot/consent, drain-vs-lease acquisition, revoke/erase waiting for prior leases, cancellation on renewal failure, guaranteed release on all exception paths, no SQLite write transaction across inference, owner/generation token binding, coordinator outage/restart, expired/stale worker, drain timeout and Windows erasure behavior. Keep the PR draft until exact-head CI, schema/migration review and independent security review pass. Review comment added to #1599 (GitHub comment ID `8138541807`).
+
+No source code was changed in this pass. This narrows the next source implementation to an explicit adapter contract and clean-base dependency plan rather than an untested guard rewrite.
