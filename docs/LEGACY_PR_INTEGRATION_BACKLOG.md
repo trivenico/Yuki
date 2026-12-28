@@ -4508,3 +4508,19 @@ This pass used parallel GitHub source, issue, PR and branch reads. No repository
 
 The current-main memory lifecycle defect remains unchanged: snapshot acquisition and consent-generation validation are not atomic, while the existing long context guard holds a SQLite write transaction during model/tool execution. Preserve the fail-closed behavior until a short snapshot + expiring context-use lease design is implemented and deterministically tested. No source patch or tests were run in this recheck.
 
+
+
+### PR #1599 context-use lease review — 28 December 2026
+
+A focused re-read of PR #1599 found a potentially reusable design beyond its previously recorded erasure work:
+
+- Its `OwnerMemoryService` adds an atomic `context_snapshot()` that reads consent, ranked entries and contradiction metadata under one short owner-operation lease.
+- It adds a separate renewable `context_use_scope()` lease, with renewal failure surfaced through a lease-lost signal. The PR's conversation-service patch enters that scope before snapshot construction and retains it through model execution; the cancellation predicate combines caller cancellation with lease loss.
+- Its PostgreSQL coordinator separates ordinary operation leases from a reversible context-admission gate, with generation-bound context leases, drain-before-consent-transition and recovery paths. This is conceptually closer to the required snapshot-plus-context-use lifecycle than the current mainline SQLite read guard.
+
+This remains a candidate design, not an approved production implementation. PR #1599 is draft/non-mergeable, spans 62 files (+8,109/-226), targets the obsolete `integration/approval-bound-sandbox-execution-foundation` base, and compares as 1,692 commits ahead / 2,204 behind `main` (the compare response is capped at 300 files). No pull-request-triggered workflow runs were returned for its exact head `6c0f7b22d2768b03f08b3a98eefbfc5ec16a13df`. Its own lifecycle documentation also records that production runtime wiring is incomplete, filesystem effects are not generally atomic with PostgreSQL, and erasure still has a same-UID namespace mutation threat-model boundary. Do not merge or cherry-pick the PR wholesale.
+
+Before selectively porting any of this design, independently verify: (1) every model/tool dispatch checks the current context lease generation; (2) lease renewal failure cancels provider/tool work and rejects late persistence; (3) the drain gate cannot reopen after failed consent persistence or owner erasure; (4) process crash and database failover recover stale leases safely; (5) filesystem/keyring cleanup is idempotent and platform-safe; (6) owner authorization and audit are enforced at resource-owning boundaries; and (7) current-main tests plus disposable PostgreSQL fault-injection tests pass on the exact proposed commit. No source changes or tests were run in this review.
+
+The separate prompt-budget regression is present in current main: `core/conversation_service.py` checks the combined base prompt plus memory context against the 10,000-character execution-loop limit before appending the user message. Keep that pre-persistence guard when evaluating any conversation-service port.
+
