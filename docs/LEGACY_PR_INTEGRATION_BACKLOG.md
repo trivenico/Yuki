@@ -4799,3 +4799,28 @@ This pass rechecked the canonical launcher, worker process lifecycle, trusted ac
 - No reviewed branch is a safe wholesale merge into current main. Several contain useful narrowly scoped concepts, but the security-sensitive worker and identity contracts need one dependency-ordered vertical slice and current-main integration tests.
 - The canonical `main.py` remains the single lightweight startup entry point; do not move service implementations into it.
 - This pass made no application source-code change and ran no local tests. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
+
+
+### Agent evaluation, memory evidence and isolated worker branch audit — 28 December 2026
+
+**Current-main verification**
+- `automation/agent_evaluation.py` (300 lines) and `tests/test_agent_evaluation.py` (235 lines) already exist on main. The implementation records reviewer-attributed, immutable-subject-digest reviews, applies ACL callbacks, enforces independent reviewer/quorum and score thresholds, supports idempotency, and has tests for revoked reviewers, concurrency, persistence and bounded review counts. The three-commit `feat/independent-agent-evaluation` branch is 3 ahead / 3,087 behind and only adds these same two files plus documentation. Do not port duplicate code; audit the current implementation's production composition and authenticated reviewer identity instead.
+- `automation/agent_task_journal.py` and `automation/task_runtime.py` already provide a task journal adapter, lease renewal and recovery surfaces. The seven-commit `feat/agent-lease-renewal-coordination` branch is 7 ahead / 3,083 behind and changes the same runtime/journal vertical slice. Review its tests and invariants individually; do not merge a stale duplicate journal.
+- The seven-commit `feat/provenance-aware-memory-evidence-ledger` branch adds `knowledge/evidence_ledger.py` and tests, but that module is absent from current main. It is a candidate for selective recovery only after checking evidence provenance, owner isolation, immutable source references, retention/deletion and memory-consent generation. No source was ported in this pass.
+- The 32-commit `feat/isolated-agent-worker` branch adds a task store, result contract, sandbox manifest and orchestration tests. It is 2,216 commits behind and diverged. It does not constitute a safe current-main worker supervisor without a verified OS isolation boundary, authenticated host identity, resource limits, process lifecycle/reaping and cancellation/recovery integration.
+- `feat/supervised-sandbox-worker-process` is 1,023 commits ahead and 2,962 behind, with broad API/runtime/provider/OAuth/worker changes; it is not a safe merge unit. The 361-commit specialist deployment branch is similarly broad and diverged.
+
+**Intelligence and memory disposition**
+- Current `docs/INTELLIGENCE_AND_AGI_ROADMAP.md` remains a capability roadmap and measurement plan, not an AGI/ASI achievement claim.
+- Current-main agent evaluation is a usable foundation for measured reasoning/review quality, but reviewer identity and independent execution must be host-authenticated; a quorum score alone is not proof of correctness.
+- The historical memory-evidence ledger is potentially useful for provenance and contradiction handling, but must be integrated with the current owner-memory consent and erasure-generation lifecycle. Do not create a second memory store or bypass current erasure fences.
+
+**Repository and CI snapshot**
+- Continued branch inventory through branch-search cursors 200–600: 500 additional branch names inspected, including worker isolation, provider transport, memory, OAuth, model registry, benchmark, evolution and sandbox families. Comparisons were made for 14 focused branches.
+- Open repository search returned 100 open PRs and 34 open issues. The results are search-window snapshots, not an exhaustive list of every historical or closed PR.
+- Latest verified main commit at review start: `d590ccdc82dd557e92a9120e149fc6e2394dc4a3`. Its 17 push-triggered workflows were all queued when checked; no passing CI result is claimed.
+- Open blockers still include #327 (approval and isolated upgrade workers), #345 (durable task idempotency/lease recovery), #559 (inference quality gates), #576 (pre-claim reservation binding), #1072 (account-isolated desktop memory), and #339 (local persistence concurrency/failure semantics).
+
+**Disposition**
+- No source code was changed and no local tests were run. The current evidence does not justify importing any of these divergent branches wholesale.
+- No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. Current `main.py` remains the 64-line lightweight dispatcher.
