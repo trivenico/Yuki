@@ -4498,3 +4498,13 @@ Do not fix this by simply removing the guard, moving retrieval inside it (nested
 ### Verification boundary
 
 This pass used parallel GitHub source, issue, PR and branch reads. No repository checkout is attached to the current conversation, and no local test runner is available; no tests are claimed as executed. No source file was changed in this pass. Preserve the fail-closed inference API, owner/session boundaries, one-shot approvals and disabled autonomous self-upgrade promotion. No PR or branch state was changed.
+
+
+### Memory recovery PR recheck — 28 December 2026
+
+- PR #1484 (draft, 7 files, +264/-24) is a narrow candidate for its provenance/conflict-validation improvements in `core/memory_context.py` and associated tests. Its conversation integration still materializes memory before entering the lifecycle guard, and it does not introduce a consent/erasure generation token or bounded context-use lease. It therefore does not fix the current stale-snapshot race. Do not merge the PR as a unit; compare the provenance validator and conflict metadata logic against current main, then selectively recover only missing behavior with current-main regression tests.
+- PR #1599 (draft, 62 files, +8,109/-226, non-mergeable) contains substantial owner-erasure, PostgreSQL coordination, storage composition, worker, API and runtime changes. Its breadth and cross-store implications make wholesale merge unsafe. Treat the PostgreSQL owner-operation coordinator and any genuinely missing bounded memory lifecycle primitive as isolated review candidates; require current-main schema/migration parity, owner isolation, revocation/erasure fault injection, crash recovery and exact-head CI before porting.
+- The branch `brain/memory-context-provenance-integrity` is 64 commits ahead and 2,203 behind `main` and diverged across runtime composition, launcher, terminal, CLI, provider management and tests. It is not a safe merge unit. Its old changes to `main.py` also conflict with the current lightweight-dispatcher architecture.
+
+The current-main memory lifecycle defect remains unchanged: snapshot acquisition and consent-generation validation are not atomic, while the existing long context guard holds a SQLite write transaction during model/tool execution. Preserve the fail-closed behavior until a short snapshot + expiring context-use lease design is implemented and deterministically tested. No source patch or tests were run in this recheck.
+
