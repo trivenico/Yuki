@@ -3544,3 +3544,42 @@ PR #1380 (experience ledger) and PR #1388 (task outcome integration) remain open
 ### Validation boundary
 
 This research review did not install or execute any Awesome REA tool or benchmark. No WebsiteBench/ClawBench score is attributed to Yuki. No source code was changed by this section. External tool adoption remains gated on licensing, security review, isolated tests and explicit owner approval.
+
+
+## Fresh mainline audit: learning event integration and canonical launcher — 2026-12-28
+
+Re-read the live implementations and exact changed-file patches for PRs #1380, #1388, #1476 and #1593.
+
+### Learning integration: main is ahead of the historical PR stack
+
+Current automation/task_runtime.py already has a more complete owner-learning integration than the simple post-transition callback in PR #1388:
+- Learning dependencies must be injected together with a trusted owner resolver.
+- It snapshots the resolved owner's consent epoch before task completion/failure.
+- Terminal task events carry a consent epoch, owner digest and eligibility marker; no task payload, prompt, transcript or artifact is copied into the learning ledger.
+- Post-commit learning writes are best-effort and use the consent epoch as a replay/revocation fence.
+- Bounded reconciliation replays committed terminal events idempotently, checks reconciliation authorization, verifies the owner digest and re-resolves owner identity, and rejects stale/revoked consent generations before writing.
+- The durable workflow store owns a reconciliation cursor; the learning service owns the content-minimal owner-scoped signal ledger.
+
+PR #1380's experience-store implementation is represented by current learning/experience_store.py and the owner-isolated OwnerLearningService. PR #1388's proposed TaskRuntime callback is superseded by the more complete current-main implementation above. Neither stacked PR should be merged or cherry-picked wholesale. Any missing behavior must be demonstrated by a focused contract test against current main.
+
+### Canonical launcher and intelligence catalog
+
+- PR #1476's older main.py rewrite predates the current canonical lazy dispatcher. Current main.py routes chat, terminal, desktop, web and CLI surfaces without importing their implementation stacks at module import time. Keep the current file; do not restore the PR's older launcher.
+- PR #1593's intelligence/benchmark_catalog.py, intelligence/status.py and CLI integration are present in current main. The roadmap and benchmark catalog define measurable capability dimensions but explicitly remain unscored and do not assert AGI/ASI.
+- Current yuki_cli.py exposes learning consent, proposal generation/list/dismissal, bounded learning reconciliation, intelligence status and benchmark catalog commands.
+
+### Remaining learning gap
+
+The current proposal store is advisory-only: it persists content-free evidence-digested proposals with proposed/dismissed states. It has no authenticated one-shot approval, no strategy artifact/version registry, no offline evaluation run record, no immutable candidate artifact, and no separately approved activation lifecycle. Do not retrofit approval into the proposal status field or treat a CLI confirmation as a durable authenticated approval.
+
+Before implementation, define and test a separate lifecycle with:
+1. Server-derived owner identity and authenticated approval principal (never caller-provided owner IDs or booleans).
+2. A one-time approval record bound to exact proposal/evidence digest, allowed task family, strategy version, scope, expiry and owner; atomic consumption, replay prevention and revocation.
+3. A declarative allowlisted strategy/configuration artifact only. No code, tool, permission, privacy-routing, secret, or deployment mutation.
+4. Offline evaluation with immutable input provenance, consent epoch, held-out tasks, baseline, regression/safety gates, integrity digest and rollback metadata.
+5. A second, separate approval to activate the evaluated artifact; default remains recommendation-only.
+6. Tests for owner crossover, approval replay, digest/scope/version mismatch, expiry, revocation, concurrent consumption, audit failure, consent revocation/erasure during evaluation, artifact tampering, regression rejection and rollback.
+
+### Current validation boundary
+
+This was a source and patch review through GitHub; no local checkout or test runner was available. No tests were executed and no CI pass is claimed. The documentation update does not activate learning, model training, tool permissions or deployment. No PR was created, merged, closed or retargeted; no branch was deleted or rewritten.
