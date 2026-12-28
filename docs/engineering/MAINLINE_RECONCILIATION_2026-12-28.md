@@ -321,3 +321,30 @@ This pass made no source-code changes. It corrects and sharpens the integration
 status: device API routes are present; reservation-bound job admission remains
 deliberately unavailable until orchestration is complete. No PR was created,
 merged, closed or retargeted.
+
+## Follow-up source and legacy-branch audit — 28 December 2026
+
+### Memory consent generation: refine the implementation boundary
+
+A second source pass compared the current memory and learning consent stores and the authenticated owner-memory adapter.
+
+- `companion/memory.py:MemoryConsentStore` persists only a mapping from owner digest to a boolean. It has no revision/epoch, so a disable -> re-enable transition is indistinguishable from the earlier enabled state.
+- `learning/consent.py:LearningConsentStore` already implements a schema-versioned `consent_epoch`, including migration from schema v1 and monotonic increments on consent changes/deletion. This is a useful migration pattern, not a reason to couple the two consent domains.
+- `core/owner_memory_service.py:LazyOwnerMemoryContext.context_entries()` takes the per-owner `.lifecycle` file lock and owner read fence while retrieving the snapshot. The conversation service later enters `context_guard()`, which independently takes the lifecycle lock and checks the current boolean consent.
+- The retrieval adapter rechecks consent after retrieval I/O, but a disable followed by re-enable after retrieval and before the later guard can still make the earlier snapshot look current. This remains a source-level race hypothesis, not a reproduced exploit.
+- Do not simply call retrieval while already inside `context_guard()`: the current adapter's lifecycle locking contract must be made explicitly re-entrant/lease-aware before changing lock nesting. Do not hold the owner-erasure SQLite write transaction or lifecycle file lock across provider/network execution.
+
+A safe next patch should make retrieval return an immutable bounded snapshot with its exact consent epoch, then compare that epoch under the short pre-dispatch lifecycle guard. A mismatch must discard the snapshot and rebuild under the current epoch or proceed without memory. Preserve separate consent domains and owner erasure fencing. Acceptance must include the deterministic retrieve -> disable -> re-enable -> resume test, plus cross-process serialization, tombstone races, provider failure and lock-order/deadlock tests.
+
+### Legacy PR and branch comparison
+
+- PR #1492's 100 bounded specialist profiles are already integrated on main through `automation/specialist_catalog.py`, `automation/local_worker_runtime.py` and the read-only CLI catalog command. Its historical branch is based on `brain/local-brain-application-runtime`; do not merge its older worker wiring over the current activation/approval/runtime contracts. The catalog represents task-routing profiles, not 100 independent always-running agents.
+- PR #1610/#1611 remain a stacked cloud-consent integration on historical integration bases. PR #1611's existing review correctly identifies a critical identity-lifetime concern: a provider-construction-time principal can become stale after owner switch, logout, expiry or revocation. Keep the current per-request authenticated principal at the actual cloud dispatch boundary; do not copy a long-lived principal into a shared provider instance. Cloud dispatch remains fail-closed until the full host-to-dispatch path is composed and tested.
+- PR #1598's 64-file account-erasure integration is based on an older integration branch and overlaps many current mainline files. Its coordinator/worker/API/backup slices require exact interface and restore-tombstone review; no wholesale merge.
+- The branch-name inventory has now been extended through three pages (up to 300 names); a continuation cursor remains. This is a broad sample, not an exhaustive inventory of all branches or PRs.
+
+### Exact-head CI checkpoint and change boundary
+
+For main commit `eab0779e640f37c6e0186ffa4b013f3a964f365e`, the latest queried push-workflow response contained 17 runs (14 queued, 3 pending) and the combined commit-status response contained no entries. No completed passing run was returned. No local test runner or checkout was available through this connected repository session; no tests are claimed as executed.
+
+No source implementation, PR state, or branch state was changed in this follow-up. No PR was created. Keep inference admission and cloud dispatch fail-closed until their stated acceptance gates pass.
