@@ -4590,3 +4590,21 @@ This continuation refreshed the default-branch head, the first 100 most recently
 - Existing high-priority blockers remain: trusted local host-session handoff into worker execution; memory snapshot/context-use lease and erasure races; isolated specialist execution and durable task recovery; pre-claim inference reservation and crash reconciliation; cross-platform persistence, desktop and release evidence.
 
 No source-code behavior is changed by this record. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No tests were executed in this audit. Preserve default-deny worker execution and fail-closed inference admission until their exact-main security and fault-injection gates pass. AGI/ASI remain Yuki capability objectives measured through reproducible reasoning, learning, memory, performance, decision, problem-solving, creativity, robustness and human-benefit evaluations; this repository does not claim to have achieved AGI or ASI.
+
+
+
+### Focused provider-health PR and expanded branch audit — 28 December 2026
+
+A direct two-file diff review of draft PR #1570 found that its core behavior is already present and more carefully integrated on current `main`:
+
+- Current `automation/specialist_worker.py` records a failed live probe as a failed provider outcome, measures bounded probe latency, and records against the provider identity captured/resolved for that probe.
+- Current main additionally resets provider context around the request, resolves and validates active/probed provider identity, handles health telemetry persistence failure explicitly, and keeps the provider availability gate closed before invoking the model handler.
+- PR #1570's two-file patch is older and narrower. Its test changes the invalid-NUL-input case to expect an outcome count of one, even though current main validates and rejects that input before the probe/handler path. That assertion is not a safe port to current main. The PR branch is draft and diverged (278 commits ahead / 2,209 behind); do not merge or cherry-pick it.
+
+The recurring-automation PR #1429 was also checked at the file-list level. Its branch adds a scheduler service, scheduler worker, health reporting, systemd examples and workflow, but deletes `tests/test_execution_receipt_store.py`. It remains 71 commits ahead / 2,275 behind current main and diverged. Its scheduler code is a design reference only until the trusted host owner registry, live per-owner authorization/erasure checks, per-occurrence approvals, bounded catch-up, durable lease fencing, idempotent recovery and shutdown behavior are independently reconciled. Restore/preserve the deleted receipt-store coverage; do not merge the branch as-is.
+
+The branch inventory was expanded through five 100-entry API pages (500 branch entries sampled). These pages contain many potentially relevant strands for memory, isolated skill execution, evolution, model routing, desktop, MCP and provider work. This is not an exhaustive branch inventory; continue pagination and compare promising candidates to current main by exact changed files and tests rather than branch names or ahead counts alone.
+
+The current main commit at the start of this review was `07de8f5d891aa1236b28567fa566cecc8c26db19`. Its 17 push-triggered workflows remain queued or pending at this check; the Yuki quality-gate run's 13 jobs are all queued. No test pass is claimed. The inference reservation issue #576 remains fail-closed at API admission pending a distinct owner-authorized pre-claim reserve/bind coordinator and crash-boundary reconciliation. The durable task issue #345 remains blocked on isolated skill execution and actor-attributed audit/security review.
+
+No source behavior changed in this review. No PR was created, merged, closed or retargeted, and no branch was rewritten or deleted. No local test execution was available in this connector-only session.
