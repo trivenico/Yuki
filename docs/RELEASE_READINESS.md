@@ -435,3 +435,33 @@ Canonical main commit inspected: `f632d5c392651ae8d90ada105fdc7d74f6e145f4`.
 6. Preserve separate gates for code changes, task execution, release approval and deployment. No autonomous RSI proposal may self-approve, test in a privileged environment, merge or deploy.
 
 This checkpoint records workflow configuration and the exact-head Actions snapshot only. It does not certify a successful test suite, a secure production deployment, a signed release, or production readiness.
+
+
+
+## Engineering checkpoint — 28 December 2026 (memory lifecycle and legacy integration)
+
+Canonical main inspected: `c782f4138cd16d98b4fcadf2607c0ac46322f181`.
+
+### Owner-memory lifecycle finding
+
+- `ConversationService._reply_unleased()` obtains the consented memory context and later enters `memory.context_guard()` around the full `agent_loop.run()` call.
+- The current `OwnerMemoryService.context_guard()` takes the per-owner lifecycle file lock and then calls `OwnerErasureFence.owner_read_guard()`.
+- `OwnerErasureFence.owner_read_guard()` opens SQLite with `BEGIN IMMEDIATE` and holds that write transaction until the context manager exits. In the conversation path this spans model inference and any tool rounds.
+- The fence's own contract says its write guard must not be held across network calls or long-running jobs. The current conversation usage therefore creates avoidable writer contention and can delay consent revocation/erasure behind a slow or stalled provider.
+- Removing the guard without replacement is unsafe: a stale consented memory snapshot could still be dispatched after revocation. The required replacement is an atomic snapshot plus consent generation, a short transaction for snapshot/lease acquisition, a bounded owner-context lease with an absolute lifetime, generation checks before every model/tool dispatch and before result persistence, and provider timeout/cancellation with fail-closed handling for late workers.
+- Required regression coverage: revoke/re-enable during a turn, erasure while inference is in flight, hung provider, lease expiry and late worker resumption, renewal-thread failure, cross-owner isolation, and concurrent unrelated-owner writes.
+- No source change is recorded in this checkpoint. Do not treat the existing lifecycle guard as proof of a production-safe long-running inference lease.
+
+### Historical PR reconciliation
+
+- PR #1599 contains useful owner-erasure and audit-bootstrap work, but remains a draft integration candidate. Its documented limits include Windows destructive-cleanup coverage, same-UID namespace mutation, and the need for a real distributed writer-admission fence. Do not merge it wholesale.
+- PRs #416 and #417 describe a unified guarded agent execution service and a conversation-to-agent bridge. Their approval, identity, outbox/reconciliation and exact-head CI requirements must be checked against the current runtime before integration. Ordinary chat must remain tool-free unless a separately authenticated, explicitly approved handoff path is composed.
+- Existing issue #576 remains the tracking point for owner-authorized pre-claim inference reservation admission; keep the production create route fail-closed until durable reserve/bind recovery and fault-injection acceptance exist.
+- Existing issue #562 remains open for specialist worker process isolation, hard deadlines, resource limits and spawn-safe host lifecycle. The isolated Ollama child process is not proof of specialist worker fleet isolation.
+
+### Exact-head verification snapshot
+
+- The current-main push snapshot returned 17 workflow runs for `c782f4138cd16d98b4fcadf2607c0ac46322f181`: 13 queued and 4 pending, with no completed conclusions in that snapshot.
+- No local checkout or test runner was available through this connector session; no local test execution is claimed.
+- No source files were changed. No PR was created, merged, closed or retargeted, and no branch was rewritten or deleted.
+- Keep the release blocked until required CI completes successfully on the exact release SHA and platform/security acceptance gates pass.
