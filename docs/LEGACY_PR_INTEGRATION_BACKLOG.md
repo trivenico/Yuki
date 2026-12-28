@@ -4631,3 +4631,36 @@ A further branch review expanded the paginated branch sample through pages 6 and
 - The latest `main` remains `689df070490d8bf4158d0f20c2a4a70b49469b3d`. Its 17 push-triggered workflow runs were still queued or pending at this refresh; no pass is claimed for this commit.
 - The lightweight `main.py` dispatcher remains unchanged as the single supported entry point. Keep runtime composition in modular packages.
 - No source behavior changed in this audit. No PR was created, merged, closed, or retargeted; no branch was rewritten or deleted. No local tests were executed. Preserve default-deny skill execution and require exact-current-main CI plus platform-specific isolation and recovery tests before enabling it.
+
+
+
+### Provider routing, workload identity and extended legacy branch audit — 28 December 2026
+
+The branch inventory was extended through pages 8 and 9 (900 branch entries sampled cumulatively; pagination continues beyond this point). A focused parallel comparison covered task-aware model routing, workload identity, memory/learning, resource-aware inference, worker approval, and task reconciliation.
+
+**Task-aware model routing**
+- `feature/task-aware-model-routing` is a small two-file candidate (114-line provider router plus 83-line tests), only two commits ahead of its historical base but 3,031 commits behind current `main`, and diverged.
+- Its privacy-first profile concept is useful, but it assumes `provider_manager.routing_registry()` and `create_routed_adapter()`. Current `ProviderRuntimeManager` does not expose either method; it exposes `catalog()`, `current_provider()`, `current_selection()`, and `create_selected_adapter()`. Its profile preferences also assume provider names and readiness semantics that must be derived from the live sanitized catalog, not hard-coded as guaranteed capability.
+- Current main already has `providers/capabilities.py` and `providers/routing_policy.py` for bounded capability-aware and privacy-aware selection. Do not import the branch as-is. A safe follow-up would adapt task profiles to those existing primitives and to the actual runtime manager, preserving per-request cloud consent and never silently falling back.
+
+**Workload identity contracts**
+- `feat/workload-identity-contracts` is a focused 12-file change set (typed claims, EdDSA-only key metadata, signer/resolver/revocation/replay protocols, task and lease-generation binding, and tests), 18 commits ahead / 2,293 behind and diverged.
+- Current main has `core/authorization.py` with trusted `Principal`, immutable authorization requests and fail-closed policy evaluation, but no equivalent workload credential claims/signer/key resolver/replay-state contract was found in the inspected paths.
+- This is a plausible selective architecture candidate for remote worker identity, but its types do not authenticate tokens by themselves. Any port must include a concrete trusted verifier, issuer/key registry, atomic one-time replay store, revocation and rotation behavior, audience/task/lease-generation checks, and host composition. Do not add a claims dataclass alone and mistake it for authenticated identity.
+
+**Memory, learning and semantic retrieval branches**
+- `feat/yuki-memory-intelligence`, `feat/yuki-memory-retrieval`, `feature/agent-learning-orchestrator`, `feature/specialist-outcome-learning-integration`, and `feature/persistent-semantic-vector-index` are large, overlapping historical integration lines (roughly 87–191 commits ahead and over 3,000 behind current main). They modify conversation, owner memory, specialist workers, embeddings, inference, API runtime and evaluation together. Do not merge or cherry-pick these stacks wholesale.
+- The current main already has owner-scoped preference learning and a consent-gated memory path; the outstanding concern remains memory snapshot generation/revocation and long-lived context-use fencing, not absence of a broad memory package. Reconcile isolated storage/retrieval or outcome-evaluation primitives only after lifecycle, attribution, deletion and owner isolation are proven against current main.
+
+**Inference and task-reconciliation branches**
+- `feat/wi-6u14-r-idempotency-task-reconciliation` is a very large divergent integration line (782 ahead / 2,293 behind) touching coordinator, task runtime, PostgreSQL stores, inference, API, and workers. It is not a safe patch unit.
+- `feature/resource-aware-inference-v1` and the worker-approval branch similarly bundle device pairing, model scheduling, memory, and worker/runtime changes. Current issue #576 remains correctly fail-closed: reservation-bound API admission stays 503 until a separate authenticated pre-claim reserve/bind and crash-recovery protocol is implemented and fault-tested.
+- Keep the existing exact reservation identity, generation and encrypted journal constraints. Do not port an older cancellation/release patch without checking current cancellation reconciliation and every durable/external commit boundary.
+
+**Windows container path follow-up**
+- Added a focused review comment to existing draft PR #519 (comment ID 8146466648) documenting its exact Windows quality-gate failure and requesting Windows-specific bind-mount path normalization and adversarial path tests. This did not create a PR or change any branch. The PR remains draft and must not be wired into the live skill worker until approval consumption, live fencing, image/runner verification, process supervision, and exact-current-main cross-platform tests exist.
+
+**Current-main state**
+- Current `main` at this audit is `73dc08fc7924e030b99efccd7eb8163457b5b450`. Its 17 push-triggered workflows are still queued or pending; no pass is claimed.
+- `main.py` remains the small lazy dispatcher. Do not move runtime implementation into the entry point.
+- No source files were changed in this audit. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No local tests were executed.
