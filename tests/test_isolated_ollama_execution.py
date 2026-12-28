@@ -234,13 +234,18 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                 "generate_chat",
                 8,
             )
+        valid_value = {
+            "text": "safe",
+            "tool_calls": {"tool_calls": []},
+            "finish_reason": "stop",
+        }
         self.assertEqual(
             _validate_provider_envelope(
-                {"ok": True, "value": {"text": "safe"}},
+                {"ok": True, "value": valid_value},
                 "generate_chat",
                 8,
             ),
-            {"text": "safe"},
+            valid_value,
         )
 
     def test_child_protocol_json_rejects_duplicate_keys_and_non_finite_numbers(self):
@@ -326,13 +331,14 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
             def __init__(self):
                 self.parent = Connection()
                 self.child = Connection()
+                self.process = Process()
 
             def Pipe(self, *, duplex):
                 self.assert_duplex = duplex
                 return self.parent, self.child
 
             def Process(self, **_kwargs):
-                return Process()
+                return self.process
 
         context = Context()
         with patch(
