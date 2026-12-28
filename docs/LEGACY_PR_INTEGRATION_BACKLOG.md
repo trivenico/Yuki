@@ -4954,3 +4954,39 @@ Reviewed current intelligence, benchmark, learning and desktop modules alongside
 
 **Disposition**
 No historical branch is a safe wholesale merge. Current main already contains much of the learning and onboarding functionality previously left behind; remaining work is integration and production acceptance, not duplicating the old package. No source files changed and no tests were run in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
+
+
+### Worker execution and approval production gate revalidation — 28 December 2026
+
+Revalidated the current-main implementation and searched historical worker/approval branches after the previous integration audit.
+
+**Current-main facts**
+- `automation/worker_process_manager.py` is a host-injected process lifecycle manager. Its adapter contract delegates process creation, environment construction, OS isolation, resource limits, signals and secret delivery to the deployment host. It explicitly says test fakes do not prove isolation.
+- `automation/worker_supervisor.py` runs bounded finite cycles and explicit lease recovery; it does not create background threads or autonomously retry uncertain tasks.
+- `core/durable_skill_worker.py` still calls `self.runtime.invoke(skill_name, argument)` in the worker process. It enforces fixed `skill.invoke`, one attempt, lease heartbeat and metadata-only result persistence, but it is not an OS-isolated skill executor.
+- `core/skill_invocation_approval.py` persists exact invocation bindings, one-shot approval state, durable launch intents, worker leases and fencing tokens. However, `issue()`, `authorize_launch()` and `consume()` resolve the actor/approver session in the auth database before opening the approval database transaction. The auth DB and approval DB do not share an atomic commit.
+- `tests/test_skill_invocation_approval.py` covers already-revoked sessions, wrong actor, stale approval, binding mismatch, concurrent consumption, lease fencing and recovery. It does not deterministically pause between session resolution and approval transaction commit to test revocation/disable races.
+- The current mainline worker process manager is a lifecycle seam, not an implementation of a trusted spawn-safe bootstrap, OS sandbox or durable approval-to-process handoff.
+
+**Historical branch disposition**
+- `feat/durable-worker-central-authorization` (151 ahead / 2,303 behind) is a broad divergent change across task runtime, authorization, workload credentials, browser/MCP, skill worker and API composition. It is not a safe merge or cherry-pick unit.
+- `feat/worker-approval-credential-broker` (109 ahead / 3,041 behind) and `fix/approval-broker-worker-identity` (125 ahead / 3,041 behind) bundle approval brokers with inference, device, memory, API and worker changes. They are broad historical integration stacks, not narrow current-main fixes.
+- `fix/revalidate-actor-before-approval-consume` (17 ahead / 3,042 behind) is an older approval/manifest implementation predating the current persistent launch-intent and fencing store; its files appear as a historical divergent subsystem, not a patch compatible with current-main schema and runtime.
+- `feat/host-worker-process-manager` and `feat/specialist-worker-readiness-handshake` are broad, divergent worker/runtime integrations. Their process-manager and readiness concepts are represented in current main; no wholesale import is justified.
+- Other worker branches include claim-bound approval, POSIX adapters, worker fleets and central authorization. Any candidate must be reviewed against the current runtime/lease contracts and Windows/macOS/Linux spawn semantics before selective recovery.
+
+**Issue #327 release gate**
+- Confirmed `.github/workflows/phase144-rootless-docker.yml` and `.github/workflows/phase137-rootless-podman.yml` are absent from current main.
+- The required trusted self-hosted `yuki-rootless-docker` runner, immutable approved worker image digest and evidence for non-root execution, read-only filesystem, no network, resource limits, secret non-forwarding and cleanup are not established by the inspected mainline files.
+- Keep autonomous skill execution, general autonomous task execution and self-upgrade disabled. Ordinary CI and an injected test adapter are not substitutes for runtime isolation evidence.
+
+**Required next implementation sequence**
+1. Define a host-owned authenticated worker principal/session with expiry, revocation and owner binding; do not treat workspace owner UUID or caller-provided worker ID as authentication.
+2. Design crash-recoverable approval finalization across the auth and approval stores. A worker must not claim a staged launch intent until the authenticated authorization decision is durably finalized. Revocation must fence not-yet-started intents; already-started external work is uncertain and must not be replayed.
+3. Add deterministic barrier tests for session revocation/account disable racing with approval issue, launch authorization and consume, plus process-crash injection between cross-store commits and outbox replay.
+4. Implement a portable spawn-safe supervisor with bounded data-only launch descriptors, parent-owned authenticated IPC, immutable image digest, OS-enforced filesystem/network/resource restrictions, cancellation, process reaping and late-result rejection.
+5. Revalidate owner, task, invocation digest, manifest/artifact digest, approval revision, session generation and lease fence at launch and every side-effect boundary.
+6. Run exact-head Linux, Windows and macOS tests plus trusted rootless container fault-injection and independent security review before enabling the worker path.
+
+**Disposition**
+No historical branch is a safe wholesale merge. No source implementation changed and no tests were run in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
