@@ -485,3 +485,16 @@ Required deterministic regression:
 5. Add companion cases for revoke-only, erase without re-enable, concurrent owner isolation, and a failure while reading the generation/erasure fence.
 
 No source patch was made in this checkpoint: a safe fix requires a deliberate snapshot API and lifecycle refactor rather than a second retrieval nested under the current locks. No local test runner or checkout is available through the connected repository interface, so source changes should be gated on deterministic tests and exact-head CI. Issue #339 remains open.
+
+### Memory snapshot lock mechanics — follow-up design clarification
+
+The lock implementation confirms why a naive nested read is unsafe:
+- `file_lock(path)` takes a process-local non-reentrant lock keyed by the sibling `.lock` file, then takes an OS-level exclusive file lock.
+- The lazy owner adapter's `context_entries()` acquires `file_lock(namespace / ".lifecycle")` and then the owner erasure read guard.
+- Its `context_guard()` acquires that same lifecycle lock and erasure read guard, and is currently acquired only after the prompt snapshot has already been materialized.
+
+Therefore the safe refactor must provide one outer turn-scoped context manager that owns the lifecycle lock and erasure read guard, and a distinct internal retrieval primitive that explicitly assumes those guards are already held. The latter must not reacquire either lock. Conversation orchestration must enter the turn scope before retrieval, calculate and validate the exact prompt budget before persisting the user turn, and retain the scope through model dispatch/completion. This preserves the existing linearization policy (an already-authorized in-flight turn may finish; revocation waits) without a stale snapshot gap.
+
+Do not implement the shortcut of moving the existing `context_entries()` call inside `context_guard()`: its nested `file_lock` would block on the same process-local non-reentrant lock. Do not replace the file lock with a long-lived SQLite write transaction around inference.
+
+Additional acceptance tests should assert lock acquisition count/order (exactly one lifecycle lock per turn), that retrieval and prompt-budget rejection occur before the user message is persisted, that revocation blocks until a model call already inside the turn scope finishes, and that a turn starting after revocation/erasure observes no memory. Include lock/read/fence exceptions and verify fail-closed behavior.
