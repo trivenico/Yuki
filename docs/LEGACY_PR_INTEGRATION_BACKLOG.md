@@ -4466,3 +4466,35 @@ The owner-to-Brain authorization gap remains unresolved on current main:
 ### Verification boundary
 
 This was a source and history reconciliation pass through GitHub's repository interface. No local checkout or test runner was available in this session; no tests are claimed as run or passed. No source-code change is claimed by this audit. The authenticated task handoff remains a production blocker, and the existing fail-closed behavior must remain in place until it is closed with regression coverage and exact-head CI evidence.
+
+## Fresh production-gate source review — 2026-12-28
+
+### Conversation memory snapshot and erasure lease — Issue #339
+
+Re-read current-main blobs during this pass:
+- `core/conversation_service.py` (`a2713d9ec3b7f073a2ccae2eea449eef5030a290`)
+- `core/owner_memory_service.py` (`fce8fa6024d89c2375444e4c465b637e26992801`)
+- `core/owner_erasure_fence.py` (`c2e26fb7ae9327b6123767e49b906fba15e91f34`)
+- `core/json_file_store.py` (`f8abdacff66d0928f2ca4adf239d82c68d7d2f31`)
+- `tests/test_conversation_service.py` (`2eba2b2fa0c5c6d6e5963b14e276d1498467ce57`)
+
+Current call sequence still materializes `memory_text` before entering `memory.context_guard()`. The later guard checks current consent, not the generation under which that snapshot was retrieved. A revoke/erase/re-enable interleaving can therefore make a pre-erasure snapshot appear eligible under newly enabled consent. Separately, `LazyOwnerMemoryContext.context_guard()` holds the owner `.lifecycle` file lock and `OwnerErasureFence.owner_read_guard()` over the full `agent_loop.run()` call. `owner_read_guard()` uses SQLite `BEGIN IMMEDIATE`, so provider latency and tool rounds can hold a write transaction. This conflicts with the erasure-fence contract that forbids holding its write guard over network calls or long-running jobs.
+
+Do not fix this by simply removing the guard, moving retrieval inside it (nested lifecycle file locking can deadlock), or keeping SQLite `BEGIN IMMEDIATE` around inference. Required design: short atomic snapshot acquisition with opaque consent/erasure generation; a bounded, separately fenced context-use lease with absolute expiry; exact generation validation immediately before each model/tool dispatch and before result persistence; revoke/erase invalidates old snapshots and leases; provider cancellation/deadline and late-result rejection. Add deterministic revoke/erase/re-enable, tombstone-vs-dispatch, blocked-provider/no-write-transaction, cross-owner, lease expiry, renewal failure and crash-recovery tests. No source patch or reproducer was run in this pass.
+
+### Inference and worker acceptance — Issues #559, #562, #568, #576
+
+- Issue #559's missing-module diagnosis is stale: the named inference modules and test files are present on `main`. Its latest recorded CI analysis identifies test-fixture corrections, not reasons to relax production contracts: complete the exact three-field provider response fixture; capture the returned fake process rather than reading a nonexistent context attribute; make Windows worker fixtures satisfy `lease_seconds > provider.timeout + 15`; and release/join the heartbeat thread before temporary-directory cleanup. Full Windows evidence remains incomplete because the captured run was cancelled. No local tests were run here.
+- Issue #562's narrow local Ollama spawned-provider boundary is implemented, but specialist worker fleet spawn bootstrap, authenticated readiness/IPC, OS-enforced per-child memory limits and fleet-wide process admission remain separate blockers. Do not conflate provider-operation isolation with specialist-worker sandboxing.
+- Issue #568's atomic reservation ledger is present and tested in source, but it is not a dispatch coordinator. Issue #576 remains the admission blocker: the production API deliberately returns `503 reservation_bound_admission_unavailable` until trusted pre-claim reserve/bind coordination and cross-store crash recovery exist.
+
+### Legacy PR decisions
+
+- PR #1073 is an 18-file, 2,093-addition desktop memory/lifecycle stack and is marked non-mergeable. Issue #1072 records that account-scoped encrypted namespaces and important tests have already been selectively recovered to main; outstanding OS-keyring, backup/restore, key-erasure and cross-platform release evidence remains. No wholesale merge.
+- PR #1088 is marked mergeable but changes 12 files with 3,929 additions and modifies CI, device revocation, reservations and inference cancellation. Mergeability alone is not evidence of compatibility; require exact-head CI, file-level transaction review and cancellation/revocation fault tests before any selective port.
+- PR #1594's classified cloud-consent stack substantially overlaps the request-bound consent proposal in PR #1610. Current production inference remains fail-closed. Reconcile the store, provider routing and migrations against current authorization APIs before importing any component; no branch merge.
+- PR #1570 is a narrow provider-health accounting change (one implementation file and its tests). It remains a candidate for a later exact-file review and focused CI run; no change was made without a testable checkout.
+
+### Verification boundary
+
+This pass used parallel GitHub source, issue, PR and branch reads. No repository checkout is attached to the current conversation, and no local test runner is available; no tests are claimed as executed. No source file was changed in this pass. Preserve the fail-closed inference API, owner/session boundaries, one-shot approvals and disabled autonomous self-upgrade promotion. No PR or branch state was changed.
