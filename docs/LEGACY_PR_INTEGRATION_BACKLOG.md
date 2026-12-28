@@ -3998,3 +3998,40 @@ The current `docs/INTELLIGENCE_AND_AGI_ROADMAP.md` already defines measurable ca
 - Exact-head workflow snapshot for the audit base: 17 push runs observed; 12 queued, 5 pending, 0 completed. Combined status returned no entries. No passing CI claim is made.
 - This entry is documentation-only. No runtime source was changed, no tests were executed, and no PR was created, merged, closed, retargeted or rewritten. No branch was deleted.
 - Keep `main.py` as the lazy entry-point/dispatcher; keep implementation in modular packages and compose supported services through the application runtime.
+
+## Follow-up historical capability reconciliation — 2026-12-28
+
+This pass reviewed additional open historical PRs against the current canonical source. These are selective recovery decisions, not a claim that every remote branch has been exhaustively inspected.
+
+### PR #1429 — timezone-aware recurring automation
+
+- The recurrence calculation capability is already on `main`; the current `automation/recurrence.py` matches the historical deterministic rule module.
+- Current main has the owner-scoped `automation/recurring_automation_store.py`, authenticated `api/recurring_automation.py`, and `automation/recurring_dispatcher.py` integrated with the shared `OwnerErasureFence` and `WorkflowRunStore`.
+- The historical PR adds a parallel `RecurringJobStore` schema, API and scheduler service. Its dispatcher does not carry the schedule owner into workflow creation or share the current erasure-fence contract. The branch is divergent and GitHub reports it non-mergeable.
+- Historical PR-head CI also had a dedicated recurrence suite pass but the quality gate failed during test collection due to imports absent on that old branch. That is not evidence about current-main CI.
+- Decision: preserve the stronger current-main owner-scoped implementation. Do not merge the historical store/API/dispatcher. If scheduler hosting is still missing, implement a narrow host-owned scheduler adapter over the current store and dispatcher with trusted owner enumeration, owner/session/erasure revalidation, idempotent enqueue, health and graceful shutdown.
+
+### PR #1492 — 100 specialist profiles
+
+- Verified current `automation/specialist_catalog.py` contains 100 profile tuples across the four execution families. Current tests cover the catalog and intent routing; current CLI exposes catalog inspection.
+- The profiles are bounded task-routing definitions, not 100 always-running model instances. They share a limited number of execution families and existing approval/concurrency controls.
+- Decision: capability already recovered on main. Do not duplicate the catalog or replace current worker activation/provider-health composition with the older branch.
+
+### PR #1545 — POSIX specialist worker fleet
+
+- The historical branch adds a readiness handshake and real POSIX fork adapter, but the adapter requires a single-threaded main-thread bootstrap and forks live runtime/worker callables.
+- That is not a portable solution for threaded API/desktop hosts or Windows, and the branch does not itself prove OS-enforced resource limits, filesystem isolation, secret isolation or parent-owned authorization/lease brokering.
+- Current main already has bounded worker launch descriptors, authenticated/replay-fenced IPC primitives and a host-injected process manager, but the spawn-safe child bootstrap and parent-owned operation broker remain integration work.
+- Decision: do not merge the fork-based branch. Build and test an allowlisted `spawn` child bootstrap that reconstructs dependencies in the child; keep database, task, lease, approval and result authority in the parent broker. Require process-level tests on supported platforms and OS resource/security enforcement before enabling specialist process deployment.
+
+### PR #1614 — OpenAI SDK major-version dependency update
+
+- The PR changes optional image/vision manifests from `openai>=1.68,<3.0` to `openai>=3.76.0,<4.0`. This is a major SDK compatibility change, not a routine patch update.
+- Existing PR discussion records exact-head quality-gate failures and a branch substantially behind/diverged from current main. The manifest audit alone does not validate the image/vision adapters against SDK 3.x.
+- Decision: do not merge. Require a current-base dependency update, supported-Python/platform matrix, and focused image, vision, provider, streaming and tool-call compatibility tests before reconsideration.
+
+### Current-main entry point and verification
+
+- `main.py` remains a 64-line lazy dispatcher. Keep it as the single launcher; do not move domain implementations into it.
+- The 17 workflow runs queried for the audit base are not evidence of a completed green run; this pass did not execute local tests.
+- No source code was changed in this follow-up. No PR was created, merged, closed, retargeted or rewritten, and no branch was deleted.
