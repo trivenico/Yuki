@@ -4892,3 +4892,29 @@ This pass traced the current mainline source from `main.py` through `build_yuki_
 - No source behavior changed: the approval and worker pieces cannot safely be connected by simply adding imports or passing the workspace owner ID.
 - No tests were run in this pass. Keep autonomous skill execution and self-upgrade disabled until the full host-authenticated, isolated, revocable path is proven.
 - No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. `main.py` remains the thin single entry point.
+
+
+### Focused skill-approval branch comparison — 28 December 2026
+
+Compared the current main approval implementation against eight historical branches, including `feat/skill-invocation-approval-binding`, `fix/verify-skill-approval-sessions`, `fix/skill-approval-store-hardening`, `feat/atomic-skill-launch-intent`, `feat/skill-worker-fencing`, `feat/verified-skill-staging`, `feat/isolated-agent-worker`, and `feat/agent-capability-orchestrator`.
+
+**Findings**
+- The three narrow approval branches are divergent historical ancestors (7, 12 and 8 commits ahead respectively, each more than 3,000 commits behind current main). Their approval implementation has only the manifest-bound one-shot approval/consume primitive. They predate the current main durable launch-intent, worker-lease and fencing-token state machine; none supplies a current-main compatible fix for the auth-session revocation race.
+- The current main `OneShotInvocationApprovalStore.issue()`, `authorize_launch()` and `consume()` call `BuiltInAuthService.resolve_session()` before beginning the separate approval-store `BEGIN IMMEDIATE` transaction. The current tests verify a session that is already revoked and concurrent one-shot consumption, but do not force revocation between session validation and approval/launch state commit.
+- `BuiltInAuthService.authorize_task_execution()` does serialize a task decision with `revoke_session()` in the auth database's own `BEGIN IMMEDIATE` transaction. That guarantee does not automatically extend to the separate skill-approval SQLite database.
+- `feat/verified-skill-staging` adds the same seven-file manifest/approval/staging subsystem that is already present on main; it is not a safe port.
+- `feat/skill-worker-fencing` is a 29-commit divergent candidate and adds durable launch/worker-fencing history, but does not supply the missing cross-database authenticated-session linearization or a production OS process supervisor.
+- `feat/isolated-agent-worker` adds task orchestration/result/sandbox-manifest contracts, but does not demonstrate a current-main integrated process supervisor, authenticated host session, enforced OS isolation or lifecycle reaping.
+- `feat/agent-capability-orchestrator` is a small three-commit candidate, but its interface must be reconciled with the current task runtime and result-validation contracts before selective use.
+
+**Safe implementation constraint**
+Do not solve this by merely moving `resolve_session()` into the approval database transaction, holding an auth write transaction over process launch, or making the worker claim a launch intent before the auth decision is durably finalized. The stores are separate SQLite databases; a process crash can occur between their commits. A viable design needs an explicit staged/authorized launch state, an idempotent recovery protocol, and a rule that no worker can claim or execute a staged intent until authenticated authorization is durably finalized. Revoke/disable must fence every not-yet-started intent, while already-started external work must be treated as potentially ambiguous rather than replayed.
+
+**Required tests before enabling the path**
+- Deterministic barriers for revoke/disable racing issue, authorize-launch and consume.
+- Crash/restart injection between every auth-store and approval-store commit.
+- Prove staged intents cannot be claimed; prove revoked sessions cannot activate or replay them.
+- Verify account disable, revocation-outbox retry, duplicate delivery and worker crash.
+- Preserve single-use binding, owner/actor, manifest digest, approval revision, lease fencing and no-automatic-retry invariants.
+
+**Disposition:** no candidate branch is safe to merge or cherry-pick as a unit. No source files changed and no tests were run in this pass. Keep the execution path opt-in and fail-closed; no PR was created or merged, and no branch was rewritten or deleted.
