@@ -410,3 +410,28 @@ This checkpoint records a source-level reconciliation against the current canoni
 ### Intelligence capability boundary
 
 Yuki's AGI/ASI direction remains a product capability target expressed through measurable evaluation: memory retrieval and provenance, consent-controlled adaptation, multi-step planning success, tool correctness, calibrated uncertainty, creative task quality, decision quality, latency/resource efficiency and owner-accepted outcomes. Everyday adaptation is through consent-controlled memory, preferences, retrieval and evaluated workflows; it is not automatic foundation-model weight training. Keep Python as the orchestration layer and add Rust, CUDA C++, Triton, JAX, C++, Mojo/MAX or TypeScript only for measured workloads with tested fallbacks. Self-improvement remains proposal-only pending explicit human approval; testing and deployment require separate authorization.
+
+
+## Exact-head CI/CD checkpoint — 28 December 2026
+
+Canonical main commit inspected: `f632d5c392651ae8d90ada105fdc7d74f6e145f4`.
+
+### Verification snapshot
+
+- GitHub Actions push-event lookup returned 17 workflow runs for this exact commit: 13 queued and 4 pending; none had a completed conclusion in the returned snapshot.
+- GitHub combined commit status returned no status entries. This is not a passing status.
+- No local checkout or test runner was available in this review, so no local test execution is claimed.
+- The quality workflow (`.github/workflows/tests.yml`) defines the Python 3.10/3.11/3.12 full-suite Linux matrix, Windows Python 3.11 full suite, six installed-CLI cells across Windows/Linux and Python 3.10–3.12, Ubuntu Qt offscreen smoke test, and Windows/Linux isolated-provider tests. It runs `pip check`, `compileall`, and `unittest discover`.
+- The repository also has a separate dependency-manifest audit workflow and a native desktop packaging workflow. The packaging workflow builds unsigned Windows/Linux onedir bundles, smoke-tests the packaged process, emits a CycloneDX environment SBOM and SHA-256 checksums, and attests provenance on main pushes. These are developer bundles, not signed installers or a complete install/upgrade acceptance test.
+- Dependabot is configured for weekly pip and GitHub Actions updates.
+
+### CI/CD gaps and release conditions
+
+1. Keep the release blocked until all required checks complete successfully on the exact release SHA; queued and pending runs are not evidence of a pass.
+2. Confirm that the dependency audit covers every supported runtime extra (web, production storage, voice, desktop, email and build dependencies), not only the minimal base requirements. Review and resolve advisories rather than suppressing them to make CI green.
+3. Add/verify repository-wide static analysis and security scanning coverage for Python sources, workflow permissions, secrets, dependency vulnerabilities and packaging contents; keep those checks read-only and least-privileged.
+4. Complete signed Windows installer and portable distribution, Linux distribution artifact, supported architecture policy, install/upgrade/uninstall acceptance, per-user data-path/permissions, and signature/provenance verification before calling desktop distribution production-ready.
+5. Add a release workflow that depends on the required quality, security, packaging and platform acceptance jobs, publishes immutable checksummed artifacts, and never deploys or publishes from an unreviewed branch or untrusted pull-request context.
+6. Preserve separate gates for code changes, task execution, release approval and deployment. No autonomous RSI proposal may self-approve, test in a privileged environment, merge or deploy.
+
+This checkpoint records workflow configuration and the exact-head Actions snapshot only. It does not certify a successful test suite, a secure production deployment, a signed release, or production readiness.
