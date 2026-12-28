@@ -4693,3 +4693,42 @@ The paginated branch inventory has now been sampled through pages 10 and 11 (1,1
 - Its 17 push-triggered workflows are still queued or pending at this recheck (14 queued, 3 pending); no pass is claimed.
 - No application source code was changed in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No local tests were executed.
 - Keep the entry point lightweight, cloud routing opt-in, skill execution default-deny, inference admission fail-closed, and all self-evolution actions subject to explicit human approval.
+
+
+
+### Current-main skill approval and production-gate re-audit — 28 December 2026 (14:01 UTC)
+
+This pass refreshed the canonical ref, open PR/issue inventory, runtime composition, approval implementation, and branch pages 12–14. The current `main` ref before this audit was `93296cd6292b67834a9e6f3a2e19a55731c33dbd`.
+
+**Correction to earlier branch notes:** the selective skill manifest and invocation-approval modules are now present on `main`:
+- `core/skill_execution_manifest.py` (176 lines), metadata-only validation; its module docstring explicitly says it does not import skills, access the filesystem, authorize invocations, create environments or launch processes.
+- `core/skill_invocation_approval.py` (569 lines), digest-bound invocation metadata and a SQLite one-shot approval/launch-intent store.
+- `tests/test_skill_invocation_approval.py` (425 lines).
+
+They are not a production sandbox. The approval store has a concrete revocation race to close: `issue()`, `authorize_launch()`, and `consume()` call `BuiltInAuthService.resolve_session()` before opening the separate approval-store transaction. A concurrent logout/session revocation can commit between the session lookup and approval mutation. Current `core/auth.py` already has `authorize_task_execution()`, which uses `BEGIN IMMEDIATE` to serialize an authorization decision against `revoke_session()` and `disable_user()`; however, its current API ends the auth transaction before the approval-store write, so merely calling it first would preserve the cross-database race. A safe fix needs a revocation-linearized host authorization operation whose critical section covers the approval-store mutation, with explicit crash semantics and deterministic concurrency tests. Do not treat the owner UUID or process-local approval-session string as a substitute for a live authenticated session.
+
+**Runtime composition remains deliberately incomplete:** `build_yuki_application_runtime()` builds the Brain runtime before loading the local owner ID; `build_local_brain_application_runtime()` does not accept a trusted host auth principal/session; `build_local_worker_runtime()` retains `LOCAL_OPERATOR_ACTOR` and generated approval-session defaults. The current `DurableSkillWorker` invokes the registered skill runtime in-process. Therefore the manifest/approval modules must remain disconnected from live skill execution until authenticated host handoff, process isolation, worker supervision, revocation fencing and late-result handling are complete.
+
+**Current open production gates reconfirmed**
+- #327: independent security review, durable audit delivery decision, trusted rootless Docker runner/image digest and self-upgrade rollback evidence remain outstanding.
+- #345: durable task/idempotency acceptance items are checked, but skill code still executes in-process; no general autonomous task execution.
+- #576: reservation-bound inference API remains fail-closed with 503 until the queued-job reserve/bind coordinator and crash-safe reconciliation acceptance are complete.
+- #269: auth DB/WAL/SHM/backup permission and cross-platform acceptance remains open.
+- #559: the original missing inference modules are now present on `main`; issue remains open for full current-main quality and inference test evidence, not because those modules are still absent.
+
+**Legacy PR disposition**
+- #1611/#1610 are draft stacked cloud-consent changes targeting historical integration bases, not `main`; do not merge the chain without rebasing/reconciling the exact runtime and consent boundaries.
+- #1606 is a 272-file, 42k-addition draft integration; no wholesale import.
+- #1599 remains a 62-file draft on an obsolete base; use its memory-lease concepts selectively, not as a merge unit.
+- #1602's exact-head quality gate previously failed four jobs; its bounded skill metadata validator is already present in current main.
+- #1595's preference-learning integration overlaps existing mainline owner-scoped preference storage; inspect only missing isolated behavior.
+- #1593's intelligence catalog overlaps the existing model-independent intelligence status and roadmap; do not merge its broad branch.
+- #1585's 299-file sandbox foundation is a large stacked integration, not a safe direct merge.
+- #1583's activation-gated specialist worker change overlaps existing mainline specialist activation and worker composition.
+
+The branch sample now reaches pages 1–14 (1,400 entries sampled; pagination continues). Pages 13–14 include the historical approval lifecycle, Docker isolation, provider routing, self-evolution, performance telemetry, model evaluation and memory branches. Branch names alone do not prove current compatibility or security.
+
+**Current entry point and CI**
+- `main.py` remains the small lazy dispatcher for chat, terminal, desktop, web and CLI. Do not move the application implementation into the entry point.
+- Exact-head push workflow recheck for this audit's starting commit: 17 runs returned. 0 succeeded, 0 completed non-successfully, and 17 remain queued/pending. No full-green CI claim.
+- No application source code changed in this audit; no local tests were executed. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
