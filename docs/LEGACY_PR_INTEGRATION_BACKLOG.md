@@ -4143,3 +4143,32 @@ This review fetched the current PR metadata, recent discussion and exact-head Gi
 - All workflow results above belong to the exact PR head SHAs stated in this section; they are not current-main CI results.
 - No local tests were executed in this environment. No source changes were made by this audit.
 - No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
+
+
+
+## Application-to-Brain launch and identity boundary recheck — 2026-12-28
+
+A fresh source review traced the actual terminal and chat entry points on canonical main rather than treating the application factories as proof that all surfaces share one authorization context.
+
+### Verified composition
+
+- `main.py` remains a lightweight lazy dispatcher. `python main.py chat` enters `run_local_chat()`; the default/standby terminal enters `integrated_terminal.main()`. Keep the launcher as a dispatcher, not a monolithic application.
+- `integrated_terminal._build_terminal_brain_components()` builds one `YukiApplicationRuntime` and borrows its provider, workers and `BrainRuntime`; it does not create a second provider/worker lifecycle.
+- The terminal exposes `/brain plan` and `/brain status`. Planning persists bounded specialist subtasks through `BrainRuntime.create_plan()`; the terminal explicitly reports that required approvals and execution remain in the supervised dashboard.
+- Ordinary conversation continues to call the conversation service with `tools=[]`. Do not connect ordinary chat turns directly to `BrainRuntime.create_plan()` or specialist dispatch.
+- `build_local_worker_runtime()` currently defaults to the process-local `local-operator` actor and creates a fresh random approval-session token when no session is supplied. Its factory documentation correctly requires host-supplied actor/session values to originate from a trusted host session for desktop/API use.
+- `load_or_create_local_owner_id()` explicitly documents its persistent UUID-like value as a non-secret local ownership identifier, not an authentication credential. It must not be reused as proof of an authenticated human principal.
+
+### Remaining integration boundary
+
+- `build_yuki_application_runtime()` constructs the Brain runtime before loading the persistent local conversation owner ID, and it does not pass a trusted local host principal or approval-session object into the Brain factory.
+- `build_local_brain_application_runtime()` does not accept or forward a typed host principal/session to `build_local_worker_runtime()`; the worker therefore uses its local-process defaults in the current local composition.
+- This does not justify replacing the worker actor with the local owner ID. The owner ID is not authentication. A proper bridge needs a host-created, typed local principal/session (and a separate authenticated principal for hosted requests), explicit session lifetime/revocation, exact-task approval binding, and durable request handoff/replay protection before conversational Brain execution is considered.
+- Keep chat tools deny-all and specialist execution behind the supervised approval boundary until the bridge and its regression tests exist. Local terminal trust and hosted/API authentication must remain distinct trust models.
+
+### Validation and branch inventory
+
+- Current main source and composition tests were fetched from GitHub; tests were not executed locally in this environment.
+- The push workflow snapshot for main commit `d81b436baee10bf57214b4c3fdcdb07ce1c50ae2` still showed 17 runs queued or pending when rechecked. No passing result is claimed.
+- Branch search has now been paginated through the first 400 branch names; a continuation cursor remains, so the branch inventory is still incomplete.
+- No source code was changed in this pass. No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
