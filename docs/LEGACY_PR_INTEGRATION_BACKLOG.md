@@ -4172,3 +4172,57 @@ A fresh source review traced the actual terminal and chat entry points on canoni
 - The push workflow snapshot for main commit `d81b436baee10bf57214b4c3fdcdb07ce1c50ae2` still showed 17 runs queued or pending when rechecked. No passing result is claimed.
 - Branch search has now been paginated through the first 400 branch names; a continuation cursor remains, so the branch inventory is still incomplete.
 - No source code was changed in this pass. No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
+
+
+
+## Focused PR validation refresh — 2026-12-28
+
+A further exact-head review checked the current shared-runtime, launcher, memory, execution-contract, learning and intelligence-assessment candidates. These are targeted findings, not a complete review of all open PRs.
+
+### PR #1498 — shared local Brain and chat application
+
+- Exact head: `2c0074bd198f8035bd52ba9b2d3e2c877ceeacd6`; base: `cli/brain-command-surface`; 301 changed files.
+- Exact-head pull-request workflow snapshot: 35 successful runs and one failed `Yuki quality gates` run.
+- The PR's broad integration is not suitable for wholesale merge. Current main already contains the shared `YukiApplicationRuntime` composition and keeps chat tools deny-all; the trusted owner-to-Brain identity/session handoff remains incomplete.
+- Decision: preserve the current mainline composition and recover only narrowly scoped, independently validated additions. Do not merge its divergent base or bulk 301-file diff.
+
+### PR #1477 — lightweight canonical launcher
+
+- Exact head: `cd04fc62019b2d26749f14625705d00cf0e62675`; base: `main`; four changed files.
+- Exact-head workflow snapshot: 16 successful runs and one cancelled run; no failed run was returned.
+- This is a focused candidate, but the cancelled job, draft status and current-main overlap still require review of the exact diff and packaging behavior before any integration.
+- Decision: retain for focused review; no merge in this pass.
+
+### PR #1511 — authenticated owner-scoped memory API
+
+- Exact head: `132c43531e9638b939d95f0b1f4e18a97fb08c71`; base: `integration/application-owned-approved-skills`.
+- Exact-head workflow snapshot: 12 successful, three failed and one cancelled run. Failures include specialist read-tool integration, specialist handler worker and supervised worker recovery.
+- Its authenticated owner scoping and consent-gated CRUD are useful, but the stacked base and failing integration checks prevent merging as-is.
+- Decision: preserve the owner-from-verified-session design; reconcile its small surface against current main's memory service and fix its dependency/test failures before considering a clean-base port.
+
+### PR #1513 — bounded agent execution contracts and awareness
+
+- Exact head: `ebd5808912393c58e29473820bc888b21d21c1aa`; base: `main`; three changed files.
+- Exact-head workflow snapshot: 16 successful runs and one cancelled run; no failed run was returned.
+- The declarative execution-budget contract and read-only awareness projection are plausible additive capabilities. They do not themselves enforce runtime budgets or authorize execution.
+- Decision: candidate for focused code and test review; no merge in this pass.
+
+### PR #1595 — consent-gated owner preference learning
+
+- Exact head: `5df5938e7f1898f3522e524bccfee82470e76343`; base: `integration/approval-bound-sandbox-execution-foundation`.
+- No workflow runs were returned for the exact head at review time.
+- The proposal's data minimization and separation of local-learning consent from model-training eligibility are useful. It must be rebased/reconstructed against canonical main's owner-learning and erasure contracts and receive exact-head CI before integration.
+- Decision: not validated; no merge.
+
+### PR #1593 — evidence-based intelligence assessment
+
+- Exact head: `92cf5ee5a17913202460ae06d17cd6bb2f469bc1`; base: `integration/approval-bound-sandbox-execution-foundation`.
+- No workflow runs were returned for the exact head at review time.
+- Its read-only capability catalog and explicit unassessed score state align with the existing intelligence roadmap. It must be compared with current main's CLI and benchmark catalog before a clean-base integration.
+- Decision: not validated; no merge.
+
+### Current-main CI and branch inventory
+
+- The push workflow snapshot for `d81b436baee10bf57214b4c3fdcdb07ce1c50ae2` returned 17 runs: the quality gate and native desktop package jobs were queued; the other 15 jobs were cancelled. No passing current-main quality-gate result is claimed.
+- Branch inventory pagination has advanced through the first 400 branch names. A continuation cursor remains; this is not an exhaustive branch audit.
+- No source-code changes or test executions were made in this pass. No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
