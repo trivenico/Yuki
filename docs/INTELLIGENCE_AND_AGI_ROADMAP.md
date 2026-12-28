@@ -14,6 +14,29 @@ Yuki's long-term ambition is to become a highly capable personal assistant. AGI 
 - Keep local-learning consent separate from model-training eligibility. Production model weights are not silently updated online.
 - Benchmark improvements never grant permissions or increase autonomy automatically.
 
+## Runtime product capability contracts
+
+These are intended Yuki product capabilities, not a separate research-only track. A capability is considered implemented only when its runtime integration, authorization boundary, persistence semantics, failure behavior, and automated acceptance tests are present. A roadmap entry or UI/persona description alone does not count.
+
+| Product capability | Runtime contract | Minimum acceptance evidence |
+|---|---|---|
+| Adaptive everyday learning | Owner-consented preference and verified-outcome capture; versioned offline evaluation; explicit promotion of learned policies | Owner isolation, consent revocation, deletion, reproducible improvement over a no-feedback baseline, regression checks |
+| Long-term memory | Provenance-bearing, bounded, owner-scoped memory with correction, retention, export, deletion, backup and restore | Cross-owner isolation, stale-context rejection, deletion verification, restore tests, retrieval quality |
+| Advanced reasoning and analysis | Model-independent planning, evidence tracking, uncertainty/calibration, bounded specialist delegation and result validation | Held-out task accuracy, citation/evidence support, calibrated abstention, bounded execution, adversarial tests |
+| Faster processing | Measured model routing, caching where safe, resource reservations, cancellation, and profiled native/GPU acceleration | p50/p95 latency, throughput, resource ceilings, cancellation latency, correctness parity and cost |
+| Better decisions | Policy-constrained decision support with explicit constraints, evidence, alternatives and human approval for consequential actions | Decision-quality benchmark, policy-violation rate, approval enforcement, rollback and auditability |
+| Advanced problem solving | Durable task state, idempotency, retries with bounded budgets, checkpointing and recovery | Verified completion rate, duplicate-side-effect tests, crash recovery, timeout and partial-failure tests |
+| Creativity and innovation | Multiple candidate generation, novelty/usefulness evaluation, feasibility checks and user-directed iteration | Blind novelty/usefulness review, factuality, feasibility, attribution and safety review |
+| Human benefit | Accessibility, user-controlled automation, privacy-preserving personalization and measurable user outcomes | Opt-in time saved, task completion, accessibility outcomes, error reduction and adverse-outcome review |
+
+### Promotion and autonomy boundaries
+
+- A capability is not production-enabled merely because a model can describe or simulate it. Its trusted runtime implementation and acceptance tests must exist.
+- Benchmark improvements can recommend a model or policy update; they cannot grant new tool permissions, bypass approval, or increase autonomy.
+- Self-improvement is proposal-only by default. Yuki may identify a code, prompt, policy, or model improvement and prepare a reproducible change proposal. Applying it, committing it, merging it, or deploying it requires a separate authenticated human approval bound to the exact change and scope.
+- Evaluation datasets and user-derived learning records must follow consent, minimization, retention and deletion rules. Never silently convert private conversations into model-training data.
+- Native acceleration (CUDA C++, Triton, Rust, JAX, C++, Mojo/MAX) is introduced only after profiling identifies a bottleneck and correctness/security parity can be tested. Python remains the orchestration and integration layer; TypeScript is used for web/product interfaces where appropriate.
+
 ## Capability scorecard
 
 Measure these separately with versioned, reproducible evaluations:
