@@ -4255,3 +4255,30 @@ A fresh exact-main source read of the application, Brain and worker factories co
 - Current composition tests construct fake worker runtimes and verify provider/lifecycle composition; they do not establish an authenticated host session or a conversation-to-task authorization handoff.
 - The persistent owner UUID is not authentication proof. Simply moving its lookup earlier or passing it as `owner_actor_id` would not close the security gap.
 - No source change or test execution is claimed in this review. The safe next implementation is the trusted host session contract and its factory-level tests, not direct chat-to-Brain dispatch.
+
+
+## Mainline reconciliation refresh — 2026-12-28
+
+This pass rechecked the exact PR heads, current launcher/package contracts, branch inventory and current-main push workflows.
+
+### PR #1513 — bounded execution specs and operational awareness
+
+- Exact head: `ebd5808912393c58e29473820bc888b21d21c1aa`; current base: `main`; three changed files: `automation/agent_execution_spec.py`, `core/awareness.py`, and `core/proactive_awareness.py`.
+- The branch contains bounded, immutable declarative execution specs and a read-only operational-awareness projection. The spec explicitly states that declared budgets are not runtime enforcement and do not grant permissions.
+- The awareness service delegates task owner scoping to the task runtime and requires a separate worker-health authorization callback. It must be composed only with trusted, already-authorized readers.
+- The PR's three-file change set does not include dedicated tests for these new modules. Although the branch contains a proactive-awareness test file, it is not part of the PR diff; no exact-main regression coverage is established by that fact.
+- Exact-head workflows returned 16 successful runs and one cancelled quality-gate run. No failing run was returned, but this is not a complete green validation.
+- The modules are absent from canonical main. Decision: preserve as a focused clean-base recovery candidate; add tests and runtime-enforcement integration before considering source adoption. Do not merge the PR as-is.
+
+### PR #1477 — lightweight canonical launcher
+
+- Exact head: `cd04fc62019b2d26749f14625705d00cf0e62675`; base: `main`.
+- Current main already has a richer lazy dispatcher for chat, standby/terminal, desktop, web and CLI, with `yuki = "main:main"` packaging and packaging/dispatch tests.
+- The PR's older launcher scope is therefore superseded by the current main contract. Decision: do not merge; retain only any isolated test or packaging correction that demonstrates a current-main regression.
+
+### Current-main validation and branch inventory
+
+- The push workflows for `439a6d9306238e34cf31bbc4a0f939932e7d0417` were rechecked: 17 runs were still queued or pending at the time of this pass. No passing quality-gate result is claimed.
+- Branch pagination has advanced through the first 1,300 returned names. The continuation cursor remains; this is not an exhaustive branch audit.
+- Current `main.py` and `pyproject.toml` were fetched and confirm the lightweight launcher and installed `yuki` command. No launcher change is needed based on the reviewed PR.
+- No source-code changes or test executions were made in this pass. No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
