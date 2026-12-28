@@ -4268,7 +4268,7 @@ This pass rechecked the exact PR heads, current launcher/package contracts, bran
 - The awareness service delegates task owner scoping to the task runtime and requires a separate worker-health authorization callback. It must be composed only with trusted, already-authorized readers.
 - The PR's three-file change set does not include dedicated tests for these new modules. Although the branch contains a proactive-awareness test file, it is not part of the PR diff; no exact-main regression coverage is established by that fact.
 - Exact-head workflows returned 16 successful runs and one cancelled quality-gate run. No failing run was returned, but this is not a complete green validation.
-- The modules are absent from canonical main. Decision: preserve as a focused clean-base recovery candidate; add tests and runtime-enforcement integration before considering source adoption. Do not merge the PR as-is.
+- The original three modules are now present on canonical main, with current-main hardening beyond the original PR patch: `automation/agent_execution_spec.py` enforces structural JSON depth/node/string bounds; `core/awareness.py` and `core/proactive_awareness.py` reject control/format characters and bound operational summaries. Focused tests `tests/test_agent_execution_spec.py` and `tests/test_proactive_awareness.py` are also present. PR #1513 is therefore superseded for these files; do not merge its stale branch or duplicate the implementation. Runtime budget enforcement remains the task runtime's responsibility.
 
 ### PR #1477 — lightweight canonical launcher
 
@@ -4325,6 +4325,18 @@ A second PR search sorted by creation time (first 100 results) exposed the origi
 ### Recovery rule
 
 Old PRs are a feature archive, not a merge queue. For each candidate: pin the exact head, compare it to current main, inspect the actual patch and dependencies, identify functionality already present, extract only a missing bounded capability, add tests on a clean main base, execute the relevant tests and full required CI, and preserve explicit approvals and fail-closed security boundaries. Keep main.py as the canonical lightweight entry point; implementation remains in modular packages.
+
+
+## Awareness and execution-contract reconciliation — 2026-12-28
+
+A fresh canonical-main read confirms that the bounded execution-spec and operational-awareness recovery from PR #1513 is already integrated and has subsequently been hardened. The same three modules and focused tests are present on main. PR #1525 is a later stacked duplicate of this capability, based on `security/compose-persistent-skill-runtime`, not main; its mergeability flag is not a reason to merge the stack. Keep both candidates out of the merge path unless a demonstrable missing behavior is isolated against current main.
+
+- Main contains `automation/agent_execution_spec.py`, `core/awareness.py`, `core/proactive_awareness.py`, `tests/test_agent_execution_spec.py`, and `tests/test_proactive_awareness.py`.
+- The current-main execution-spec implementation adds bounded JSON depth, node-count and string validation beyond the original PR #1513 patch. Awareness rejects control/format characters and minimizes task/worker data; it remains read-only and non-authoritative.
+- The current main commit `7bf2fffb41291ef0bc203d00efc7e0b91f0648e6` now has 17 push-triggered workflow runs queued in the latest snapshot. Queued is not passing; no CI pass or production certification is claimed.
+- Issue #559's original missing-module diagnosis is stale: all four inference modules it lists are present on main. It remains open pending current cross-platform quality gates and end-to-end inference acceptance.
+- Issue #576 documents the remaining reserve/bind admission coordinator, crash recovery, ambiguous provider outcomes, cross-database recovery and fault-injection acceptance. Keep admission fail-closed until those contracts are proven.
+- No PR was merged, closed, retargeted or rewritten; no branch was deleted or rewritten. No source-code changes or test execution were made in this pass.
 
 
 ## Trusted local authentication recovery candidate — 2026-12-28
