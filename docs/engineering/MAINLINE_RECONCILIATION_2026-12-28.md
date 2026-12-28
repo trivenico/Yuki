@@ -456,3 +456,32 @@ Current-main port requirements:
 Commented on existing PR #417 with the comparison and port recommendation: https://github.com/trivenico/Yuki/pull/417#issuecomment-8138207122. PR remains open; no branch mutation or merge.
 
 Latest main commit at the start of this checkpoint was `4c7b5daabf11debc8c5782e54f930e0a81e8cd99`. Its 17 push workflow runs were queued and combined status had no entries. No current-main source tests were executed in this session.
+
+## Memory-consent snapshot race — deeper source audit, 28 December 2026
+
+Rechecked current-main `core/conversation_service.py`, `core/owner_memory_service.py`, `companion/memory.py`, `tests/test_conversation_service.py`, and issue #339.
+
+Confirmed ordering in `ConversationService._reply_unleased()`:
+1. `memory_for_owner(owner_id)` returns the owner-scoped lazy adapter.
+2. `build_memory_context_system_text(memory, user_text)` calls `context_entries()` and materializes the prompt snapshot.
+3. The user turn is persisted.
+4. Only later does the service enter `memory.context_guard()` around model execution.
+
+The guard in `OwnerMemoryService.context_for_owner()` serializes the later model call against consent updates and owner erasure, but it cannot retroactively validate the earlier snapshot. If consent is revoked/erased and then re-enabled between steps 2 and 4, the guard sees the new enabled state while the prompt still contains the old pre-erasure memory snapshot. This is a genuine stale-snapshot authorization gap, not merely a missing post-read consent check.
+
+Important design constraint: do not solve this by naively calling `context_entries()` again from inside the existing `context_guard()`. Both paths acquire the same per-owner lifecycle file lock, and nested cross-process lock acquisition is not a safe assumption. Also do not hold the SQLite `OwnerErasureFence.owner_read_guard()` write transaction across model/network inference.
+
+Required safe correction:
+- Introduce an owner-memory turn-snapshot API that acquires the per-owner lifecycle lock once, checks the erasure fence and consent, retrieves a bounded snapshot, and returns an opaque snapshot generation/digest with it.
+- Revalidate that generation under the same owner lifecycle boundary immediately before dispatch. A revoke/erase/re-enable must invalidate the snapshot; on mismatch, discard the memory context and either continue without memory or rebuild a fresh snapshot under the proper boundary.
+- Avoid nested acquisition of the same lifecycle lock and avoid holding the SQLite erasure transaction across remote model inference. Keep any authorization transaction short and separate from the long-running provider call.
+- Preserve current prompt-size rejection before user-turn persistence, replay behavior, owner isolation, and fail-closed behavior when lifecycle support is absent.
+
+Required deterministic regression:
+1. Save a uniquely identifiable memory entry and enable consent.
+2. Pause after retrieval has produced the old prompt snapshot but before the model-dispatch authorization boundary.
+3. Revoke consent and erase memory, then re-enable consent.
+4. Resume the request and assert the erased marker is absent from the provider's system prompt.
+5. Add companion cases for revoke-only, erase without re-enable, concurrent owner isolation, and a failure while reading the generation/erasure fence.
+
+No source patch was made in this checkpoint: a safe fix requires a deliberate snapshot API and lifecycle refactor rather than a second retrieval nested under the current locks. No local test runner or checkout is available through the connected repository interface, so source changes should be gated on deterministic tests and exact-head CI. Issue #339 remains open.
