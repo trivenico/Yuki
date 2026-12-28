@@ -4608,3 +4608,26 @@ The branch inventory was expanded through five 100-entry API pages (500 branch e
 The current main commit at the start of this review was `07de8f5d891aa1236b28567fa566cecc8c26db19`. Its 17 push-triggered workflows remain queued or pending at this check; the Yuki quality-gate run's 13 jobs are all queued. No test pass is claimed. The inference reservation issue #576 remains fail-closed at API admission pending a distinct owner-authorized pre-claim reserve/bind coordinator and crash-boundary reconciliation. The durable task issue #345 remains blocked on isolated skill execution and actor-attributed audit/security review.
 
 No source behavior changed in this review. No PR was created, merged, closed or retargeted, and no branch was rewritten or deleted. No local test execution was available in this connector-only session.
+
+
+
+### Supervised evolution and isolated-skill execution branch audit — 28 December 2026
+
+A further branch review expanded the paginated branch sample through pages 6 and 7 (700 branch entries sampled cumulatively). Two focused candidate families were compared to the current `main`; neither is a safe wholesale merge.
+
+**Supervised evolution worktree candidate**
+- `feat/safe-self-evolution-worktrees` compares as 17 commits ahead / 3,081 behind and diverged, with only three changed files: `scripts/yuki_evolution_worktree.py`, its unit tests, and `docs/YUKI_SELF_EVOLUTION.md`.
+- Its exact branch-head push workflows (four returned runs: dependency manifest audit, durable workflow store tests, workflow engine safety tests, and Yuki quality gates) completed successfully.
+- The utility creates an annotated checkpoint and isolated Git worktree only from a clean checkout. It does not execute generated code, run agent-provided commands, push, merge, or deploy; committed work is preserved on cleanup. This is a useful supervised-workspace primitive, not self-improvement execution or an approval system.
+- Do not cherry-pick without rechecking path/symlink and recovery-state handling against current platform policies, integrating an authenticated exact-proposal approval boundary, and rerunning the tests on current `main`. No source change was made.
+
+**Isolated skill execution candidate chain**
+- The `feat/skill-worker-fencing` head is `a3e1ce040d8ed754ddd23da62b8a316bf5d56c82`, 29 commits ahead / 3,031 behind and diverged. Its draft PR chain (#514/#515, with #516 and #518 as later dependencies) contributes strict data-only manifests, authenticated actor/approver binding, one-shot invocation approval, durable launch intents, worker lease/fencing tokens, and supervisor-scoped recovery. The exact branch-head pull-request workflow query returned 15 successful runs.
+- These are promising isolated invariants, but the branch itself states that it does not launch a skill or provide an OS sandbox. The current mainline `DurableSkillWorker` still invokes the registered skill runtime in-process, and the trusted local host-session handoff remains a separate blocker. Do not wire this approval store into the worker without the authenticated host principal, live approval/fence revalidation, process supervisor, and crash/late-result tests.
+- The later draft PR #519 (`feat/skill-container-request-contract`, exact head `322174644b01a4b5f8938a4a8f9ddc43be17b0e6`) compares as 83 commits ahead / 3,031 behind and adds staging, schema validation, runtime protocol, Docker request construction, and a pinned runtime image contract. Its exact-head quality gate failed on Windows while macOS and Ubuntu passed. The Windows job ran 931 tests and reported one error: `test_argv_enforces_digest_image_and_isolation_flags` rejects the runner's staging path with `staging path contains unsupported mount characters`.
+- PR #519 explicitly does not yet verify the current durable approval lease, consume approval, invoke Docker, validate that the pinned image contains the expected runner, or provide process isolation. Its own instructions say not to wire it into `DurableSkillWorker` yet. Keep the entire stacked chain draft and do not merge or cherry-pick it wholesale. Fix the Windows path contract and validate it on current main before considering a narrow port.
+
+**Current-main gate**
+- The latest `main` remains `689df070490d8bf4158d0f20c2a4a70b49469b3d`. Its 17 push-triggered workflow runs were still queued or pending at this refresh; no pass is claimed for this commit.
+- The lightweight `main.py` dispatcher remains unchanged as the single supported entry point. Keep runtime composition in modular packages.
+- No source behavior changed in this audit. No PR was created, merged, closed, or retargeted; no branch was rewritten or deleted. No local tests were executed. Preserve default-deny skill execution and require exact-current-main CI plus platform-specific isolation and recovery tests before enabling it.
