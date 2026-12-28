@@ -3820,3 +3820,14 @@ Safe target: short atomic memory snapshot with an opaque consent/erasure generat
 The repository search currently returns 34 open issues and 100 open PR results in the latest query window. Branch enumeration is paginated; this checkpoint is not a claim that every branch or every PR has been individually audited.
 
 **CI evidence:** the exact current main SHA returned zero push workflow runs and zero combined status entries at lookup time. No tests were executed locally. Do not interpret absence of checks as success. No PRs were created, merged or closed and no branches were rewritten.
+
+
+### Device-agent credential custody — focused mainline review (28 December 2026)
+
+Inspected current `core/device_agent_client.py` and `tests/test_device_agent_client.py`. The existing client already enforces HTTPS for non-loopback endpoints, uses Authorization headers, bounds request/response data, avoids exposing server response bodies in errors, and persists heartbeat sequence state with an inter-process lock and private-file checks.
+
+The remaining gap is not device pairing API availability: it is client credential custody. The client entrypoint reads `YUKI_DEVICE_TOKEN` directly from the process environment and has no device-specific OS credential-store adapter or rotation/re-enrollment workflow. The repository declares optional `keyring` dependencies for web/production storage/desktop, but this client does not consume them. Environment injection is not equivalent to native credential custody. Do not add plaintext token files or silent fallback to config storage.
+
+Safe implementation contract: injected credential-provider protocol; explicit Windows Credential Manager, macOS Keychain and Linux Secret Service/libsecret backends only when genuinely available; fail closed when secure custody is unavailable; environment override only as explicit headless/development mode; namespace by server origin/device identity; explicit rotation/re-enrollment/deletion; never log or persist bearer tokens in sequence/config state. Test locked/unavailable backends, origin mismatch, rotation, deletion, token redaction and packaged Windows/Linux behavior. Issue #566 has this focused finding and acceptance checklist (comment `8138685467`). No implementation or tests are claimed.
+
+The desktop release issue #367 explicitly limits supported desktop platforms to Windows and Linux; macOS credential-backend research must not be mistaken for a macOS desktop support commitment. Native keychain support is relevant only if Yuki later defines a supported non-desktop client target.
