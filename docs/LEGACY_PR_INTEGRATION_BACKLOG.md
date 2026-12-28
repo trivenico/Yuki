@@ -4768,3 +4768,34 @@ A fresh review of `core/auth.py`, `core/skill_invocation_approval.py`, its tests
 - Its 17 push-triggered workflows were all queued or pending when checked; combined commit status returned no status entries. No green CI claim is made.
 - Issues #327 and #345 remain open. #327 still requires independent approval-security review and trusted rootless-container evidence; #345 still blocks general autonomous execution until isolated skill execution, durable actor-attributed audit linkage, independent review, and integrated release evidence are complete.
 - No source behavior changed in this review. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No local tests were executed.
+
+
+### Worker isolation, entry-point and guarded-evolution branch re-audit — 28 December 2026
+
+This pass rechecked the canonical launcher, worker process lifecycle, trusted action dispatch, agent runtime security, guarded evolution and learning branches against current `main`. Comparisons are against the live `main` ref at the time of review; ahead/behind counts are historical branch divergence, not merge readiness.
+
+**Canonical entry point**
+- `main.py` on current main is 64 lines and remains a lazy dispatcher for chat, terminal, desktop, web and CLI. The 3-commit `architecture/canonical-main-entrypoint` branch is 3 ahead / 2,215 behind and only changes `main.py`, `pyproject.toml` and CLI packaging tests. Do not replace the current dispatcher with an old branch copy without checking current runtime routes and packaging contracts.
+- `architecture/main-entrypoint-contract-tests` is 104 ahead / 2,215 behind and changes dozens of runtime files, including a 551-line `main.py` expansion. It is not a safe merge unit and conflicts with the intended thin-entry-point architecture.
+- `architecture/shared-yuki-application-runtime` is 1,058 ahead / 2,215 behind and is a very broad runtime/workflow integration. Do not merge wholesale.
+
+**Worker process lifecycle candidates**
+- PR #1444 (host-injected worker process manager) and #1445 (specialist deployment composition) remain open drafts. Existing review comments already record missing activation/manifest prerequisites and the fact that fake adapters do not prove process isolation. Current main has since accumulated process-manager, launch-descriptor and IPC-authentication primitives; the remaining integration is a portable spawn-safe module-level bootstrap with bounded data-only launch descriptors, parent-owned authorization/IPC, explicit resource limits, process termination/reaping and host lifecycle ownership.
+- PR #1545 adds a POSIX `fork` adapter and readiness lifecycle. Its own contract requires a single-threaded main-thread bootstrap and passes a live worker closure/runtime into the child. This is not suitable for multithreaded desktop/API hosts, does not provide Windows portability, and is not a substitute for a spawn-safe bootstrap. Keep it as a POSIX-specific reference only; do not merge the stacked branch wholesale.
+- PR #1574's descriptor-relative workspace reads remain a separate security vertical slice. Any adoption must preserve platform fallback semantics, pinned-root identity, symlink/race protections and audit attribution; do not infer cross-platform guarantees from POSIX-only descriptor support.
+
+**Trusted action and agent runtime branches**
+- `feat/workload-identity-contracts` remains a focused 18-commit branch but is 2,297 commits behind and diverged. It adds workload claim/signer/resolver/replay contracts; these are not authenticated identity without a trusted issuer/verifier, key rotation/revocation, atomic replay state, audience and task/lease-generation binding, and host composition.
+- `feat/agent-runtime-security` (28 ahead / 2,215 behind) and `feat/agent-execution-observability` (25 ahead / 2,215 behind) overlap the same agent task-store/result/orchestration vertical slice. Reconcile their exact interfaces and current-main behavior before considering individual files; do not import the two branches independently and create duplicate task stores.
+- `feat/agent-trusted-action-dispatch` is 431 ahead / 2,961 behind and changes conversation, inference, browser, workflow, task runtime, authorization and component-registry files together. It is too broad and too far diverged for wholesale merge.
+- `feat/agent-capability-orchestrator` is a small 3-commit proposal, but its `core/agent_orchestrator.py` contract must be checked against the current task runtime, result validation and durable workflow APIs before selective recovery.
+
+**Guarded evolution and learning**
+- `evolution/guarded-capability-lifecycle-v1` is 11 ahead / 2,284 behind. It adds an evolution manager and experience store. Treat it as an architectural candidate, not authorization to execute self-modification. Current Yuki's self-evolution boundary remains human-approved, exact-proposal/scope-bound and separately gated for tests, code writes and deployment.
+- `feat/safe-self-evolution-worktrees` remains 17 ahead / 3,086 behind and contributes a clean-checkout isolated worktree/checkpoint primitive. It does not itself execute code or provide approval authorization. Reconcile path/symlink handling, crash recovery and proposal digest binding before reuse.
+- `feat/agent-lease-renewal-coordination` adds a durable task journal/lease tests but is 7 ahead / 3,082 behind. Verify its journal transaction and fencing semantics against current task runtime before porting; a stale lease must never authorize late side effects.
+
+**Disposition**
+- No reviewed branch is a safe wholesale merge into current main. Several contain useful narrowly scoped concepts, but the security-sensitive worker and identity contracts need one dependency-ordered vertical slice and current-main integration tests.
+- The canonical `main.py` remains the single lightweight startup entry point; do not move service implementations into it.
+- This pass made no application source-code change and ran no local tests. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
