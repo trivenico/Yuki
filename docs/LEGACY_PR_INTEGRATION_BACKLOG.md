@@ -4535,3 +4535,18 @@ The separate prompt-budget regression is present in current main: `core/conversa
 
 No source changes were made in this audit. The next production blockers remain trusted local session handoff into the Brain/worker runtime, memory snapshot/use-lease lifecycle, durable task idempotency and recovery, and reservation-bound inference admission. Preserve default-deny execution until those host-authentication and durable-fencing contracts are tested on current main.
 
+
+
+### Runtime composition, operational awareness and desktop-account memory reconciliation — 28 December 2026
+
+Fresh source comparison against current `main` confirms that several formerly stranded PR capabilities are already integrated in a more developed form; these branches are not merge units:
+
+- PR #1491's three-file local Brain application composition is present at `core/local_brain_application_runtime.py`, and the current implementation additionally composes specialist intent routing, hosted specialist runtime, resource lifecycle and owner erasure fencing. The PR head is 105 commits ahead / 2,206 behind current main and its exact-head Yuki quality-gates workflow failed. Do not merge the historical branch.
+- PR #1528's bounded planner initialization is already represented in the current terminal runtime. Its historical branch is 336 ahead / 2,206 behind and has failed specialist-worker/read-tool and supervised-recovery workflow jobs. No cherry-pick is indicated.
+- PR #1513's declarative bounded agent execution specifications and evidence-based operational awareness are present on current main, with current tests including `tests/test_agent_execution_spec.py` and `tests/test_proactive_awareness.py`. Current main has stricter text sanitization and JSON structural limits than the original patch. The PR head is only two commits ahead but 2,200 behind; its green focused jobs do not establish compatibility of the divergent branch. Retain the current mainline versions.
+- PR #1073's authenticated-account desktop memory, account-specific keyring namespace, shared keyring locking, and stale-session-safe desktop logout behavior are present on current main in `companion/secure_memory.py`, `ui/desktop/auth.py`, and `ui/desktop/memory.py`. Main's desktop memory factory also passes the owner erasure fence. The PR head is 129 commits ahead / 2,313 behind and is non-mergeable; its historical green focused jobs and cancelled quality gate do not authorize a merge.
+
+The latest verified main commit remains `6368ccca26a150091108e7615bc6df1b3c8366e3`. Its push-triggered quality, desktop, authentication, specialist and workflow runs were still queued at the latest status read; no successful completion is claimed. Earlier runs on the immediately preceding documentation commit were cancelled when the newer push superseded them.
+
+This reconciliation is source-parity evidence, not a full release sign-off. Continue to prioritize the remaining memory context-use lease, trusted local host-session handoff, cross-process persistence/recovery, and reservation-bound inference admission gates. Keep the lightweight `main.py` dispatcher and avoid moving domain implementations into it.
+
