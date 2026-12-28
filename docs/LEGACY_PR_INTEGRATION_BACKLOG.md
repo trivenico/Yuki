@@ -4072,6 +4072,13 @@ A focused source-and-test review revalidated the remaining integration gap in th
 - `core/brain_runtime.py`: plan creation is attributed to the worker runtime's configured operator actor. It does not currently provide a conversation-bound durable request handoff, replay fence or explicit per-subtask approval contract.
 - `tests/test_yuki_application_runtime.py` and `tests/test_local_brain_application_runtime.py`: composition fixtures currently use a fixed `local-operator` actor and do not assert trusted owner/session propagation. Add regression coverage for the host-authenticated principal, approval-session lifetime, owner isolation, startup rollback and rejection of untrusted identity inputs before enabling conversational Brain dispatch.
 
+
+### Fresh authentication lifecycle detail — 2026-12-28
+
+The current worker approval session is hashed at construction and checked against an in-process digest; logout or account-session revocation does not invalidate it. The built-in auth service on main can resolve opaque bearer sessions, revalidate persisted session hashes, serialize task-approval checks against revocation, and record revocation events in a durable outbox. The safe implementation must pass a typed host-owned session adapter into the worker runtime and consult the live authentication/revocation boundary at privileged execution, without exposing bearer tokens to model context or task payloads.
+
+Current application composition starts the Brain before loading the local conversation owner scope; the local Brain builder accepts no host-session parameter and does not forward one to the worker factory. Existing composition tests cover lifecycle and cloud-principal forwarding but not local login/logout, expiry/revocation during execution, owner mismatch, replay or conversation-to-task handoff. Do not patch only the call order or pass the persisted owner UUID as authentication. Add the typed contract, host lifecycle and regression tests together, then run the supported CI matrix before enabling task execution from chat.
+
 ### Required implementation boundary
 
 1. Resolve the owner identity before constructing dependent services, but do not treat the persistent owner UUID as proof of authentication.
@@ -4239,6 +4246,7 @@ A fresh exact-main source read of the application, Brain and worker factories co
 - The owner ID loader's own contract explicitly says its value is a local conversation-scope identifier, not an authentication credential.
 - `core/local_brain_application_runtime.py::build_local_brain_application_runtime()` does not accept a trusted owner principal or approval-session object and does not forward either to the worker factory.
 - `automation/local_worker_runtime.py::build_local_worker_runtime()` accepts `owner_actor_id` and `approval_session_id`, but defaults to `LOCAL_OPERATOR_ACTOR` and generates a fresh approval-session token when omitted. Its docstring requires desktop/API hosts to derive these inputs from an authenticated session, never prompts, request bodies or workspace configuration.
+- Fresh current-main inspection confirms the worker hashes the supplied approval-session string and compares it in constant time against an in-process fixed digest. That is a per-runtime fence, not a revocable account-session check. `core/auth.py::BuiltInAuthService` already exposes `resolve_session()`, `is_session_hash_active()`, `authorize_task_execution()` and `revoke_session()`, including a durable revocation outbox. The missing work is to compose/adapt this existing service into the host and worker lifecycle rather than invent another password/session store.
 - `core/authorization.py::Principal` is a typed authenticated identity contract, but the existing Brain composition only uses it for optional cloud-provider authorization. It is not yet a host-authenticated local task principal or an approval credential.
 
 ### Required implementation boundary
