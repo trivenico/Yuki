@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from threading import RLock
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 from companion.memory import MemoryStore
 
@@ -91,6 +91,24 @@ class CompanionMemory:
         """Stop adding saved notes to chat context for this session."""
         with self._lock:
             self._context_enabled = False
+
+    @contextmanager
+    def context_guard(self):
+        """Authorize one in-flight context use without holding the database lock.
+
+        The facade lock serializes session consent changes with prompt dispatch.
+        The durable erasure guard is held only for the tombstone check, never
+        across provider/network work. A tombstone committed after this check
+        fences subsequent requests while allowing this already-authorized
+        in-flight request to finish.
+        """
+        with self._lock:
+            self._require_open()
+            allowed = self._context_enabled
+            if allowed:
+                with self._owner_guard("read"):
+                    pass
+            yield bool(allowed and not self._invalidated)
 
     def invalidate(self) -> None:
         """Permanently revoke this facade when its authenticated account session ends."""
