@@ -3583,3 +3583,32 @@ Before implementation, define and test a separate lifecycle with:
 ### Current validation boundary
 
 This was a source and patch review through GitHub; no local checkout or test runner was available. No tests were executed and no CI pass is claimed. The documentation update does not activate learning, model training, tool permissions or deployment. No PR was created, merged, closed or retargeted; no branch was deleted or rewritten.
+
+
+
+## Fresh learning-branch dependency audit — 2026-12-28
+
+This follow-up compares the live historical learning branches against the exact current main HEAD `c473e578038210b4d4f1ab0022e761106965f4bc`. The branch data confirms why the old PRs must be decomposed rather than merged as a stack.
+
+| PR | Historical head | Current base relationship | Decision |
+|---|---|---|---|
+| #1381 guarded evolution | `61ef07b6a315f3c30c6498264de8848c5ba80d95` | 11 ahead / 2,222 behind; diverged; 7 changed files | Inspect the small lifecycle state machine and tests as a design/reference. Do not merge the branch; it also carries old experience-store code. |
+| #1388 task outcomes | `ead7012ab2b46adec3b29c668cfa43147e408012` | Stacked on the historical ledger branch; no reported status checks | Current TaskRuntime has stronger owner-digest and consent-epoch reconciliation. Do not merge. |
+| #1389 insight engine | `8f1547959225014223edcd6194b139e62f546375` | Stacked on #1388; no reported status checks | Current main already has the deterministic insight engine and proposal generation. Do not merge. |
+| #1390 proposal/delegation store | `fa3aa3934b532dc602f08a5a84027a2b38a85f4a` | 179 ahead / 2,222 behind; diverged; 41 changed files | Valuable proposal-review and mission-delegation concepts, but broad cross-cutting dependency delta. Extract only isolated, missing contracts after current-runtime comparison. |
+| #1377 consent-aware training dataset | `cd7fc30996d329f067d687a1afd63a83c2a562dc` | 660 ahead / 2,227 behind; diverged; broad integration delta | Keep as a data-governance reference. No dataset generation or training is enabled by this review. |
+| #1403 specialist performance signals | `a53b0003dd8b12b863ace8f58bb0448318c8ca4b` | 298 ahead / 2,222 behind; diverged; overlaps #1390 delegation files | Current specialist performance/mission foundations need file-level comparison; do not merge the stacked branch wholesale. |
+
+### Current implementation boundary reconfirmed
+
+- `api/learning.py` resolves the principal from the bearer session through `BuiltInAuthService.resolve_session`; learning endpoints use that principal as the owner. It exposes consent, structured feedback/preferences, insights and recommendation-only proposal generation/list/dismissal.
+- Proposal generation returns `recommendation_only: true` and `auto_applied: false`. No approval, evaluation-candidate or activation endpoint exists.
+- `learning/service.py` serializes per-owner writes with the lifecycle lock and applies the erasure fence. Any new approval/evaluation store must participate in the same owner lifecycle and deletion semantics.
+- The historical #1390 branch contains `learning/proposal_review.py`, `proposal_review_worker.py`, `proposal_orchestrator.py` and mission proposal/delegation modules. These are candidates for contract-by-contract review, not proof of safe integration; the branch also modifies conversation API, coordinator, task runtime, worker, workflow store and web UI.
+- The #1381 lifecycle concept must be reconciled with the current policy: approval and evaluation are separate, exact-digest-bound operations; only declarative allowlisted strategy configuration may be considered; no autonomous code edits, permission changes, skill installation, model promotion or deployment.
+
+### CI and merge boundary
+
+At the time of this audit, the latest main push had 17 workflow runs visible, with 16 queued and one pending; the combined status endpoint returned no status entries. This is pending/unknown, not a pass. The inspected historical PR heads also returned no status entries. No local test runner is available through this GitHub session.
+
+No historical branch was merged, rewritten or deleted. No PR was created, merged, closed or retargeted. This entry records a selective dependency audit only.
