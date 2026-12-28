@@ -3889,3 +3889,46 @@ The PR's branch describes a broader alternative saga covering reservation bindin
 For `13e0d1228d1ceb40a6cef7caa27ef61d3c49abdc`, the push workflow query returned 17 runs (15 queued and 2 pending in the observed snapshot); combined commit status returned no entries. This is not a passing CI result. No local checkout/test runner was available in this session and no tests were executed. No source code was changed by this checkpoint.
 
 **Mutation boundary:** no PR created, merged, closed, retargeted or rewritten; no branch rewritten or deleted. Continue prioritizing issue #339's memory snapshot/lease lifecycle and exact-main CI before any release claim.
+
+
+## Fresh exact-main checkpoint — memory context admission and lease design (28 December 2026)
+
+### Current mainline source contract
+
+The current `core/conversation_service.py` blob is `a2713d9ec3b7f073a2ccae2eea449eef5030a290`; `core/owner_memory_service.py` is `fce8fa6024d89c2375444e4c465b637e26992801`; and `core/owner_erasure_fence.py` is `c2e26fb7ae9327b6123767e49b906fba15e91f34`.
+
+Exact source inspection confirms the issue #339 risk path:
+
+1. `ConversationService._reply_unleased()` calls `build_memory_context_system_text(memory, user_text)` before it enters `memory.context_guard()`.
+2. The shared builder independently reads `context_enabled`, `context_entries()` and contradiction metadata. The owner adapter's individual calls each take their own lifecycle/owner read locks; they do not form one atomic snapshot.
+3. Later, `context_guard()` acquires the owner `.lifecycle` file lock and then `OwnerErasureFence.owner_read_guard()`. It yields the *current consent boolean*, not a generation token bound to the already-retrieved prompt snapshot.
+4. `owner_read_guard()` starts SQLite `BEGIN IMMEDIATE` and holds the write transaction until the context manager exits. The conversation guard surrounds synchronous `agent_loop.run()`, so this transaction can remain open across remote inference and tool rounds.
+
+The stale-snapshot interleaving is a source-level race hypothesis, not a reproduced exploit: snapshot generation G is retrieved; consent is revoked and memory erased; consent is re-enabled at generation G+1; the older turn enters the guard and observes only `enabled=True`, while retaining the G prompt. Separately, long inference under `BEGIN IMMEDIATE` can block unrelated erasure-fence writers.
+
+### PR #1599 — useful architecture, not a safe cherry-pick
+
+A fresh patch review confirms PR #1599 proposes a coherent direction: one `context_snapshot()` reads consent, retrieved entries and conflict metadata under a single short operation fence; a separate renewable `context_use_scope()` holds a context-use lease during downstream model use; consent transitions close admission and drain prior-generation scopes before persistence/reopening; and conversation execution checks lease loss before dispatch and persistence. This is materially closer to the needed contract than the current-main boolean guard.
+
+However, PR #1599 is a 62-file cross-cutting draft against a historical non-main base, not an isolated memory fix. It introduces a new operation-coordinator abstraction, context transition/drain APIs, PostgreSQL consent/gate coordination, worker/runtime changes, storage routing/health composition, audit and erasure behavior, and broad API/test changes. The patch itself labels the owner-fence verifier transitional and distinguishes local open-store tracking from a distributed fence. Those components require their own security and failure-mode review; the design must not be treated as production-ready merely because the patch exists.
+
+### Required clean-main implementation contract
+
+- Replace separate builder reads with one immutable owner memory snapshot: `enabled`, bounded entries, conflict metadata, and opaque monotonic generation / admission epoch. No raw owner identity or secret lease token in prompt/log output.
+- Bind that exact snapshot generation to a renewable owner context-use lease. Acquire atomically against the generation; revocation, erasure, and re-enable must advance the epoch and drain or invalidate all older-generation uses.
+- Keep database transactions short. Never hold SQLite `BEGIN IMMEDIATE`, a filesystem lifecycle lock, or another write lock over provider/network inference.
+- Revalidate generation and lease immediately before provider dispatch and before persisting assistant output. Lease renewal failure, generation mismatch, tombstone, or owner mismatch cancels execution and prevents answer/result persistence. Propagate cancellation into streaming/provider calls where supported.
+- Make transition recovery fail closed after process death, timeout, database failure, or uncertain consent persistence. Reopening admission must be an explicit reconciled transition, not inferred from a boolean.
+- Preserve the existing conversation generation lease as a separate concurrency control; do not conflate it with memory-context admission.
+
+### Deterministic acceptance tests before source merge
+
+1. Retrieve a unique marker at generation G; revoke, erase, and re-enable to G+1 before dispatch; assert the old marker never reaches the provider.
+2. Race snapshot acquisition against revocation repeatedly; every result must be either a valid G lease that revocation drains or a denied/stale snapshot—never an unleased stale prompt.
+3. Revoke during active inference; assert the selected policy (drain or cancel) is enforced, no G+1 dispatch uses G context, and no forbidden result is persisted.
+4. Simulate lease renewal loss, provider cancellation, process restart, coordinator/database failure, timeout, and consent write failure; all paths must fail closed and release/reconcile leases.
+5. Prove no SQLite write transaction or owner lifecycle file lock is held during provider/network calls; include a second-owner concurrency test to rule out global blocking.
+6. Verify owner A cannot retrieve or use owner B's snapshot, generation, lease, conflicts, or tombstone state.
+7. Verify idempotent transition replay, concurrent enable/disable ordering, monotonic epochs across restart, and no nested acquisition of the same lifecycle lock.
+
+**Decision:** use PR #1599 as a design/reference source for a narrowly scoped, clean-main implementation; do not merge or cherry-pick the historical stack. No source patch is made in this checkpoint because this environment cannot execute the required concurrency, crash-recovery and full regression tests. Issue #339 remains the tracked implementation blocker; no completion claim is made.
