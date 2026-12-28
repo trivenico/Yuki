@@ -4824,3 +4824,32 @@ This pass rechecked the canonical launcher, worker process lifecycle, trusted ac
 **Disposition**
 - No source code was changed and no local tests were run. The current evidence does not justify importing any of these divergent branches wholesale.
 - No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. Current `main.py` remains the 64-line lightweight dispatcher.
+
+
+### Provenance evidence-ledger security review — 28 December 2026
+
+A focused source-and-test review of `feat/provenance-aware-memory-evidence-ledger` confirms that the seven-commit branch is a useful data-model sketch, but is **not safe to port into the live memory path yet**.
+
+**What is useful**
+- Claims start as proposals; evidence stores source/chunk identifiers, support/refute stance and optional offsets rather than copying source documents.
+- Verification requires at least two distinct supporting sources, rejects recorded refutations, and asks a resolver whether referenced chunks are current.
+- Owner ID is part of claim/evidence/review queries; tests cover owner separation, deletion cascade, stale evidence, refuting evidence, review history, bounds and POSIX database permissions.
+- The ledger explicitly says it does not replace the memory store or knowledge graph.
+
+**Blocking gaps found in the candidate**
+- `reviewer_id` is accepted as a caller-provided string by `review_claim()` and `reopen_claim()`; there is no authenticated principal or authorization callback in the ledger. An arbitrary caller could label a review as the owner.
+- The `source_is_current` callback runs while a SQLite `BEGIN IMMEDIATE` write transaction is held. A slow or external source resolver can hold the database write lock; move source resolution outside the transaction and revalidate immutable source versions/digests during a short final commit transaction.
+- The candidate database has its own WAL and tables, but no shared `OwnerErasureFence`, consent-generation check, owner lifecycle lock, erasure cleanup, or backup/restore tombstone integration. Owner-scoped SQL predicates alone do not make it part of the current memory erasure guarantee.
+- The candidate uses a standalone SQLite database and its own path/permission checks. It does not use the current mainline secure SQLite path preparation, parent-directory protections, or the memory service's owner lifecycle lock.
+- The evidence schema stores source/chunk identifiers and offsets, but does not bind them to immutable content digests or an indexed-source revision. A resolver returning only a boolean is insufficient to establish that the reviewed evidence is the exact source version previously examined.
+- The tests do not cover authenticated reviewer spoofing, erasure racing with review/write, consent revocation, concurrent source-version replacement, database-lock contention, WAL/SHM/backup permissions, or restore after tombstoning.
+
+**Safe integration contract**
+1. Keep the ledger as a separate provenance layer; do not make it a second memory store.
+2. Require a host-authenticated owner principal and an explicit review capability for verify/reject/reopen; derive reviewer identity from that principal, never a free-form API argument.
+3. Bind every evidence reference to a stable source revision/content digest and validate exact revision freshness.
+4. Acquire the same owner lifecycle/erasure generation used by the current memory service; tombstoning must prevent new claims, evidence, reviews and restored records.
+5. Never call a source/index resolver while holding SQLite's write transaction. Resolve bounded immutable evidence first, then re-check version tokens and commit atomically.
+6. Add deterministic cross-owner, spoofed-review, erasure/review race, stale revision, WAL/backup permissions and crash/recovery tests before any current-main integration.
+
+**Disposition:** no candidate files were copied, no source code was changed and no tests were run. Preserve the branch as a reference until the above contract and current-main test evidence exist. Issue #327 remains open: the current-main rootless Docker workflow referenced by its checklist is absent, and no trusted runner or immutable worker image evidence has been established. Autonomous skill execution and self-upgrade remain disabled.
