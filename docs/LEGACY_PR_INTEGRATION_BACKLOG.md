@@ -4431,3 +4431,38 @@ Current `main.py` is 64 lines and remains a lazy dispatcher for chat, standby/te
 AGI/ASI goals should be represented as evaluated capabilities (generalization, calibration, memory provenance/deletion, planning success, tool reliability, latency/resource efficiency, creativity usefulness, robustness and human outcomes). No current status command, persona, agent count or model selection establishes AGI/ASI. Everyday improvement should use explicit preference/outcome learning and retrieval; model-weight training remains separately consented, offline-evaluated and disabled by default.
 
 No source code was changed in this audit. No PR was created, merged, closed or retargeted, and no branch was modified. Mainline push workflows were queued/pending at inspection; no completed CI pass or local test execution is claimed.
+
+## Follow-up capability reconciliation — 2026-12-28
+
+Canonical `main` was rechecked after the 12:10 UTC audit. This pass focused on skill governance, specialist activation, authenticated task handoff, cloud consent, and historical branch reuse.
+
+### Capabilities verified on current main
+
+- `core/local_brain_application_runtime.py` composes the hosted specialist activation registry and shared agent/provider health stores into `build_local_worker_runtime()`.
+- `automation/specialist_worker.py` resolves the active manifest-backed handler after claiming work and revalidates authorization immediately before handler/provider side effects.
+- `tests/test_local_worker_runtime.py` exercises exact handler identity, shared activation/health stores, inactive-by-default behavior, and explicit local learning reconciliation lifecycle.
+- `core/approved_skill_runtime.py` checks exact constructor-time trusted built-in identity, persistent review for imported skills, one-shot invocation approvals, current manifest identity, and audit preflight.
+- `core/local_brain_application_runtime.py` already accepts and forwards cloud authorization gateway, principal and policy revision to the provider runtime. This confirms part of PR #1611's proposed wiring is present; it does not establish that every other file in that PR is redundant.
+
+### Remaining critical runtime gap
+
+The owner-to-Brain authorization gap remains unresolved on current main:
+
+- `core/yuki_application_runtime.py` constructs the Brain runtime before loading the persistent local owner ID.
+- `core/local_brain_application_runtime.py` does not accept a typed host-authenticated local operator session and does not pass `owner_actor_id` / `approval_session_id` to the worker factory.
+- `automation/local_worker_runtime.py` therefore retains its bounded local-operator defaults when no trusted host session is supplied. Its in-process approval-session digest is not linked to live `BuiltInAuthService` logout, expiry or revocation.
+- Existing `core/auth.py` already has persisted session resolution, active-session checks, task authorization and revocation primitives. The next implementation must compose those into a host-owned typed session lifecycle, not introduce a second authentication store or reuse the owner UUID as a credential.
+- Keep ordinary chat tools deny-all and worker execution manually supervised until the authenticated handoff, replay fencing, one-time approval and revocation tests are implemented and exact-head CI passes.
+
+### Historical PR and branch decisions
+
+- PR #1583's specialist activation/provider-health composition is already reconciled into current main. Its historical branch is not a merge unit.
+- PR #1592's trusted built-in skill dispatch is already represented by the current `ApprovedSkillRuntime`; its broader proposal-governance capabilities have also been recovered selectively. Do not merge the stale cross-cutting stack.
+- PR #1611's cloud-authorization gateway parameters are present in the current local Brain runtime. Review the remaining provider/runtime changes individually before deciding whether any unique behavior is missing.
+- PR #1610 remains a non-mergeable, broad request-bound cloud-consent candidate. No wholesale import; compare its consent-store semantics and tests against current authorization and inference boundaries first.
+- Three branch inventory pages yielded 300 names and a continuation cursor, so the inventory is not exhaustive. Five targeted branches were compared against main: `feat/conversation-principal-propagation` (462 ahead / 2,947 behind), `feat/approval-credential-broker` (102 / 3,021), `feat/claim-bound-approval-broker-v2` (253 / 2,950), `feat/atomic-delegation-revocation-fence` (132 / 2,283), and `feat/agent-trusted-action-dispatch` (431 / 2,947). All are diverged; inspect isolated contracts only, not branch histories.
+- No PR was created, merged, closed, retargeted or converted. No branch was modified or deleted.
+
+### Verification boundary
+
+This was a source and history reconciliation pass through GitHub's repository interface. No local checkout or test runner was available in this session; no tests are claimed as run or passed. No source-code change is claimed by this audit. The authenticated task handoff remains a production blocker, and the existing fail-closed behavior must remain in place until it is closed with regression coverage and exact-head CI evidence.
