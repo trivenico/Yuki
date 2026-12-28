@@ -319,7 +319,9 @@ class ConversationService:
                 # but no later turn can dispatch stale memory after revocation.
                 from contextlib import nullcontext
                 guard_factory = getattr(memory, "context_guard", None)
-                guard = guard_factory() if callable(guard_factory) else nullcontext(True)
+                # Missing lifecycle support must never grant permission to send
+                # a previously retrieved memory snapshot to the model.
+                guard = guard_factory() if callable(guard_factory) else nullcontext(False)
                 with guard as memory_enabled:
                     request_system_text = base_system_text
                     if memory_enabled and memory_text is not None:

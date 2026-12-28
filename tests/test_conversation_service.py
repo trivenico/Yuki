@@ -1,4 +1,5 @@
 import tempfile
+from contextlib import nullcontext
 import unittest
 from pathlib import Path
 
@@ -118,6 +119,9 @@ class ConversationServiceTests(unittest.TestCase):
 
         class Memory:
             context_enabled = True
+            def context_guard(self):
+                return nullcontext(True)
+
             def context_entries(self, *, query, limit):
                 memory_calls.append((query, limit))
                 return [{"category": "preference", "text": "Use concise answers"}]
@@ -156,6 +160,9 @@ class ConversationServiceTests(unittest.TestCase):
 
         class Memory:
             context_enabled = True
+            def context_guard(self):
+                return nullcontext(True)
+
 
             def context_entries(self, *, query, limit):
                 memory_calls.append((query, limit))
@@ -191,9 +198,41 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("\n\nThe following JSON", model_contexts[0])
         self.assertNotIn("\\\\n\\\\nThe following JSON", model_contexts[0])
 
+    def test_memory_adapter_without_lifecycle_guard_fails_closed(self):
+        model_contexts = []
+
+        class MemoryWithoutGuard:
+            context_enabled = True
+
+            def context_entries(self, *, query, limit):
+                return [{"category": "note", "text": "private note must not reach model"}]
+
+        def model(*, messages, tools, tool_choice):
+            model_contexts.append(messages[0]["content"])
+            return {"text": "Normal chat still works", "tool_calls": {"tool_calls": []}}
+
+        loop = AgentExecutionLoop(
+            model, StructuredToolProtocol(GuardedToolRuntime({}, AllowNothing()))
+        )
+        service = ConversationService(
+            self.store, loop, memory_for_owner=lambda owner_id: MemoryWithoutGuard(),
+        )
+        result = service.reply(
+            owner_id="owner-a", conversation_id=self.conversation["conversation_id"],
+            user_text="Continue without unsafe memory", request_id="memory-no-guard",
+            expected_version=0, tools=[],
+        )
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["answer"], "Normal chat still works")
+        self.assertNotIn("private note must not reach model", model_contexts[0])
+
     def test_combined_system_and_memory_budget_rejected_before_persisting_turn(self):
         class Memory:
             context_enabled = True
+            def context_guard(self):
+                return nullcontext(True)
+
 
             def context_entries(self, *, query, limit):
                 return [{"category": "note", "text": "m" * 2000}]
@@ -228,6 +267,9 @@ class ConversationServiceTests(unittest.TestCase):
     def test_combined_system_and_memory_budget_accepts_exact_limit(self):
         class Memory:
             context_enabled = True
+            def context_guard(self):
+                return nullcontext(True)
+
 
             def context_entries(self, *, query, limit):
                 return [{"category": "note", "text": "m" * 2000}]
