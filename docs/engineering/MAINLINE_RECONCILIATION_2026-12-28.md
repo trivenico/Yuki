@@ -427,3 +427,32 @@ Compared seven historical Brain branches against current `main`:
 - `integration/canonical-launcher-with-hosted-brain`: 611 ahead / 2,162 behind; another broad divergent branch with overlapping launcher/runtime and specialist changes. It includes optional compute backends and an intelligence roadmap, but must be reviewed file-by-file against the current mainline contracts.
 
 These comparisons are branch-level evidence, not proof that every historical commit has been audited. No branches were merged, deleted or rewritten. No PR was created, merged, closed or retargeted.
+
+### Phase 108 legacy conversation-to-agent bridge audit — 28 December 2026
+
+Inspected PR #417 and branch `phase/108-conversation-agent-bridge`, including `core/conversation_agent_bridge.py`, its integration tests and Phase 108 design note.
+
+Useful behavior worth preserving:
+- Explicit agent-task submission; ordinary conversation does not become implicit tool execution.
+- Trusted caller-supplied actor and workspace scope.
+- Stable request ID reused as the plan idempotency key.
+- Durable conversation turn and completed-request replay.
+- User-visible plan summary including approval requirements.
+- Tests for durable plan creation, replay, unauthorized actor and worker blocking before approval.
+
+Historical CI at PR head `45c5301d91c3c2ec7f8950eed2924c47c0ab4a39` had 17 completed successful jobs. This validates only that historical branch's own tree, not current main.
+
+Current comparison: branch is 712 commits ahead / 3,069 behind main, targets `phase/107-agent-execution-service`, and introduces a parallel legacy `ConversationRuntime`, `ConversationStore`, `AgentExecutionService` and `ModelAgentPlanner`. The bridge file is absent on main. Do not merge the branch or its old service graph wholesale.
+
+Current-main port requirements:
+1. Use an explicit owner action; no model text may dispatch tasks.
+2. Bind request ID/idempotency to authenticated owner + conversation + request, and reject digest mismatch.
+3. Persist a handoff intent/outbox to reconcile the separate conversation and Brain/task stores after a crash.
+4. Default every generated subtask to approval-required until an independently reviewed safe-read policy exists.
+5. Bind approval to immutable plan digest, authenticated owner and live session.
+6. Reuse current `YukiApplicationRuntime`, `BrainRuntime`, specialist coordinator, worker lifecycle and erasure fences.
+7. Preserve cancellation, logout, owner erasure, result provenance and verification.
+
+Commented on existing PR #417 with the comparison and port recommendation: https://github.com/trivenico/Yuki/pull/417#issuecomment-8138207122. PR remains open; no branch mutation or merge.
+
+Latest main commit at the start of this checkpoint was `4c7b5daabf11debc8c5782e54f930e0a81e8cd99`. Its 17 push workflow runs were queued and combined status had no entries. No current-main source tests were executed in this session.
