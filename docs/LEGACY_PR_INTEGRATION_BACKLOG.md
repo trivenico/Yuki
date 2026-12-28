@@ -4524,3 +4524,14 @@ Before selectively porting any of this design, independently verify: (1) every m
 
 The separate prompt-budget regression is present in current main: `core/conversation_service.py` checks the combined base prompt plus memory context against the 10,000-character execution-loop limit before appending the user message. Keep that pre-persistence guard when evaluating any conversation-service port.
 
+
+
+### Specialist catalog and security PR reconciliation — 28 December 2026
+
+- PR #1492 (100 bounded specialist profiles) is not a safe merge unit: it targets the historical `brain/local-brain-application-runtime` base. Its core capability is already present on current `main` and has evolved beyond the PR: `automation/specialist_catalog.py` contains 100 unique bounded profiles, family routing, intent rules and a `SpecialistIntentPlanner`; `automation/local_worker_runtime.py` composes those profiles with the four shared execution families; `tests/test_specialist_catalog.py` covers profile uniqueness, intent routing, fallback behavior, handler delegation and registration without starting workers. The profile count is not a count of independent running agents or a grant of autonomous permissions. No cherry-pick is needed from #1492 based on this comparison.
+- PR #1514's 29-line POSIX parent-directory chmod proposal is superseded by the safer current-main policy in `core/sqlite_file_security.py`: create missing private directories, verify owner/type, reject existing permissive or foreign-owned parents without changing their permissions, and protect database/sidecar paths. The PR's exact-head quality workflow failed; no changes should be imported.
+- Issue #570's fractional CPU quota and nested cgroup mount handling are already represented in `core/device_agent_client.py` and its effective-resource tests. Keep the issue open for current-main CI and supported-host release evidence; do not treat reporting as resource-enforcement proof.
+- The canonical entry point remains a lightweight dispatcher. `python main.py agents catalog list` is routed through `yuki_cli` and remains a read-only catalog inspection; there is no need to move specialist implementation into `main.py`.
+
+No source changes were made in this audit. The next production blockers remain trusted local session handoff into the Brain/worker runtime, memory snapshot/use-lease lifecycle, durable task idempotency and recovery, and reservation-bound inference admission. Preserve default-deny execution until those host-authentication and durable-fencing contracts are tested on current main.
+
