@@ -4325,3 +4325,18 @@ A second PR search sorted by creation time (first 100 results) exposed the origi
 ### Recovery rule
 
 Old PRs are a feature archive, not a merge queue. For each candidate: pin the exact head, compare it to current main, inspect the actual patch and dependencies, identify functionality already present, extract only a missing bounded capability, add tests on a clean main base, execute the relevant tests and full required CI, and preserve explicit approvals and fail-closed security boundaries. Keep main.py as the canonical lightweight entry point; implementation remains in modular packages.
+
+
+## Trusted local authentication recovery candidate — 2026-12-28
+
+Reviewed `production/phase97-auth-session-retention` and its open PR #271 against current main.
+
+- Branch comparison: 20 commits ahead, 3,171 behind main; it is a stale, heavily divergent stack and must not be merged wholesale.
+- PR #271 is an open draft based on `production/phase96-auth-storage-hardening`, not main. Its description explicitly depends on PR #270 and says fresh CI/security review is not yet verified. The branch's aggregate diff includes `.gitignore`, `core/auth.py`, `core/cli_auth.py`, auth docs, storage/retention/CLI tests and `yuki.py`; PR #271 itself reports only three changed files. Treat the branch comparison and PR change set as different scopes.
+- The branch's `BuiltInAuthService` is a useful candidate: PBKDF2 password hashing, SQLite account/session records, opaque random bearer tokens with only SHA-256 token digests persisted, bounded session expiry, revocation, account disablement, login lockout, and bounded retention cleanup. Its storage helper checks file type, owner and restrictive POSIX permissions.
+- `workflow_principal_resolver` resolves a session from a trusted transport-extracted token and creates an `AuthenticatedPrincipal` for the workflow-approval subsystem. This is not yet the current core `Principal` contract or a host-issued local worker session. Do not pass a bearer token through prompts, model context, logs or task payloads.
+- `authenticate_local_cli` interactively bootstraps the first administrator or logs in and returns an `IssuedSession`. The current main launcher does not compose this service, and the helper's existence does not establish a verified login/logout lifecycle in the actual desktop/CLI runtime.
+- Integration must reconcile account identity with the existing local owner scope, adapt permission semantics explicitly, keep bearer secrets in a host-only credential boundary, revoke on logout/shutdown, enforce expiry/revocation at each privileged operation, and pass a typed host session through YukiApplicationRuntime -> LocalBrainApplicationRuntime -> worker factory. Persisted owner UUID remains a scope key, never authentication proof.
+- Before source recovery: review prerequisite PR #270 and the exact auth-storage diff, verify its exact-head CI/security reviews, port only the auth service contracts onto current main, add cross-owner/replay/expiry/revocation/permission-escalation and lifecycle tests, and run the complete supported CI matrix. Keep chat tool execution deny-all and task workers manually initiated until then.
+
+Decision: retain this branch as the strongest identified local-auth foundation, but do not merge or retarget PR #271 and do not claim authenticated local task execution is implemented. No source files/tests changed or run in this review.
