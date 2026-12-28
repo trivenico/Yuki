@@ -3947,3 +3947,16 @@ A fresh source-level comparison was performed against canonical `main` and the `
 - Branch comparison against current `main` is highly divergent (1,692 commits ahead / 2,180 behind); it is not a safe wholesale merge or cherry-pick base. Relevant inspected blobs: coordinator `be99d31f00ae53faf8e5262302af4a70352c7526`, owner-memory service `b5f9df856febedb674ed57a2f94f1056a4084f13`, conversation service `6ce1c429aaffb81596c4929fcb03582742e4c134`, memory-context builder `6fa60809abc30f57dfcbda689d0841b5d46a5905`, and operation-fencing tests `6758eb56fed72d76989df059dcc2d53189311fdd`.
 
 **Decision:** preserve the clean-main approach: port the snapshot/lease contract and focused tests only after a clean-base implementation can be run against deterministic race, lease-loss, process-restart, PostgreSQL, provider-cancellation, and owner-isolation tests. Do not adopt the branch's full history. No PR was created, merged, closed, retargeted, or rewritten; no branch was deleted.
+
+
+## Inference backlog reconciliation — 2026-12-28
+
+A fresh clean-main check reconciled the open issue titled **“fix(ci): restore missing inference modules required by checked-in tests”** with the current repository state:
+
+- `core/device_pairing.py`, `automation/local_inference_worker.py`, `automation/remote_inference_client.py`, `tests/test_local_inference_worker.py`, and `tests/test_remote_inference_client.py` are all present on `main`.
+- The issue body itself records a later audit in which these modules and tests had already been restored. Treat the original “missing module” diagnosis as stale; do not re-add duplicate modules or remove the tests. The issue still needs exact-head CI confirmation before it can be considered resolved.
+- The old `feat/local-inference-worker-v2` branch adds an `InferenceWorkerSupervisor` and focused tests, but current `main` already contains `automation/inference_worker_supervisor.py` and its richer authenticated-worker implementation. The mainline supervisor validates numeric bounds including non-finite values, serializes `run_once`, and is explicitly host-lifecycle managed. Do not overwrite it with the older seven-commit branch; compare any genuinely unique tests only.
+- The broader reservation-cancellation branch is 289 commits ahead and 2,288 behind current main, with broad changes across inference jobs, API runtime, device pairing and reservation persistence. The smaller reservation-binding branch is also divergent. Neither is safe to merge wholesale. Recover only after a clean-base diff and crash-window tests against current stores.
+- The old authenticated inference API branch is 18 commits ahead and 2,980 behind. Remote transport/firewall branch is 289 ahead and 2,927 behind. Their security boundaries and API contracts require selective review, not a bulk merge.
+
+**Disposition:** the module-presence issue is no longer a valid reason to recreate files; exact-head cross-platform CI remains unverified. Preserve current mainline worker supervisor and inference lease fencing. No issue was closed and no PR/branch mutation was performed as part of this reconciliation.
