@@ -4091,3 +4091,55 @@ A focused source-and-test review revalidated the remaining integration gap in th
 - Current-main source and focused composition tests were inspected through GitHub. Tests were not executed locally in this environment.
 - The 17 push workflow runs associated with commit `5d8b678aaaffea772c118c3899b37a61d8ae88c1` were queued at the time of this audit; no completed passing result is claimed.
 - No source code was changed in this pass. Do not enable conversational Brain execution until the trusted principal/session handoff, durable request binding and regression tests are implemented and verified on the exact main commit.
+
+
+## Exact-head specialist, desktop and Knowledge Core PR recheck — 2026-12-28
+
+This review fetched the current PR metadata, recent discussion and exact-head GitHub Actions runs for selected open capability branches. A green subset of jobs or GitHub's `mergeable` flag is not treated as release approval. The review is targeted, not exhaustive.
+
+### PR #1583 — approved specialist activation
+
+- Exact head checked: `0f5a44a44c888deb6dd774cc75b16b6354072eac`; 18 workflow runs, with failures in authentication, worker recovery, quality gates, read-tool integration, coordinator, workspace changes, unified task runtime, specialist handler worker, event inbox and hosted control plane.
+- Current main already composes `build_hosted_specialist_runtime()` into `build_local_brain_application_runtime()`, passing the shared activation registry, agent-health store and provider-health store to local workers. The worker validates and installs the activation registry; tests cover shared stores and inactive-by-default behavior.
+- Decision: capability is already reconciled on main. Do not merge the stale five-file integration patch or its divergent base.
+
+### PR #1581 — bounded specialist results
+
+- Exact head checked: `6bf67ffa6463968b795d33d2acc4407d2870d54d`; bounded-result validation passes, but the exact-head run also fails the quality gate and multiple worker, coordinator, task-runtime, authentication and workspace integration workflows.
+- Current main's `automation.agent_coordinator` already uses enabled registered specialists, explicit capability/permission allowlists, dependency-state checks and bounded dependency output with an untrusted-data boundary. The legacy `core.agent_orchestration` implementation is not a safe replacement.
+- Decision: preserve the current coordinator; inspect only any uniquely additive result-validation tests against current contracts. No wholesale merge.
+
+### PR #1592 — trusted skill approval and improvement governance
+
+- Exact head checked: `612eab3d7d297c0eda30ecbac1d5dce1e7ce62fb`; 27 workflow runs. Skill proposal safety, approved activation, owner memory security, specialist manifest catalog and several other focused suites pass, but authentication, task runtime, durable workflow store, event inbox, coordinator, handler worker, retries, recovery and quality gates fail.
+- Current main already captures the exact trusted built-in instances in `ApprovedSkillRuntime`, checks object identity, applies risk-based one-shot approvals and rejects replacement instances. The proposed constructor keyword wiring is incompatible with current main and must not be copied.
+- The separate human-reviewed skill-improvement proposal/evidence/artifact lifecycle remains a selective-recovery candidate; it must be integrated against current authenticated owner, durable audit and approval contracts, not the stale API/launcher stack.
+- Decision: no wholesale merge. Treat the trusted built-in dispatch behavior as already present on main; validate any unique proposal-governance modules independently.
+
+### PR #1580 — desktop specialist worker
+
+- Exact head checked: `13b83cdc57ba06b74c78c390b9d4a71dcaae6871`; 21 workflow runs. Several basic storage/workflow checks pass, but specialist activation, process manager, retries, unified task runtime, quality gate, worker recovery, workspace changes, authentication, coordinator, handler worker and read-tool workflows fail.
+- Current-main review also found provider lifecycle mismatch, missing worker authorization composition, disconnected duplicate manifest/activation stores, absent lifecycle ownership/close behavior, and insufficient owner binding for worker reads and mutations.
+- Decision: do not merge the desktop worker branch. Reconstruct a narrow desktop integration over the actual mainline provider owner, task authorizer, canonical governance stores, authenticated owner context and lifecycle. Keep execution explicit and user-triggered.
+
+### PR #1603 — Knowledge Core reconciliation
+
+- Exact head checked: `824675ac4749fa85675ddf693b81d3512930ab3e`; 26 workflow runs. Specialist manifest, activation, task runtime, coordinator, worker recovery, authentication, consent-aware learning and several focused checks pass. Hosted control plane, authentication abuse regressions, durable event inbox, inference payload encryption, canonical launcher composition and overall quality gate fail.
+- The PR is based on the approval-bound sandbox integration branch, not canonical main, and contains 32 files. GitHub's mergeable flag does not establish base compatibility or production readiness.
+- Decision: retain as a candidate for file-by-file comparison. Do not merge until its migration lineage, storage contracts, authenticated API, launcher dependencies and failing exact-head workflows are reconciled against current main.
+
+### PR #1585 — approval-bound sandbox foundation
+
+- The selected PR is a large historical integration (1,019 commits and 299 changed files). Its exact-task digest, one-shot approval and isolated execution ideas are relevant, but the branch is not an acceptable bulk-merge unit. Keep sandbox execution disabled until current-main runtime, immutable image policy, OS isolation, audit and exact-head security acceptance are independently verified.
+
+### Branch inventory and capability measurement
+
+- Branch search was paginated through the first 200 names; additional pages remain. This does not enumerate or validate every remote branch.
+- `docs/INTELLIGENCE_AND_AGI_ROADMAP.md` already defines model-independent architecture principles, consented learning, a capability scorecard and a staged delivery sequence. Its explicit non-claim boundary remains correct: no persona prompt, agent count, memory store or speedup proves AGI/ASI.
+- Keep the capability scorecard tied to versioned benchmarks: reasoning/calibration, learning transfer, memory retrieval and deletion, p50/p95 performance, decision quality, verified problem-solving, creativity and measurable human benefit. Benchmark improvements must never grant permissions or autonomy.
+
+### Verification and repository actions
+
+- All workflow results above belong to the exact PR head SHAs stated in this section; they are not current-main CI results.
+- No local tests were executed in this environment. No source changes were made by this audit.
+- No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
