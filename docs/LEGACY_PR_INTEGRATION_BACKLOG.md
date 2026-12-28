@@ -3469,3 +3469,38 @@ The PR remains draft, targets `integration/provider-health-hosted-control-plane`
 - Exact-head push workflow query and combined status for that starting commit returned no entries. This is unknown/no reported check, not a pass.
 - No local test runner or repository checkout is available through the GitHub connector in this session; no local tests are claimed.
 - No PR was created, merged, closed or retargeted. No branch was deleted or rewritten.
+
+
+## Learning and intelligence capability reconciliation — 2026-12-28
+
+This section records a fresh current-main review of the open learning/intelligence drafts and the related historical branches. It is a reconciliation record, not a claim that the remaining capabilities are complete.
+
+### Current-main capabilities confirmed by source inspection
+
+- `learning/service.py` composes owner-isolated consent, consent epochs, structured experience, preferences, strategy performance and improvement-proposal operations.
+- `learning/experience_store.py` stores bounded task-family/outcome/strategy signals and optional explicit ratings. It expressly excludes prompts, responses, conversation text, files and credentials; aggregate APIs expose counts rather than raw records.
+- `learning/improvement_proposals.py` produces deterministic evidence-digested proposals and supports list/dismiss. It does not implement authenticated approval or activation.
+- `api/learning.py` is the authenticated owner-scoped learning API; review its exact route coverage before adding another API surface.
+- `core/owner_erasure_fence.py` supplies a shared owner tombstone/write-fence primitive. It is not, by itself, proof that every store, backup, export, key and remote OAuth grant participates in account-wide erasure.
+- `intelligence/status.py` is read-only and explicitly reports AGI/ASI claims as false and assessment as not assessed.
+- `intelligence/benchmark_catalog.py` defines nine evidence dimensions: reasoning, learning, memory, performance, decision quality, problem solving, creativity, human benefit, and robustness/oversight. Catalog entries are not benchmark results.
+
+### Historical PRs and branch disposition
+
+- PR #1592 (trusted built-in skill approval) is draft, targets the historical integration base, and its exact head compares as 1,453 commits ahead / 2,150 behind current main with 300 changed files. Current main already contains `core/approved_skill_runtime.py`; do not merge the cross-cutting branch wholesale. Review only a demonstrably missing exact-instance or one-shot-approval regression.
+- PR #1593 (intelligence assessment and ASI catalog) is draft, targets the historical integration base, and its exact head compares as 1,403 ahead / 2,150 behind current main with 300 changed files. Its core status and benchmark foundations are present on main. Do not merge the stale dependency stack wholesale.
+- PR #1595 (consent-gated preference learning) is draft, targets the historical integration base, and its exact head compares as 1,554 ahead / 2,150 behind current main with 300 changed files. Current main contains the owner learning service, experience/preference ledgers, consent and improvement-proposal foundations. Do not merge the stale dependency stack wholesale.
+- Learning branches reviewed against main: `learning/experience-insight-engine-v1` (15 ahead / 2,219 behind; 8 files), `learning/task-outcome-integration-v1` (9 / 2,219; 6 files), `learning/improvement-proposal-store-v1` (179 / 2,219; 41 files), `learning/adaptive-specialist-recommendations-v1` (306 / 2,219; 47 files), `learning/specialist-performance-signals-v1` (298 / 2,219; 47 files), and `learning/preference-feedback-clean` (1,554 / 2,150; 300 files). All are divergent; none is a safe wholesale merge candidate.
+
+### Concrete remaining implementation
+
+1. Add an owner-authenticated, one-time improvement approval record bound to the exact proposal digest, strategy version, allowed task family, expiry and owner identity. Reuse the existing authentication and approval primitives; never accept caller-supplied owner IDs or booleans as proof.
+2. Keep proposed changes declarative and constrained to an allowlisted strategy/configuration surface. Learning must never grant tools, expand permissions, change privacy routing, modify code, or deploy itself.
+3. Implement a separate offline evaluation pipeline with immutable dataset provenance, consent-epoch checks, held-out splits, baseline comparison, regression/safety gates, artifact integrity and rollback metadata. `model_training_eligible` is consent metadata only; it is not evidence that training has occurred.
+4. Require distinct authenticated approval for activation after evaluation. No background activation, automatic code modification, model promotion or deployment.
+5. Add tests for approval replay, cross-owner isolation, proposal mutation/digest mismatch, expiry, revocation, concurrent consumption, failed audit, erasure during evaluation, artifact tampering and rollback.
+6. Keep `main.py` a lazy dispatcher. Implement the workflow in domain/runtime modules and expose it through existing CLI/API composition only after contract tests.
+
+### Validation boundary
+
+The GitHub connector in this review supports source inspection and repository updates but did not provide a local checkout/test runner. No tests were executed and no CI pass is claimed by this section. No PR was created, merged, closed or retargeted; no branch was deleted or rewritten.
