@@ -498,3 +498,26 @@ Therefore the safe refactor must provide one outer turn-scoped context manager t
 Do not implement the shortcut of moving the existing `context_entries()` call inside `context_guard()`: its nested `file_lock` would block on the same process-local non-reentrant lock. Do not replace the file lock with a long-lived SQLite write transaction around inference.
 
 Additional acceptance tests should assert lock acquisition count/order (exactly one lifecycle lock per turn), that retrieval and prompt-budget rejection occur before the user message is persisted, that revocation blocks until a model call already inside the turn scope finishes, and that a turn starting after revocation/erasure observes no memory. Include lock/read/fence exceptions and verify fail-closed behavior.
+
+
+## Conversation-to-Brain owner binding — follow-up source trace, 28 December 2026
+
+A deeper composition trace of current-main `core/yuki_application_runtime.py`, `core/local_brain_application_runtime.py`, `automation/local_worker_runtime.py`, `core/brain_runtime.py`, `core/conversation_application_runtime.py` and `core/local_owner_identity.py` found a concrete owner-identity integration gap.
+
+- `build_yuki_application_runtime()` creates/loads the local conversation owner ID, but does not pass it into the Brain runtime factory.
+- `build_local_brain_application_runtime()` does not currently expose an `owner_actor_id` argument and calls `build_local_worker_runtime()` without one.
+- `build_local_worker_runtime()` therefore uses its `LOCAL_OPERATOR_ACTOR` default. Its API explicitly documents `owner_actor_id` and `approval_session_id` as trusted host inputs that must never come from prompts, request bodies or workspace configuration.
+- `BrainRuntime` captures `workers.operator_actor_id`, whereas persistent chat scopes `ConversationService` by the local owner ID. A future handoff cannot safely assume those identities are equivalent.
+- The worker runtime also creates/accepts a distinct approval-session credential and validates it at the execution boundary. Owner identity is not an approval session and must never be substituted for one.
+
+This makes the next integration sequence more precise:
+
+1. Thread trusted owner identity from the local identity provider through `build_yuki_application_runtime()` → `build_local_brain_application_runtime()` → `build_local_worker_runtime()`. Preserve compatibility for standalone CLI/runtime callers, but make the combined Yuki application path explicit and validated.
+2. Define the real approval-session lifecycle for the local interface. Approval must be a deliberate user action in an authenticated/live session; session end/revocation must invalidate approvals and prevent subsequent execution. Do not treat local owner-file possession, model output or a request parameter as approval.
+3. Add a durable handoff-intent/outbox that binds owner + conversation + request ID + immutable goal/plan digest. Reconcile crashes between conversation persistence and the Brain/task stores; same request and same digest replay, changed digest conflicts.
+4. Force `requires_approval=True` for every subtask created from a conversational handoff. Keep planning, task approval, worker execution, cancellation and result verification separate.
+5. Add deterministic tests for composition owner propagation, cross-owner denial, session expiry/revocation, approval digest mismatch, duplicate request replay, modified-request conflict, crash recovery at each persistence boundary, cancellation and result provenance.
+
+The legacy Phase 108 bridge is not a safe shortcut: it uses a separate legacy conversation store/runtime and old agent service graph. Its useful explicit-handoff behavior remains a reference only. PR #417 received this additional owner-binding finding in comment 8138418013; it remains unmerged and unmodified.
+
+No source code was changed and no tests were executed in this checkpoint. This is a source-level architecture/security finding; implementation must land with the deterministic tests above and exact-head CI evidence.
