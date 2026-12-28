@@ -4550,3 +4550,24 @@ The latest verified main commit remains `6368ccca26a150091108e7615bc6df1b3c8366e
 
 This reconciliation is source-parity evidence, not a full release sign-off. Continue to prioritize the remaining memory context-use lease, trusted local host-session handoff, cross-process persistence/recovery, and reservation-bound inference admission gates. Keep the lightweight `main.py` dispatcher and avoid moving domain implementations into it.
 
+
+
+### Authenticated local worker handoff and latest CI reconciliation — 28 December 2026
+
+A fresh current-main source trace confirms the remaining local execution authorization gap:
+
+- `core/auth.py` provides `BuiltInAuthService.resolve_session()`, `is_session_hash_active()`, and a transactionally linearized `authorize_task_execution()` that checks the authenticated session digest and owner ID against revocation/disablement.
+- `core/yuki_application_runtime.py::build_yuki_application_runtime()` constructs the Brain runtime before loading the persistent local owner UUID. It does not accept a trusted host-authenticated local principal/session or forward one to Brain.
+- `core/local_brain_application_runtime.py::build_local_brain_application_runtime()` accepts an optional cloud `Principal`, but that is scoped to cloud provider authorization; it does not accept a local authenticated-session service/identity and does not forward such credentials to the worker factory.
+- `automation/local_worker_runtime.py::build_local_worker_runtime()` documents `owner_actor_id` and `approval_session_id` as trusted host inputs, but defaults to `LOCAL_OPERATOR_ACTOR` and generates an in-process approval session if omitted. Its local session check compares a hash against a fixed runtime value; it does not revalidate the durable BuiltInAuthService session on every task execution.
+- Current runtime tests assert the local owner UUID and cloud Principal forwarding, but do not prove a host-authenticated local session is propagated, revoked, expired, or rejected before task execution.
+
+Therefore do not treat the existing local owner UUID, cloud Principal, or generated worker approval-session token as a desktop/API login. Keep chat tool execution deny-all and worker cycles explicitly invoked. The required integration is a host-owned authenticated session/principal with live expiry/revocation, bound to the authenticated account and a durable one-time task approval digest; pass it through YukiApplicationRuntime → LocalBrainApplicationRuntime → LocalWorkerRuntime. Revalidate before each side effect and reject stale, replayed, cross-owner, mismatched-digest and post-logout execution. Separate approvals remain required for tests, source writes, self-upgrade and deployment. Add deterministic logout/revoke/disable/expiry/concurrency and crash-recovery tests before enabling execution.
+
+Legacy branch `feat/authenticated-owner-agent-loop` was checked as a possible recovery source: it is 259 commits ahead / 2,953 behind current main and diverged, with changes concentrated in conversation runtime/API and related tools. It is not a safe merge or cherry-pick unit for the missing Brain-to-worker host authentication handoff.
+
+Memory PR #1599 remains a draft 62-file candidate on an obsolete integration base; account-erasure PR #1598 and broad conversation-erasure PR #1606 also remain draft/non-mergeable integration candidates with explicitly documented external-storage, scheduler, recovery and privacy-review gaps. Do not wholesale merge these branches. Port only isolated, testable invariants after exact-main validation.
+
+For commit `e9d568da41f2978eec5cf3a62ac690bda830206b`, the latest exact-SHA refresh found 17 push-triggered workflows queued or pending, including Yuki quality gates, built-in authentication security tests, native desktop packages, durable workflow store tests, and specialist/recovery gates. No pass is claimed while these runs remain queued. The preceding commit's replacement runs were cancelled by the subsequent push; cancellation is not a test failure or a pass.
+
+No source implementation is committed by this reconciliation. The connected GitHub workflow interface can report CI but does not provide a local test runner or an authenticated host-session integration harness here. Do not commit a non-trivial authorization change until deterministic tests and exact-head CI can validate it.
