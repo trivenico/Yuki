@@ -177,3 +177,80 @@ inference-admission, memory/learning and operations work outstanding.
 - No source implementation was changed; no tests are claimed as run.
 - No PR was created, merged, closed, retargeted or deleted. No branch was
   rewritten or deleted.
+
+
+## Follow-up repository sweep — 28 December 2026
+
+A second sweep retrieved two pages of branch names (200 branch names total),
+the first 100 updated open pull requests, and the current updated open-issue
+shortlist. This is a broader inventory than the selected comparison table
+above, but it is still not a complete audit of every repository object.
+
+The default branch remains `main`. The latest observed main commit at this
+sweep was `ae84b968ca2ee1e5271d36a8b85e041aeec166c4`. `main.py` remains a
+small lazy dispatcher for chat, terminal, desktop, web/API and CLI. Do not
+replace it with the much larger historical launcher variants.
+
+### Additional PR and branch dispositions
+
+| Existing PR / branch | Source-level finding | Safe disposition |
+|---|---|---|
+| #1597 owner-scoped conversation deletion | 11 files; branch is 1,394 ahead / 2,158 behind main and targets an older integration base | Compare deletion semantics, API authorization and tests against current conversation store; no wholesale merge |
+| #1610 / #1611 classified cloud consent | #1611 targets #1610's branch, not main; #1610 itself is divergent | Reconcile exact request-bound grants with current provider factory and runtime composition before recovery |
+| #1087 reservation-bound inference claims | Candidate branch is 60 ahead / 2,265 behind; changes inference jobs, runtime and device reservation tests | Reconcile against current reservation and job lease contracts; keep admission fail-closed |
+| #1492 100 specialist profiles | 8-file candidate branch is 112 ahead / 2,158 behind and changes catalog, worker runtime and CLI | Compare catalog schema, activation policy, task contracts and tests with current specialist runtime |
+| #1545 POSIX worker fleet | Broad branch, 488 ahead / 2,158 behind | Recover only portable process-supervision primitives after host capability and isolation review |
+| #1484 memory provenance | 7-file candidate branch is 64 ahead / 2,158 behind; changes memory context and conversation composition | Review provenance/conflict invariants and deterministic tests; do not replace current conversation service |
+| #450 hybrid memory retrieval | Small branch adds hybrid retrieval and a collective vault; branch is 10 ahead / 3,029 behind | Evaluate retrieval quality, tenant isolation, source provenance, deletion and local-only privacy before any port |
+| #435, #437, #438 evolution lifecycle | Separate planner, execution gate and sandbox supervisor candidates; each is highly divergent from current main | Keep proposal, test and deployment approvals distinct; never enable autonomous code mutation or deployment |
+| #1600 OAuth erasure adapters | Six-file candidate branch, but based on a stale integration base | Check connector-specific revocation, credential ownership and idempotent erasure before recovery |
+| #1498 shared application runtime | Very broad 301-file change set on a stale base | Preserve current lightweight main entry point; compare only missing runtime contracts and tests |
+| #1606 conversation erasure integration | Very broad 272-file change set on a stale base | No wholesale merge; extract narrowly scoped owner-erasure integration only after interface review |
+
+A PR's GitHub `mergeable` flag is not sufficient to merge it. In particular,
+a PR whose base is another feature branch is not a direct mainline candidate.
+No PR was merged, closed, retargeted or rewritten during this sweep.
+
+### Updated open issue priorities
+
+The current open-issue shortlist continues to include:
+- #339: local persistence and failure semantics; includes the memory snapshot
+  generation/revocation concern recorded above.
+- #568 and #576: atomic device capacity reservation and reservation-bound
+  inference job claims.
+- #562 and #561: worker wall-clock deadlines, lease renewal and stale-worker
+  fencing.
+- #347 and #367: desktop onboarding, Linux/Windows packaging and release
+  smoke tests.
+- #368: safe Agent Skills installation and managed updates.
+- #559: missing inference modules required by checked-in tests.
+- #327 and #331: approval/security and rootless sandbox acceptance.
+
+These are open-issue search results, not proof that every issue is currently
+actionable or that the list is exhaustive. Issue state and acceptance evidence
+must be rechecked before closing anything.
+
+### Exact-head CI snapshot
+
+The latest observed push-workflow snapshot for
+`ae84b968ca2ee1e5271d36a8b85e041aeec166c4` still contained 17 runs: 16 queued
+and 1 pending, with no completed conclusions in that response. This does not
+establish whether runners are healthy or whether tests pass. No local checkout
+or test execution was available in this connector-only session.
+
+### Follow-up actions
+
+1. Implement a memory snapshot generation fence with deterministic race tests.
+2. Reconcile reservation-bound inference claims and crash recovery with current
+   device/resource lease APIs.
+3. Integrate account-wide and conversation deletion through the shared owner
+   erasure fence, including backups, OAuth credentials and restore tombstones.
+4. Reconcile specialist catalog and worker supervision with authenticated
+   activation, exact task contracts, isolation and lifecycle ownership.
+5. Review hybrid retrieval for privacy, provenance, deletion and measured
+   retrieval quality.
+6. Complete desktop first-run, packaging, upgrade/rollback and smoke-test gates.
+
+No source implementation was changed in this follow-up sweep. No test suite is
+claimed as passing. No new PR was created, and no existing PR or branch was
+merged, closed, retargeted, rewritten or deleted.
