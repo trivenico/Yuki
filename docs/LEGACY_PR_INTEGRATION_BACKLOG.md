@@ -4388,3 +4388,46 @@ Reviewed against canonical `main` at `8b3db6faea1c0dc54adcc358eac4dfd0b272bf98`.
 ### Branch and release policy
 
 Keep `main` as the only canonical integration target. A branch being mergeable, a historical branch workflow passing, or a large commit count is not sufficient evidence. No PR was created, merged, closed, retargeted, or force-updated during this audit. No feature branch was changed. Do not claim AGI/ASI capability: expose measurable, independently validated intelligence functions and label unassessed dimensions honestly. Keep model-weight training disabled unless separately consented, governed, and independently evaluated.
+
+
+## Fresh runtime and branch audit — 2026-12-28 12:10 UTC
+
+Canonical main was re-read at `956a549fc4489816a19b4b7f4415c4b0539a704c`. This audit inspected the canonical entry point, local Brain composition, worker construction, local owner identity, auth service, inference admission route, six older PRs, and two pages (200 entries) of branch inventory. The branch listing is paginated and this is not an exhaustive inventory.
+
+### Local authentication-to-worker handoff (production blocker)
+
+Current main already has the necessary authentication primitives in `core/auth.py`:
+
+- `authenticate()` issues an opaque bearer token while storing only its SHA-256 digest.
+- `resolve_session()` checks expiry, revocation and disabled-user state.
+- `is_session_hash_active()` rechecks a persisted session digest.
+- `authorize_task_execution()` linearizes task approval with session revocation under a database write transaction and verifies the authenticated user matches the task owner.
+- `task_permission_authorizer()` and `workflow_principal_resolver()` provide live session-bound authorization adapters.
+
+The missing part is composition, not another authentication database:
+
+- `core/yuki_application_runtime.py::build_yuki_application_runtime()` loads or creates the local conversation owner ID before constructing memory and Brain services, but does not establish an authenticated local operator session.
+- `core/local_owner_identity.py::load_or_create_local_owner_id()` explicitly documents that its stable ID is not an authentication credential and is not accepted from network requests.
+- `core/local_brain_application_runtime.py::build_local_brain_application_runtime()` currently has no trusted host principal/session adapter parameters and calls the worker factory without authenticated owner/session inputs.
+- `automation/local_worker_runtime.py::build_local_worker_runtime()` defaults to `LOCAL_OPERATOR_ACTOR` and generates a fresh in-process approval-session token when the host omits one. Its approval-session validator checks that local token hash, not the live auth-session database. This is suitable only for the explicitly bounded local operator harness; it is not proof of a logged-in owner for an API/desktop host and cannot observe auth logout/revocation.
+
+**Do not** fix this by treating the persistent local owner UUID as a credential, trusting a model/task/request-supplied actor, or passing a bearer token through prompts/task payloads. Implement a typed host-owned session adapter: authenticate the operator at the host boundary, bind the authenticated principal to the local owner namespace, keep the opaque token outside model/task data, derive only the digest for authorization, and revalidate expiry/revocation at each privileged execution boundary. Carry a typed authorization context through YukiApplicationRuntime → LocalBrainApplicationRuntime → worker/task runtime. Separate one-time approvals for task side effects, tests, source writes, and deployment. Add tests for login/logout, expiry/revocation before and during execution, cross-owner mismatch, replay, approval digest mismatch, and startup/close lifecycle. Keep chat tool execution deny-all and workers manually invoked until these tests and exact-head CI pass.
+
+### Inference admission remains intentionally closed
+
+Current `api/inference.py` requires the exact reservation service and encrypted reservation journal, but its production create-job route returns `503 reservation_bound_admission_unavailable` while reservation enforcement is configured. Existing worker-claim-bound reserve/bind/renew journaling cannot be repurposed as a pre-claim API without weakening the claim fence. Issue #576 remains blocked on a distinct owner-authorized host coordinator with trusted server-side resource policy, durable encrypted reserve intent and provider outcome, stable idempotency, exact reservation ID/generation binding, and cross-database crash/cancel/revocation reconciliation. Preserve the 503 until concurrency and fault-injection tests cover every external/local commit boundary and exact-head CI passes.
+
+### Historical PR / branch disposition
+
+- **#1486** (`brain/api-memory-consent-integration`) and **#1511** (`integration/authenticated-memory-api`) remain draft and stacked on historical parent branches. Their reported mergeable state does not prove compatibility with current main. Reconcile authenticated memory CRUD/consent behavior against the current `OwnerMemoryService`, conversation context and API auth composition; do not merge out of order.
+- **#1512 → #1519** are a dependent persistent-skill-review chain. #1519 depends on #1512; both are draft and based on `integration/application-owned-approved-skills`. Preserve the default-deny review boundary. Verify current main's `ApprovedSkillRuntime` wiring and exact registered-object/provenance checks before porting anything; this is not a safe independent merge sequence.
+- **#1380 → #1388** are the earlier consented experience-ledger chain. #1380 targets an old main SHA and is not mergeable; #1388 is stacked on #1380. Current main already has the owner-scoped preference store and learning service, but task-outcome reconciliation and consent lifecycle must be checked for exact parity rather than importing the old ledger implementation wholesale.
+- Two branch pages (200 branch entries) were inspected. Relevant historical candidates include local auth, Brain/launcher composition, inference reservation, learning and specialist capability branches. This is a paginated sample, not an assertion that every remote branch has been audited.
+
+### Entry-point and implementation policy
+
+Current `main.py` is 64 lines and remains a lazy dispatcher for chat, standby/terminal, desktop, web and CLI. Keep this architecture: the entry point selects a surface; domain packages own implementation and composition. Python remains the orchestration layer. Add Rust/CUDA C++/Triton/JAX/C++/Mojo/MAX/TypeScript only for a measured subsystem need with reproducible benchmarks and a maintained build/test matrix; language count is not a capability metric.
+
+AGI/ASI goals should be represented as evaluated capabilities (generalization, calibration, memory provenance/deletion, planning success, tool reliability, latency/resource efficiency, creativity usefulness, robustness and human outcomes). No current status command, persona, agent count or model selection establishes AGI/ASI. Everyday improvement should use explicit preference/outcome learning and retrieval; model-weight training remains separately consented, offline-evaluated and disabled by default.
+
+No source code was changed in this audit. No PR was created, merged, closed or retargeted, and no branch was modified. Mainline push workflows were queued/pending at inspection; no completed CI pass or local test execution is claimed.
