@@ -3796,3 +3796,27 @@ This is a design reference, not a port recommendation yet. PR #1599 is draft, ba
 Before a clean-main port, require deterministic tests for atomic snapshot/consent, drain-vs-lease acquisition, revoke/erase waiting for prior leases, cancellation on renewal failure, guaranteed release on all exception paths, no SQLite write transaction across inference, owner/generation token binding, coordinator outage/restart, expired/stale worker, drain timeout and Windows erasure behavior. Keep the PR draft until exact-head CI, schema/migration review and independent security review pass. Review comment added to #1599 (GitHub comment ID `8138541807`).
 
 No source code was changed in this pass. This narrows the next source implementation to an explicit adapter contract and clean-base dependency plan rather than an untested guard rewrite.
+
+
+### Fresh exact-main checkpoint — memory dispatch fence and branch reconciliation (28 December 2026)
+
+Current audited main head: `45429f62ee3837a02adf65453b8a7207742d41aa`. The canonical `main.py` remains a 311-line lazy dispatcher; persistent chat/application composition stays in `core/yuki_application_runtime.py`.
+
+**Confirmed memory lifecycle risks in current source:**
+
+- `ConversationService.reply()` materializes `build_memory_context_system_text()` before entering `LazyOwnerMemoryContext.context_guard()`. The guard later checks only the current consent Boolean. A snapshot taken before consent revocation/erasure can therefore survive a revoke → erase → re-enable sequence and be admitted when the guard sees consent enabled again. This is a code-path race identified by inspection, not a reproduced exploit.
+- `context_guard()` holds the owner lifecycle file lock and then `OwnerErasureFence.owner_read_guard()`. That guard runs SQLite `BEGIN IMMEDIATE` until exit. `ConversationService` holds it across `agent_loop.run()`, including remote inference/tool rounds, despite the fence contract explicitly prohibiting write-guard use around network calls or long jobs.
+- Do not fix by merely moving `context_entries()` under the guard: that method reacquires the same lifecycle file lock. Do not remove the guard without replacing tombstone/admission fencing.
+
+Safe target: short atomic memory snapshot with an opaque consent/erasure generation; revalidate that exact generation at provider dispatch; revoke/erase/re-enable invalidates old snapshots; a separate renewable owner context-use lease fences destructive lifecycle transitions without retaining SQLite write transactions across inference; lease loss cancels execution and prevents result persistence. Issue #339 now contains this fresh finding and deterministic acceptance requirements (comment `8138657330`).
+
+**Fresh historical branch comparison:**
+
+- #1513 / `integration/restore-bounded-agent-awareness`: only 2 commits ahead but 2,167 behind current main; adds three focused files (`automation/agent_execution_spec.py`, `core/awareness.py`, `core/proactive_awareness.py`). It is a possible three-file clean-base port, not a merge candidate until its tests and current runtime contracts are checked.
+- #1599 / `privacy/owner-memory-erasure-clean`: 1,692 ahead / 2,173 behind current main and 62 PR files; its PostgreSQL coordinator/security bootstrap must not be wholesale merged.
+- #1600 / `privacy/oauth-local-erasure-adapters-clean`: targets an old integration base. Its two local `delete_owner()` adapters already have mainline equivalents per the existing account-erasure audit; the PR is not a reason to reintroduce duplicate code.
+- #416/#417 remain stacked on old Phase 106/107 bases. Their guarded execution and conversation bridge designs remain useful references, but their own descriptions acknowledge missing shared outbox/transaction reconciliation; no wholesale merge.
+
+The repository search currently returns 34 open issues and 100 open PR results in the latest query window. Branch enumeration is paginated; this checkpoint is not a claim that every branch or every PR has been individually audited.
+
+**CI evidence:** the exact current main SHA returned zero push workflow runs and zero combined status entries at lookup time. No tests were executed locally. Do not interpret absence of checks as success. No PRs were created, merged or closed and no branches were rewritten.
