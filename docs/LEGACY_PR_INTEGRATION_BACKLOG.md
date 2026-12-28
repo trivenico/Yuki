@@ -3812,7 +3812,7 @@ Safe target: short atomic memory snapshot with an opaque consent/erasure generat
 
 **Fresh historical branch comparison:**
 
-- #1513 / `integration/restore-bounded-agent-awareness`: only 2 commits ahead but 2,167 behind current main; adds three focused files (`automation/agent_execution_spec.py`, `core/awareness.py`, `core/proactive_awareness.py`). It is a possible three-file clean-base port, not a merge candidate until its tests and current runtime contracts are checked.
+- #1513 / `integration/restore-bounded-agent-awareness`: only 2 commits ahead but 2,167 behind current main. All three implementation files (`automation/agent_execution_spec.py`, `core/awareness.py`, `core/proactive_awareness.py`) and their three corresponding test modules are already present on current main. The PR is superseded by mainline content; do not merge its divergent branch. A factual reconciliation comment was added (comment ID `8138667009`); PR state was left unchanged. Exact-main Actions remain queued/pending, so test success is not yet established.
 - #1599 / `privacy/owner-memory-erasure-clean`: 1,692 ahead / 2,173 behind current main and 62 PR files; its PostgreSQL coordinator/security bootstrap must not be wholesale merged.
 - #1600 / `privacy/oauth-local-erasure-adapters-clean`: targets an old integration base. Its two local `delete_owner()` adapters already have mainline equivalents per the existing account-erasure audit; the PR is not a reason to reintroduce duplicate code.
 - #416/#417 remain stacked on old Phase 106/107 bases. Their guarded execution and conversation bridge designs remain useful references, but their own descriptions acknowledge missing shared outbox/transaction reconciliation; no wholesale merge.
