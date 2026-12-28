@@ -394,3 +394,36 @@ These PRs remain open until their unique residuals and repository policy are rev
 ### CI and source-change boundary
 
 The latest observed push workflow response for main commit `1c4cfedfc04661df5c4164539cf2363105b35a71` contained 17 queued/pending runs and no completed result. Combined commit status had no entries. No tests were executed locally. No application source was changed in this checkpoint.
+
+### Conversational Brain handoff — exact approval boundary
+
+The detailed runtime path confirms that the handoff must be a separate application command/service, not a model-exposed tool:
+
+- `YukiApplicationRuntime` constructs `GuardedToolRuntime({}, _DenyAllApplicationTools())`; normal chat's `AgentExecutionLoop` receives `tools=[]`.
+- `ConversationService.reply()` validates owner, conversation version, idempotent request replay and generation lease, then retrieves consented memory and runs the model. It persists the answer; it has no Brain dispatch hook.
+- `BrainRuntime.create_plan()` validates a bounded DAG, calls coordinator `submit()`, then `advance()`. If the caller omits an idempotency key, it generates a random key; a conversational adapter must supply a stable request-derived key to make retries safe.
+- `SpecialistAgentCoordinator.advance()` persists dependency-ready task records. Each step inherits its `requires_approval` value from the plan; therefore the adapter must not assume every planned task is approval-gated.
+- `WorkflowRunStore.transition(..., to_state="running")` rejects tasks requiring approval unless an owner approval is recorded with matching request digest, owner, timestamp and approval-session hash. `TaskRuntime` also revalidates the approval session and delegates the final approval-execution decision to the host at the worker boundary.
+
+Required bridge contract before implementation:
+1. Only an explicit owner action in the conversation UI/terminal may request Brain planning; model text alone is never a dispatch instruction.
+2. Bind a stable idempotency key to owner ID, conversation ID and request ID. Reuse it only for an identical plan digest; changed plans must conflict rather than silently reuse.
+3. Treat all conversationally generated specialist subtasks as approval-required, including apparently read-only steps, until a separately reviewed policy can classify narrowly safe operations.
+4. Show the canonical plan, task descriptions, specialist assignments, capability/permission requirements, data scope and side effects before approval.
+5. Bind approval to the immutable plan/request digest and authenticated owner/session. Approval of one plan must not authorize a modified plan or another owner.
+6. Keep plan persistence, task approval, worker execution and result verification separate. No model tool-call, plan text or benchmark result may mint an approval.
+7. Persist the handoff/request mapping so process restart and duplicate chat retries replay the existing plan and status rather than create another plan.
+8. On owner logout, session revocation, cancellation or erasure, stop new dispatch and use existing task/plan cancellation and erasure fences; do not replay side effects after worker interruption.
+
+### Additional legacy Brain branch sweep
+
+Compared seven historical Brain branches against current `main`:
+- `integration/100-specialist-local-brain`: 13 ahead / 2,156 behind; its specialist catalog and terminal composition are already represented on main.
+- `brain/consent-gated-memory-conversation-integration`: 5 ahead / 2,162 behind; only conversation/memory consent composition and tests differ, and current main already contains later lifecycle/consent integration. No direct merge.
+- `brain/idempotent-plan-submission`: 107 ahead / 2,162 behind; Brain runtime, application composition, idempotent planning and tests are already on main.
+- `brain/api-memory-consent-integration`: 78 ahead / 2,162 behind; stale API/runtime composition and old Brain/memory implementations, not a mainline merge candidate.
+- `brain/owner-memory-context-backend`: 68 ahead / 2,162 behind; old owner-memory and conversation composition, superseded by current mainline implementation.
+- `integration/local-brain-approved-specialists`: 591 ahead / 2,162 behind; a very broad historical branch containing specialist activation, manifests, hosted runtime, tool audit, provider health, worker supervision, sandbox evidence and knowledge repository changes. These are not safe to merge as a single unit.
+- `integration/canonical-launcher-with-hosted-brain`: 611 ahead / 2,162 behind; another broad divergent branch with overlapping launcher/runtime and specialist changes. It includes optional compute backends and an intelligence roadmap, but must be reviewed file-by-file against the current mainline contracts.
+
+These comparisons are branch-level evidence, not proof that every historical commit has been audited. No branches were merged, deleted or rewritten. No PR was created, merged, closed or retargeted.
