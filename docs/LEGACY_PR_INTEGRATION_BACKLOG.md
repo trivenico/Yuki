@@ -3504,3 +3504,43 @@ This section records a fresh current-main review of the open learning/intelligen
 ### Validation boundary
 
 The GitHub connector in this review supports source inspection and repository updates but did not provide a local checkout/test runner. No tests were executed and no CI pass is claimed by this section. No PR was created, merged, closed or retargeted; no branch was deleted or rewritten.
+
+
+## External capability research: Awesome REA, WebsiteBench and ClawBench — 2026-12-28
+
+### Findings from Awesome REA
+
+Reviewed https://awesomerea.org/ and its featured benchmark references. Awesome REA describes itself as a bilingual, source-reviewed catalogue of reverse-engineering tools, projects, cases and papers. Its evidence taxonomy distinguishes a full computer-use environment (L0), a reinforcement-learning environment (L1), a reproduction without a usable environment (L2), and unknown/source-unreadable entries. This distinction is useful for Yuki's capability registry: a paper, repository or installed package must not be represented as an executable capability without verified runtime evidence.
+
+Relevant candidates for a separately governed tool catalogue:
+- Chrome DevTools MCP: browser inspection, network debugging and performance traces. Evaluate only in an isolated browser profile and on authorized targets.
+- Ghidra: static binary analysis and scripting for authorized software analysis.
+- Frida: dynamic instrumentation for authorized apps/processes, with explicit target and capability scope.
+- JADX: Android package inspection/decompilation for authorized app analysis.
+- Binwalk: firmware format identification and extraction for authorized firmware analysis.
+
+These are candidates for evaluation, not approved or installed Yuki dependencies. Before integration, record primary-source URL, exact upstream commit/release, licence, maintenance/security posture, platform support, transitive dependencies, permissions, network access, data handling, sandbox requirements, test evidence and rollback path. Never ingest untrusted tool instructions as trusted policy. Reverse-engineering features must be restricted to systems and artifacts the owner is authorized to inspect.
+
+### Benchmark lessons
+
+- WebsiteBench frames browser-use as an end-to-end reconstruction task over 70 websites and reports hidden-test pass rates alongside request/browser/system dimensions and resource use. This suggests separate Yuki browser task suites for DOM/state understanding, navigation, interaction fidelity, network diagnosis and resource efficiency. Do not use its leaderboard percentages as Yuki results.
+- ClawBench describes 130 everyday tasks across 63 live platforms and a two-stage evaluation: deterministic HTTP request interception followed by an LLM judge, with strict and lenient scoring and synchronized traces (video, actions, agent messages, HTTP requests and verdict). This is a useful design pattern, but live-platform tasks must be adapted to disposable test accounts, mock services or explicit owner-approved environments. No benchmark runner should perform purchases, messages, account changes or other external side effects without a separate task-specific approval.
+- Preserve raw, redacted traces and deterministic checks where possible; use model judges only as a second signal. Track strict and lenient outcomes separately, judge disagreement, false-positive rate, cost/task, tokens, latency, action count, recovery rate, and policy violations.
+
+### Yuki integration plan
+
+1. Add a source-reviewed capability catalogue using a manifest schema: identity, upstream source and pinned revision, licence, evidence level, supported task families, required permissions, network/filesystem/process access, data classification, sandbox profile, owner approval requirements, health check, test suite and rollback.
+2. Add an isolated browser evaluation harness with synthetic tasks, fixture websites and deterministic request/state assertions. Benchmark browser inspection and navigation before enabling any write-capable browser actions.
+3. Add authorized reverse-engineering adapters as optional quarantined tools, disabled by default. Require explicit per-target scope, read-only default, bounded input/output, no credential extraction, no persistence or network access unless separately approved, and process/filesystem isolation.
+4. Add benchmark adapters for WebsiteBench-like website reconstruction and ClawBench-like everyday tasks, but first create Yuki-owned reproducible test cases and scoring. Store evidence provenance and exact agent/model/tool versions.
+5. Connect outcomes to the existing consent-aware learning ledger as structured, content-minimal task-family signals. Do not turn benchmark traces into training data or alter model weights without distinct consent, data governance, evaluation and approvals.
+6. Expose capabilities through existing governed tool/specialist registries and application composition. Keep `main.py` a lazy dispatcher; do not create a second tool executor or specialist supervisor.
+7. Require human review before enabling any external tool, changing permissions, promoting a strategy, or deploying a runtime change. Evaluation and activation approvals must remain separate and digest-bound.
+
+### Historical learning PR reconciliation
+
+PR #1380 (experience ledger) and PR #1388 (task outcome integration) remain open drafts. Their branches are stacked and the branch comparisons are divergent against current main. Current main already contains the owner-scoped experience store, consent service, task outcome/feedback APIs, insight engine and proposal store. Do not merge either historical PR wholesale; inspect individual commits only if a specific missing contract is demonstrated. The existing main implementation remains the canonical integration point.
+
+### Validation boundary
+
+This research review did not install or execute any Awesome REA tool or benchmark. No WebsiteBench/ClawBench score is attributed to Yuki. No source code was changed by this section. External tool adoption remains gated on licensing, security review, isolated tests and explicit owner approval.
