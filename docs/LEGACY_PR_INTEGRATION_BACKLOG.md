@@ -4732,3 +4732,39 @@ The branch sample now reaches pages 1–14 (1,400 entries sampled; pagination co
 - `main.py` remains the small lazy dispatcher for chat, terminal, desktop, web and CLI. Do not move the application implementation into the entry point.
 - Exact-head push workflow recheck for this audit's starting commit: 17 runs returned. 0 succeeded, 0 completed non-successfully, and 17 remain queued/pending. No full-green CI claim.
 - No application source code changed in this audit; no local tests were executed. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
+
+
+### Skill approval revocation race and current-main follow-up — 28 December 2026 (14:02 UTC)
+
+A fresh review of `core/auth.py`, `core/skill_invocation_approval.py`, its tests, and the historical skill branches confirms a concrete race that is not covered by the existing revocation tests.
+
+**Current behavior**
+- `OneShotInvocationApprovalStore.issue()` calls `BuiltInAuthService.resolve_session()` before opening its own SQLite transaction, then inserts the approval in a separate database.
+- `authorize_launch()` and `consume()` likewise resolve the actor session before beginning the approval-store `BEGIN IMMEDIATE` transaction. `issue()` has the same ordering for the approver session and `workflow:approve` permission.
+- `BuiltInAuthService.revoke_session()` and `disable_user()` mutate the auth database independently. A revocation can therefore commit after `resolve_session()` succeeds but before the corresponding approval-store mutation commits.
+- The current tests verify already-revoked sessions and concurrent one-shot consumption, but do not deterministically pause between session resolution and approval-store transaction while another thread revokes the session. They do not prove revocation linearization for issue, authorize-launch, or consume.
+
+**Required corrective design**
+- Introduce a narrowly scoped host-auth operation that opens an auth-database `BEGIN IMMEDIATE`, validates session expiry/revocation, enabled user, actor binding, and required permission, then invokes a bounded callback while the auth write lock remains held. The callback may perform only the corresponding short approval-store transaction; it must not call back into the auth service or perform provider, filesystem, process, or network work.
+- This makes the approval mutation's ordering explicit relative to `revoke_session()` and `disable_user()`: whichever obtains the auth write lock first defines whether the approval operation precedes or follows revocation. Document the crash boundary and ensure the callback's committed mutation is considered authorized at the time it occurred.
+- Keep the critical section short and never hold it across a skill launch or model/provider execution. The worker/supervisor must revalidate the current approval revision, launch intent, owner, invocation digest, and live fencing lease immediately before process creation; session revocation must also cancel or fence not-yet-launched intents through a durable, idempotent revocation path.
+- Do not attempt to simulate a cross-database atomic transaction by attaching two SQLite WAL databases and assuming crash-atomic commit. If stronger all-or-nothing persistence is required, co-locate auth and approval records in one transactional database or design a durable outbox/reconciliation protocol with explicit fail-closed states.
+
+**Required deterministic regressions**
+- Pause approval issue after session validation, revoke the approver session, then release the callback; assert the result follows the serialized auth-lock order and cannot create a post-revocation approval.
+- Repeat for actor `authorize_launch()` and `consume()`; assert no launch intent or approval consumption is authorized after revocation wins the auth lock.
+- Reverse the race (approval callback acquires the auth lock first); assert the operation is durably ordered before revocation and the subsequent revocation path fences any launch that has not started.
+- Cover `disable_user()`, expired sessions, actor/approver mismatch, permission changes, callback exception, process interruption around the approval-store commit, concurrent consumers, and idempotent revocation-outbox replay.
+- Assert no auth write transaction is held during process launch, skill execution, model inference, filesystem staging, or network calls.
+
+**Legacy branch reconciliation**
+- Compared eight skill-related branch heads against current `main`: `feat/skill-worker-fencing`, `feat/skill-container-request-contract`, `fix/skill-approval-store-hardening`, `fix/verify-skill-approval-sessions`, `feat/authenticated-skill-approval-policy`, `feat/atomic-skill-launch-intent`, `security/require-persistent-skill-approval`, and `security/enforce-approved-skill-runtime-at-agent-boundary`.
+- The first six are narrow variants of the same manifest/approval lineage (8–83 commits ahead, 3,035 behind, all diverged). Their code is already present on current `main`; do not merge or cherry-pick the historical copies.
+- The two broad security/runtime branches are 289 and 298 commits ahead respectively and 2,214 behind; each changes dozens of runtime, API, memory, provider, skill and worker files. They are not safe patch units.
+- The existing #519 Windows staging-path failure remains a separate container request-contract issue. The request contract still does not launch Docker, consume/revalidate a durable approval, verify the pinned image's runner, or supervise a process. Keep it disconnected from `DurableSkillWorker`.
+
+**Current release evidence**
+- Current `main` at the start of this review: `a6697dfc5e0553094fd956e40693d47f3cfa8c14`.
+- Its 17 push-triggered workflows were all queued or pending when checked; combined commit status returned no status entries. No green CI claim is made.
+- Issues #327 and #345 remain open. #327 still requires independent approval-security review and trusted rootless-container evidence; #345 still blocks general autonomous execution until isolated skill execution, durable actor-attributed audit linkage, independent review, and integrated release evidence are complete.
+- No source behavior changed in this review. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted. No local tests were executed.
