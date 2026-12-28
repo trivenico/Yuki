@@ -4918,3 +4918,39 @@ Do not solve this by merely moving `resolve_session()` into the approval databas
 - Preserve single-use binding, owner/actor, manifest digest, approval revision, lease fencing and no-automatic-retry invariants.
 
 **Disposition:** no candidate branch is safe to merge or cherry-pick as a unit. No source files changed and no tests were run in this pass. Keep the execution path opt-in and fail-closed; no PR was created or merged, and no branch was rewritten or deleted.
+
+
+### Intelligence learning and desktop readiness branch audit — 28 December 2026
+
+Reviewed current intelligence, benchmark, learning and desktop modules alongside targeted historical branches and open product/learning issues.
+
+**Learning and intelligence on main**
+- `intelligence/benchmark_catalog.py` already defines nine unscored capability dimensions: reasoning, learning, memory, performance, decision quality, problem solving, creativity, human benefit, and robustness/oversight. It deliberately reports no AGI/ASI claim and prevents benchmark scores from automatically promoting models or expanding autonomy.
+- `automation/agent_evaluation.py` persists bounded independent reviews, requires distinct registered reviewer identities, immutable SHA-256 subject IDs, host authorization callbacks, idempotency and quorum. Its module contract explicitly says reviewer identity and artifact digest must be bound by the host; it does not prove correctness or reviewer independence by itself.
+- `learning/experience_store.py` is now schema v2, with opened-file identity/permission checks, legacy schema migration, bounded records, source-event idempotency and conflict detection, separate local-learning/model-training consent, aggregate feedback and conservative strategy summaries.
+- `learning/service.py` composes owner-scoped consent, experience, preference and proposal services behind the owner erasure fence. `automation/task_runtime.py` already captures a consent epoch before committing an outcome and sends an idempotent source-event ID to the learning service after task completion.
+- `learning/insight_engine.py` creates deterministic recommendations from validated content-free aggregates; `learning/improvement_proposals.py` persists bounded, evidence-digest-bound advisory proposals. These proposals cannot modify code, permissions, skills or deployments.
+- Current main tests for the benchmark catalog and agent evaluation cover defensive copies, non-promotion policy, quorum, reviewer spoofing, authorization failure, reviewer revocation, idempotency and bounded concurrent submissions.
+
+**Historical learning/benchmark branch disposition**
+- `learning/experience-insight-engine-v1` and `learning/task-outcome-integration-v1` are 15 and 9 commits ahead respectively, but both are divergent and more than 2,200 commits behind. Their schema-v1 experience ledger lacks current main's schema-v2 opened-file validation, source-event idempotency and migration rules. Their task-runtime patch predates the current consent-epoch and outcome-event reconciliation path. Do not port wholesale.
+- `learning/opt-in-experience-ledger-v1` is a six-commit divergent ancestor with the same older ledger; current main is materially hardened.
+- `learning/improvement-proposal-store-v1` (179 ahead / 2,289 behind) and `learning/independent-review-proposals-v1` (315 ahead / 2,289 behind) are broad multi-module integrations touching API, coordinator, task runtime, UI and proposal review. Main already has a narrower owner-scoped advisory proposal store and separate independent review engine. Reconcile any isolated new invariant against those contracts; do not import the large branches.
+- `feature/agent-learning-orchestrator` (94 ahead / 3,040 behind) mixes memory, embeddings, devices, inference workers, task routing and evaluation. It is not a safe merge unit; its ideas require separate current-main security and lifecycle review.
+- `feat/versioned-benchmark-registry` (369 ahead / 3,101 behind) is a broad historical integration with model/agent/cloud/deployment changes, not a focused benchmark patch. `feature/native-intelligence-assessment-v1` (1,310 ahead / 2,220 behind) changes more than a hundred runtime, API, worker, provider, memory and workflow files. Neither is safe to merge wholesale.
+- `feat/unified-frontier-intelligence` (96 ahead / 3,091 behind) has useful evidence-verification and provider-adapter concepts, but its broad divergent provider/agent/continuity changes require isolated contract-level review before any port.
+
+**Desktop product readiness**
+- Current main already has `ui/desktop/onboarding.py`, a persisted sequential first-run state machine, and `ui/desktop/launch.py` integrates a Welcome/readiness/provider/privacy/permissions/first-conversation flow. The onboarding state stores progress metadata, not credentials or permission grants.
+- Current desktop runtime includes deferred provider construction, OS-keyring-backed account sessions, encrypted memory, stale-session callback fences, explicit voice lifecycle and retryable shutdown. This is a substantial desktop foundation, not proof of a signed production installer.
+- `ui/desktop/PACKAGING.md` documents Windows/Linux developer bundles and current CI package smoke tests, but lists clean-machine install/upgrade/uninstall/rollback, code signing, Linux distribution format, complete SBOM coverage, credential-store compatibility, backup/restore, accessibility and GUI failure-path tests as release blockers.
+- Historical onboarding branches are stale/divergent: `feat/desktop-onboarding-readiness-2026-10-26` (23 ahead / 3,131 behind), `feat/desktop-onboarding-state-machine` (46 ahead / 2,327 behind), and `feat/unified-first-run-runtime` (545 ahead / 3,126 behind). Main already contains the focused onboarding state machine; the unified branch is far too broad and expands `main.py` by hundreds of lines, contrary to the canonical thin-dispatcher contract.
+- `feat/native-desktop-package-ci` is 12 commits ahead / 2,957 behind. Its package-workflow ideas need comparison with the current native package workflow and platform artifacts before any selective CI port.
+
+**Open product gates**
+- Issue #347 remains open. Main has the onboarding flow and developer packaging documentation, but production acceptance still requires clean-machine lifecycle tests, signed artifacts, Linux distribution strategy, keyring compatibility, migration/backup/restore and GUI accessibility/failure tests.
+- Issue #1112 remains open for proactive monitoring/alerts. The issue's own acceptance contract still requires production composition of owner-scoped alert/preference stores, real idempotent transport, scheduler ownership/shutdown and cross-process tests. Do not enable notifications or a background scheduler by default.
+- Issue #339 remains open for cross-process persistence and failure semantics. Current main's individual stores have stronger locks and atomic writes, but each writer and backup/restore boundary still needs repository-wide crash, disk-full, concurrent-process and recovery acceptance.
+
+**Disposition**
+No historical branch is a safe wholesale merge. Current main already contains much of the learning and onboarding functionality previously left behind; remaining work is integration and production acceptance, not duplicating the old package. No source files changed and no tests were run in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
