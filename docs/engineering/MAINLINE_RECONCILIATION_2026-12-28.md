@@ -348,3 +348,49 @@ A safe next patch should make retrieval return an immutable bounded snapshot wit
 For main commit `eab0779e640f37c6e0186ffa4b013f3a964f365e`, the latest queried push-workflow response contained 17 runs (14 queued, 3 pending) and the combined commit-status response contained no entries. No completed passing run was returned. No local test runner or checkout was available through this connected repository session; no tests are claimed as executed.
 
 No source implementation, PR state, or branch state was changed in this follow-up. No PR was created. Keep inference admission and cloud dispatch fail-closed until their stated acceptance gates pass.
+
+## Yuki Brain-first integration checkpoint — 28 December 2026
+
+### What is already on canonical main
+
+A focused review of the Brain composition root, planner, specialist catalog, worker runtime, terminal command surface and their checked-in tests confirms the following mainline wiring:
+
+- `main.py` remains the single lightweight dispatcher. Its chat route lazily enters `core.yuki_application_runtime.run_local_chat`; terminal/standby enters `integrated_terminal.main`. Keep heavy application composition out of `main.py`.
+- `core/yuki_application_runtime.py` owns one `YukiApplicationRuntime` composition joining `LocalBrainApplicationRuntime`, durable conversation runtime, owner-scoped memory and a shared provider manager. Its resource lifecycle closes borrowers before provider owners.
+- `core/local_brain_application_runtime.py` composes provider selection, hosted specialist runtime, durable local workers and `BrainRuntime`. It wraps the bounded deterministic planner in `SpecialistIntentPlanner`.
+- `core/brain_runtime.py` validates planner output as a bounded acyclic DAG, persists it through the durable specialist coordinator with an idempotency key, then advances the plan. It does not execute specialist work itself.
+- `core/planner.py` provides deterministic bounded decomposition (maximum 10 tasks), explicit dependencies, capability identifiers and approval defaults.
+- `automation/specialist_catalog.py` contains 100 bounded task-routing profiles (25 each in research, coding, testing and reporting). `SpecialistIntentPlanner` maps clear intent to catalog capabilities and preserves family-level fallback when ambiguous.
+- `automation/local_worker_runtime.py` composes the durable task runtime, specialist handlers, activation registry, supervised worker and consent-gated learning maintenance. It creates no background execution cycle automatically.
+- `integrated_terminal.py` exposes `/brain plan GOAL` and `/brain status PLAN_ID`. Plans are persisted; approval-required execution remains a separate supervised dashboard action.
+
+The corresponding mainline test files include `tests/test_planner.py`, `tests/test_brain_runtime.py`, `tests/test_local_brain_application_runtime.py`, `tests/test_yuki_application_runtime.py`, and `tests/test_specialist_catalog.py`. Source presence and test presence were inspected; this connector-only session did not execute them.
+
+### Brain integration gap — do not confuse a plan with completed execution
+
+Normal persistent conversation turns currently use `AgentExecutionLoop` with an empty `GuardedToolRuntime` allowlist and `_DenyAllApplicationTools`. This is an intentional no-implicit-tool-execution boundary. The durable Brain planner is available through the explicit terminal Brain command, but ordinary chat does not yet perform a conversational, user-confirmed handoff into Brain planning. The supervised dashboard remains the separate execution/approval surface.
+
+The next Brain milestone is therefore not to duplicate planner/catalog/runtime files. It is to design and test an explicit conversational Brain handoff:
+1. detect a request that genuinely needs multi-step work without treating every chat message as a task;
+2. show the bounded plan, dependencies, specialist assignments, data scope and side effects;
+3. require the owner's explicit approval for the exact plan digest and execution scope;
+4. submit idempotently to the existing durable coordinator;
+5. keep specialist execution behind the existing activation, lease, capability and per-action approval checks;
+6. return evidence-backed task status and results into the same owner-scoped conversation;
+7. preserve cancellation, owner switch/logout, erasure, timeout and restart recovery behavior.
+
+No model-generated plan may directly grant a capability or mark its own tasks approved. Keep planning, approval, execution and verification as separate states. Add deterministic tests for chat-to-Brain handoff, duplicate request/retry, approval mismatch, owner isolation, cancellation, restart recovery and result provenance before wiring the handoff into the interactive runtime.
+
+### Existing Brain PR reconciliation
+
+- PR #1499 (specialist intent routing) is based on PR #1492's branch, not main. Its `SpecialistIntentPlanner`, conservative intent rules and associated tests are already present on main in `automation/specialist_catalog.py` and `core/local_brain_application_runtime.py`. Do not merge the stacked historical branch.
+- PR #1492 (100 specialist profiles) is likewise already represented on main. The profiles are bounded catalog entries, not 100 independent always-running agents.
+- PR #1491 (local Brain application runtime) and #1480 (dedicated Brain runtime service) target older architecture branches. Their core composition and tests are already on main; compare only any unique test or lifecycle behavior before considering closure.
+- PR #1475 adds Brain commands to `main.py`; its historical patch duplicates the current terminal Brain commands. Keep `main.py` as a lightweight dispatcher and retain Brain command handling in `integrated_terminal.py`.
+- PR #1498's shared application runtime is a broad historical integration branch. The current `core/yuki_application_runtime.py` already composes Brain and durable chat; do not merge the stale branch wholesale.
+
+These PRs remain open until their unique residuals and repository policy are reviewed. No PR was created, merged, closed or retargeted in this checkpoint.
+
+### CI and source-change boundary
+
+The latest observed push workflow response for main commit `1c4cfedfc04661df5c4164539cf2363105b35a71` contained 17 queued/pending runs and no completed result. Combined commit status had no entries. No tests were executed locally. No application source was changed in this checkpoint.
