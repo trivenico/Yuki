@@ -4282,3 +4282,17 @@ This pass rechecked the exact PR heads, current launcher/package contracts, bran
 - Branch pagination has advanced through the first 1,300 returned names. The continuation cursor remains; this is not an exhaustive branch audit.
 - Current `main.py` and `pyproject.toml` were fetched and confirm the lightweight launcher and installed `yuki` command. No launcher change is needed based on the reviewed PR.
 - No source-code changes or test executions were made in this pass. No PR was created, merged, closed, retargeted or rewritten. No branch was deleted or rewritten.
+
+
+## Isolated self-upgrade proposal candidate — 2026-12-28
+
+Reviewed `production/phase136-isolated-self-upgrade-pipeline` against canonical main.
+
+- Branch head is four commits ahead and 3,167 behind main; the branch changes only `automation/self_upgrade_pipeline.py`, its focused test file and a phase note. It is not a merge candidate.
+- The proposal builder is deliberately proposal-only: it creates a bounded deterministic SHA-256 manifest, accepts only explicitly allow-listed paths, caps file/count/total sizes, excludes sensitive path patterns, and marks review/tests required while hard-disabling promotion. It does not write files, launch tests or execute subprocesses.
+- The branch test file covers deterministic digests, allow-list enforcement, sensitive paths, duplicate paths, malformed digests/NUL content and count bounds. No exact-head workflow evidence was returned in this review.
+- Canonical main already exposes compatible `FileChange`, `ToolInputError`, trusted `ToolPrincipal`, and `ApprovedWorkspaceChanges.apply()` contracts. The latter rechecks existing file digests and requires trusted principal, `workspace:write`, digest-bound explicit approval and audit before applying changes.
+- The proposal builder is not itself authorization, an OS sandbox, test isolation or deployment permission. Any future integration must keep code modification, test execution, and deployment/self-upgrade as separate explicit one-time approvals. Test execution must run in a disposable environment with no production credentials or network privileges; no autonomous commit, merge or promotion.
+- Decision: preserve as a strong, narrow RSI safety candidate for a clean-base port with current-main tests and a verified isolated test runner. Do not merge the stale branch or claim the pipeline is implemented.
+
+No source code or tests were changed or run in this review.
