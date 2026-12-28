@@ -3612,3 +3612,56 @@ This follow-up compares the live historical learning branches against the exact 
 At the time of this audit, the latest main push had 17 workflow runs visible, with 16 queued and one pending; the combined status endpoint returned no status entries. This is pending/unknown, not a pass. The inspected historical PR heads also returned no status entries. No local test runner is available through this GitHub session.
 
 No historical branch was merged, rewritten or deleted. No PR was created, merged, closed or retargeted. This entry records a selective dependency audit only.
+
+
+
+## Proposal review and guarded evolution code audit — 2026-12-28
+
+### PR #1390: useful review concepts, incompatible implementation
+
+Inspected the exact historical patches for `learning/proposal_review.py`, `learning/proposal_review_worker.py`, and `learning/proposal_orchestrator.py`.
+
+Retain as design references:
+- Four bounded review perspectives: security, architecture, testing and evaluation.
+- Structured, allow-listed verdicts/findings rather than free-form approval text.
+- Specialist review tasks are permissionless, approval-required and separate from proposal approval.
+- Review output is untrusted; strict parsing and independent authorization are required.
+- Creating a review packet or dispatch plan must not approve or execute a proposed change.
+
+Do not copy the historical modules as-is:
+- The review engine constructs its evidence snapshot using `proposal.kind`, but current main's `ImprovementProposal` dataclass has no `kind` field. The patch is not compatible with the current proposal schema.
+- The historical review store uses a comparatively weak JSON loader (no current-main exact-key schema validation, bounded descriptor/no-follow file opening or owner lifecycle/erasure integration).
+- The worker/orchestrator depend on historical coordinator, worker, plan and control-plane contracts; their dependency graph must be mapped against current main before any adapter is introduced.
+- Reviewer identity/authorization callbacks are integration seams, not a substitute for host-authenticated identity, immutable audit records or owner-bound approval.
+- A completed specialist review is advisory evidence only; it must never be treated as the owner's approval.
+
+### PR #1381: lifecycle concept is not a durable approval gate
+
+Inspected `automation/evolution_manager.py` and its tests. The state transitions are useful as a sketch, but the current implementation is a pure in-memory dataclass helper:
+- `tests_passed` and `evaluation_passed` are caller-supplied booleans, not references to independently verified CI/evaluation attestations.
+- `actor_id` / `operator_id` are caller-supplied strings, not authenticated principal objects or host-verified approvals.
+- Candidate state is not durably stored, atomically consumed, replay-protected, revoked, or integrated with the owner erasure lifecycle.
+- `staged_ref` and `rollback_ref` are only non-empty strings; the helper does not resolve or verify immutable artifacts or rollback availability.
+- Activation reuses the earlier approval and does not require a distinct activation approval.
+- Candidate kinds include code, model, skill and workflow, which is broader than the currently safe learning proposal scope.
+
+Do not port this helper as an authorization boundary. A production lifecycle needs separate authenticated, one-time approvals for evaluation eligibility and activation; each approval must bind owner, exact proposal/evidence/artifact digests, strategy version, task family, allowed scope and expiry, with atomic consumption, revocation and append-only audit.
+
+### Mainline implementation contract for the next source slice
+
+1. Preserve `ImprovementProposalStore` as the advisory evidence source; do not add approval states to its two-state proposed/dismissed model.
+2. Introduce a separate owner-scoped lifecycle store under the existing private owner namespace and lifecycle lock, with shared erasure-fence guards and deletion.
+3. Derive the actor only from the authenticated principal already resolved by `api/learning.py`; never accept owner/approver identity from request JSON or a CLI string.
+4. Freeze a canonical proposal snapshot and digest from fields that actually exist on current main. Re-read and compare the proposal under the owner lifecycle lock at every transition.
+5. Restrict candidates to declarative, allow-listed strategy configuration. No arbitrary code, tools, permissions, privacy routing, credentials, skills, model-weight mutation or deployment.
+6. Record immutable evaluation provenance: exact candidate digest, consent epoch, dataset/source digest, held-out split identity, baseline and candidate metrics, safety/regression gate version, test/benchmark run references, result digest and rollback artifact reference.
+7. Evaluation must be offline and side-effect-free. Consent revocation or owner erasure during evaluation invalidates the run before any approval/activation transition.
+8. Require a second distinct authenticated approval for activation after evaluation; default state remains recommendation-only. Do not auto-activate from a worker, CLI confirmation, benchmark score or model output.
+9. Add deterministic tests for owner isolation, replay, concurrent consumption, expiry/revocation, digest/scope/version mismatch, failed audit, consent epoch changes, erasure races, artifact tampering, regression rejection and rollback evidence.
+10. Connect the modular service through existing API/CLI composition only after tests; keep `main.py` as the existing lazy dispatcher.
+
+### Exact-head validation snapshot
+
+The latest inspected main commit before this documentation update was `d78874a02e20639947dd293674c0d953ed18f933`. Its push-triggered Actions query returned 17 runs: 14 queued and 3 pending; none had a completed conclusion. Combined status returned no status entries. Historical PR #1381 and #1390 head status endpoints also returned no status entries. This is pending/unknown, not a pass. No local checkout or test runner was available in this session.
+
+No source code or tests were changed in this audit. No PR was created, merged, closed or retargeted; no branch was deleted or rewritten.
