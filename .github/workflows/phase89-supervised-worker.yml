@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: yuki-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: yuki-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
 jobs:
   test:
     name: Supervised worker / Python 3.11 / ${{ matrix.os }}
