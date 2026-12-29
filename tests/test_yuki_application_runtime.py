@@ -69,13 +69,20 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
             brain = make_brain_runtime(manager)
             memory = make_memory_service(directory)
 
+            observed_brain_kwargs = {}
+
+            def brain_factory(config, *, workspace, **kwargs):
+                observed_brain_kwargs.update(kwargs)
+                return brain
+
             runtime = build_yuki_application_runtime(
                 {"workspace": str(Path(directory) / "workspace"), "max_agent_steps": 3},
-                brain_runtime_factory=lambda config, workspace, **kwargs: brain,
+                brain_runtime_factory=brain_factory,
                 memory_service_factory=lambda config, owner_id: memory,
             )
             try:
                 self.assertTrue(runtime.owner_id.startswith("local-"))
+                self.assertEqual(observed_brain_kwargs["owner_actor_id"], runtime.owner_id)
                 self.assertIs(runtime.brain, brain.brain)
                 self.assertIs(runtime.workers, brain.workers)
                 self.assertIs(runtime.memory_service, memory)
