@@ -116,7 +116,14 @@ def build_skill_compatibility_report(
     compatibility_note = source.get("compatibility")
     if compatibility_note is None:
         compatibility_note = upstream.get("compatibility")
-    if requirements is None and declared_platforms is None and compatibility_note is None:
+    agent_frontmatter = upstream.get("agent_skills_frontmatter")
+    if not isinstance(agent_frontmatter, Mapping):
+        agent_frontmatter = {}
+    unsupported_agent_fields = {
+        "allowed-tools", "user-invocable", "disable-model-invocation",
+        "command-dispatch", "command-tool", "command-arg-mode",
+    }.intersection(agent_frontmatter)
+    if requirements is None and declared_platforms is None and compatibility_note is None and not unsupported_agent_fields:
         report["summary"] = "No structured runtime requirements were declared."
         return report
     if requirements is None:
@@ -276,6 +283,16 @@ def build_skill_compatibility_report(
                 "status": "unknown",
                 "detail": "Compatibility metadata is malformed or exceeds its size limit.",
             })
+
+    if unsupported_agent_fields:
+        report["checks"].append({
+            "kind": "agent_skills_frontmatter",
+            "status": "unknown",
+            "detail": (
+                "The skill declares upstream tool or invocation semantics that "
+                "Yuki does not yet enforce; compatibility is incomplete."
+            ),
+        })
 
     statuses = [item["status"] for item in report["checks"]]
     if "incompatible" in statuses:
