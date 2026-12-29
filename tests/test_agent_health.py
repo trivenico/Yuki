@@ -75,7 +75,6 @@ class AgentHealthStoreTests(unittest.TestCase):
 
 
     def test_worker_snapshot_projects_one_redacted_row_per_worker(self):
-        now = datetime.now(timezone.utc)
         self.store.heartbeat(
             worker_id="worker-a", agent_ids=("research", "writer"), status="running"
         )
@@ -83,6 +82,9 @@ class AgentHealthStoreTests(unittest.TestCase):
             worker_id="worker-b", agent_ids=("research", "planner"), status="degraded",
             last_error_code="provider_unavailable",
         )
+        # Capture the observation clock after publishing heartbeats. A clock
+        # sampled beforehand makes valid new records appear to be in the future.
+        now = datetime.now(timezone.utc)
         rows = self.store.snapshot_workers(now=now)
         self.assertEqual([row["worker_id"] for row in rows], ["worker-a", "worker-b"])
         self.assertEqual(rows[0]["status"], "active")
@@ -92,9 +94,11 @@ class AgentHealthStoreTests(unittest.TestCase):
         self.assertNotIn("last_error_code", rows[1])
 
     def test_worker_snapshot_maps_stopped_and_expired_workers(self):
-        now = datetime.now(timezone.utc)
         self.store.heartbeat(worker_id="worker-stopped", agent_ids=("a",), status="stopped")
         self.store.heartbeat(worker_id="worker-stale", agent_ids=("b",), status="running")
+        # Sample after heartbeat publication; the explicit stale timestamp is
+        # then safely older than the observation clock.
+        now = datetime.now(timezone.utc)
         with sqlite3.connect(self.path) as db:
             old = (now - timedelta(hours=1)).isoformat()
             db.execute(
