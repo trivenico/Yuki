@@ -75,7 +75,13 @@ class AuthenticatedEvaluationAPI:
                 raw_query = scope.get("query_string", b"")
                 if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
                     return await self._respond(send, 400, {"error": "invalid_query"})
-                query = parse_qs(raw_query.decode("ascii"), keep_blank_values=True, strict_parsing=True)
+                query_text = raw_query.decode("ascii")
+                # Empty query strings are the normal unfiltered-list request.
+                # strict_parsing=True rejects an empty string, so bypass the
+                # parser only for that case and retain strict validation otherwise.
+                query = {} if not query_text else parse_qs(
+                    query_text, keep_blank_values=True, strict_parsing=True,
+                )
                 if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
                     return await self._respond(send, 400, {"error": "invalid_query"})
                 limit = 100

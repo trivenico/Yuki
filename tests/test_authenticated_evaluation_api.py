@@ -99,6 +99,10 @@ class AuthenticatedEvaluationAPITests(unittest.TestCase):
         status, listed = self._request("GET", "/v1/evaluations/runs")
         self.assertEqual(status, 200)
         self.assertEqual(len(listed["runs"]), 1)
+        malformed_status, malformed = self._request(
+            "GET", "/v1/evaluations/runs", query=b"limit",
+        )
+        self.assertEqual((malformed_status, malformed["error"]), (400, "invalid_request"))
         replay_status, replay_body = self._request("POST", "/v1/evaluations/runs", payload)
         self.assertEqual(replay_status, 201)
         self.assertEqual(replay_body["run"]["run_id"], run["run_id"])
