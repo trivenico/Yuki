@@ -93,8 +93,8 @@ def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_pat
     client = _docker_client(tmp_path)
     container = CreatedGateContainer("yuki-" + "b" * 32, "c" * 64)
     client.create = lambda **kwargs: container
-    client.start = lambda created: None
-    client.remove = lambda **kwargs: True
+    client.start = lambda **kwargs: None
+    client.remove_container = lambda **kwargs: True
 
     class FakeSession:
         private_gate_directory = "/private/gate"
@@ -212,7 +212,7 @@ def test_post_exec_monitor_cancels_and_removes_container(tmp_path):
     )
     assert result.cancelled is True
     assert result.exit_code == -1
-    assert calls[0][-2:] == ["rm", "-f", container.name]
+    assert calls[0][-3:] == ["rm", "-f", container.container_id]
 
 
 def test_post_exec_monitor_stops_and_removes_on_live_output_overflow(tmp_path):
@@ -237,7 +237,7 @@ def test_post_exec_monitor_stops_and_removes_on_live_output_overflow(tmp_path):
     )
     assert result.output_truncated is True
     assert result.exit_code == -1
-    assert calls[0][-2:] == ["rm", "-f", container.name]
+    assert calls[0][-3:] == ["rm", "-f", container.container_id]
 
 
 def test_gate_first_execution_requires_host_preflight_before_private_state_or_docker(tmp_path):

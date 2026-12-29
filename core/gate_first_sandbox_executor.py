@@ -219,7 +219,11 @@ class GateFirstDockerSandboxExecutor:
             if cancellation_check is not None and cancellation_check() is True:
                 raise GateFirstExecutionError("task was cancelled before gate container creation")
             container = self.docker_client.create(argv=create_argv, container_name=container_name)
-            self.docker_client.start(container)
+            self.docker_client.start(
+                container=container,
+                expected_image=profile.image,
+                expected_labels=labels,
+            )
 
             collector = self.supervisor_collector_factory(
                 gate_identity_binder=session.bind_gate_identity,
@@ -285,7 +289,7 @@ class GateFirstDockerSandboxExecutor:
                     cleanup_ok = False
             if container is not None:
                 try:
-                    cleanup_ok = self.docker_client.remove(container_name=container.name) and cleanup_ok
+                    cleanup_ok = self.docker_client.remove_container(container_id=container.container_id) and cleanup_ok
                 except Exception:
                     cleanup_ok = False
             try:
