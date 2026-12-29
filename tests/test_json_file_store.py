@@ -20,6 +20,13 @@ def _append_memory_entries_in_process(path: str, worker: int, count: int) -> Non
         store.add(f"process-{worker}-item-{index}")
 
 
+def _crash_while_holding_file_lock(path: str, acquired) -> None:
+    """Exit without releasing the lock explicitly to model abrupt process death."""
+    with file_lock(path):
+        acquired.set()
+        os._exit(17)
+
+
 class JsonFileStoreTests(unittest.TestCase):
     def test_atomic_write_creates_private_valid_json(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -45,6 +52,52 @@ class JsonFileStoreTests(unittest.TestCase):
                 {"stable": True},
             )
             self.assertEqual(list(path.parent.glob("*.tmp")), [])
+
+    def test_atomic_replace_permission_failure_preserves_previous_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            path.write_text(json.dumps({"stable": True}), encoding="utf-8")
+
+            with patch(
+                "core.json_file_store.os.replace",
+                side_effect=PermissionError("simulated permission denial"),
+            ):
+                with self.assertRaises(PermissionError):
+                    atomic_write_json(path, {"replacement": True})
+
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")),
+                {"stable": True},
+            )
+            self.assertEqual(list(path.parent.glob("*.tmp")), [])
+
+    def test_process_crash_releases_cross_process_store_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            context = multiprocessing.get_context("spawn")
+            acquired = context.Event()
+            process = context.Process(
+                target=_crash_while_holding_file_lock,
+                args=(str(path), acquired),
+            )
+            process.start()
+            try:
+                self.assertTrue(acquired.wait(timeout=20), "child did not acquire store lock")
+                process.join(timeout=20)
+                self.assertFalse(process.is_alive(), "crashed lock holder did not exit")
+                self.assertEqual(process.exitcode, 17)
+                # The OS must release the advisory lock when the process dies;
+                # the next writer can safely enter the transaction boundary.
+                with file_lock(path):
+                    atomic_write_json(path, {"recovered": True})
+                self.assertEqual(
+                    json.loads(path.read_text(encoding="utf-8")),
+                    {"recovered": True},
+                )
+            finally:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
 
     def test_memory_add_surfaces_persistence_failure_without_reporting_success(self):
         with tempfile.TemporaryDirectory() as directory:
