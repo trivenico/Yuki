@@ -203,5 +203,52 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.assertIn("*.sqlite3-shm", patterns)
 
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory descriptor semantics only")
+    def test_database_open_is_relative_to_pinned_parent_descriptor(self):
+        real_open = os.open
+        calls = []
+        def recording_open(path, flags, *args, **kwargs):
+            calls.append((path, kwargs.get("dir_fd")))
+            return real_open(path, flags, *args, **kwargs)
+        with patch("core.sqlite_file_security.os.open", side_effect=recording_open):
+            path = Path(prepare_private_sqlite_path(self.root / "private" / "db.sqlite3"))
+        self.assertTrue(path.is_file())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][0], self.root / "private")
+        self.assertIsNone(calls[0][1])
+        self.assertEqual(calls[1][0], "db.sqlite3")
+        self.assertIsNotNone(calls[1][1])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory descriptor semantics only")
+    def test_parent_descriptor_is_closed_when_database_open_fails(self):
+        real_open, real_close = os.open, os.close
+        parent_descriptors, calls = [], 0
+        def failing_open(path, flags, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                fd = real_open(path, flags, *args, **kwargs)
+                parent_descriptors.append(fd)
+                return fd
+            raise OSError("injected database open failure")
+        with patch("core.sqlite_file_security.os.open", side_effect=failing_open), \
+             patch("core.sqlite_file_security.os.close", wraps=real_close) as close_spy:
+            with self.assertRaisesRegex(SQLitePathSecurityError, "database_path_cannot_be_secured"):
+                prepare_private_sqlite_path(self.root / "private" / "db.sqlite3")
+        self.assertEqual(len(parent_descriptors), 1)
+        close_spy.assert_any_call(parent_descriptors[0])
+        self.assertFalse((self.root / "private" / "db.sqlite3").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_shared_writable_parent_is_rejected_without_chmod(self):
+        parent = self.root / "shared"
+        parent.mkdir(mode=0o700)
+        parent.chmod(0o777)
+        with self.assertRaisesRegex(SQLitePathSecurityError, "database_parent_permissions_not_private"):
+            prepare_private_sqlite_path(parent / "private.sqlite3")
+        self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o777)
+        self.assertFalse((parent / "private.sqlite3").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,56 +11,68 @@ import os
 from pathlib import Path
 import stat
 
+# Capture support before instrumentation or tests wrap os.open.
+_SUPPORTS_DIR_FD_OPEN = os.open in os.supports_dir_fd
+
 
 class SQLitePathSecurityError(ValueError):
     """The requested SQLite path is unsafe or cannot be secured."""
 
 
-def prepare_private_sqlite_path(database_path: str | Path) -> str:
-    """Create the parent and secure a regular, single-link SQLite database file.
+def _open_posix_parent_directory(parent: Path) -> int:
+    """Open and validate the parent once so the database open is race-resistant."""
+    required = ("O_DIRECTORY", "O_NOFOLLOW")
+    if not all(hasattr(os, flag) for flag in required) or not _SUPPORTS_DIR_FD_OPEN:
+        raise SQLitePathSecurityError("secure_directory_relative_open_unavailable")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(parent, flags)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISDIR(info.st_mode):
+            raise SQLitePathSecurityError("database_parent_must_be_directory")
+        if info.st_uid != os.getuid():
+            raise SQLitePathSecurityError("database_parent_must_be_owned_by_user")
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            raise SQLitePathSecurityError("database_parent_permissions_not_private")
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
 
-    The final path component is opened without following symlinks where the OS
-    supports O_NOFOLLOW. Existing hard-linked files are rejected because
-    changing permissions on one name would also affect another path.
-    """
+
+def prepare_private_sqlite_path(database_path: str | Path) -> str:
+    """Create a private SQLite file relative to a pinned, validated parent."""
     if not isinstance(database_path, (str, Path)) or not str(database_path).strip():
         raise SQLitePathSecurityError("database_path_required")
-
     requested = Path(database_path).expanduser()
     if requested.name in {"", ".", ".."}:
         raise SQLitePathSecurityError("database_path_invalid")
 
+    parent_descriptor = None
     try:
         parent = requested.parent.resolve()
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name == "posix":
-            # SQLite journals/WAL/SHM files live beside the database. A private
-            # database inode is insufficient if its containing directory is
-            # accessible to other users. Refuse unsafe parents rather than
-            # chmod'ing an existing directory (which could be shared, e.g. /tmp).
-            parent_info = parent.stat()
-            if not stat.S_ISDIR(parent_info.st_mode):
-                raise SQLitePathSecurityError("database_parent_must_be_directory")
-            if parent_info.st_uid != os.getuid():
-                raise SQLitePathSecurityError("database_parent_must_be_owned_by_user")
-            if stat.S_IMODE(parent_info.st_mode) & 0o077:
-                raise SQLitePathSecurityError("database_parent_permissions_not_private")
         target = parent / requested.name
         flags = os.O_RDWR | os.O_CREAT
         flags |= getattr(os, "O_CLOEXEC", 0)
         if os.name == "posix":
-            flags |= getattr(os, "O_NOFOLLOW", 0)
-        elif target.is_symlink():
-            raise SQLitePathSecurityError("database_symlink_not_allowed")
-
-        descriptor = os.open(target, flags, 0o600)
+            parent_descriptor = _open_posix_parent_directory(parent)
+            flags |= os.O_NOFOLLOW
+            descriptor = os.open(requested.name, flags, 0o600, dir_fd=parent_descriptor)
+        else:
+            if target.is_symlink():
+                raise SQLitePathSecurityError("database_symlink_not_allowed")
+            descriptor = os.open(target, flags, 0o600)
         try:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode):
                 raise SQLitePathSecurityError("database_must_be_regular_file")
-            if info.st_nlink != 1:
-                raise SQLitePathSecurityError("database_hard_links_not_allowed")
             if os.name == "posix":
+                if info.st_uid != os.getuid():
+                    raise SQLitePathSecurityError("database_must_be_owned_by_user")
+                if info.st_nlink != 1:
+                    raise SQLitePathSecurityError("database_hard_links_not_allowed")
                 os.fchmod(descriptor, 0o600)
         finally:
             os.close(descriptor)
@@ -68,5 +80,7 @@ def prepare_private_sqlite_path(database_path: str | Path) -> str:
         raise
     except OSError as exc:
         raise SQLitePathSecurityError("database_path_cannot_be_secured") from exc
-
+    finally:
+        if parent_descriptor is not None:
+            os.close(parent_descriptor)
     return str(target)
