@@ -1,4 +1,5 @@
 from contextlib import closing
+import multiprocessing
 import sqlite3
 import tempfile
 import threading
@@ -9,6 +10,17 @@ from pathlib import Path
 from automation.workflow_store import (
     WorkflowConflict, WorkflowRunStore, WorkflowTransitionError, _bounded_json,
 )
+
+
+
+def _claim_one_workflow_in_process(database_path, worker_id, barrier, results):
+    try:
+        store = WorkflowRunStore(database_path)
+        barrier.wait(timeout=30)
+        claimed = store.claim_next(worker_id=worker_id)
+        results.put(("ok", claimed.run_id if claimed is not None else None))
+    except BaseException as exc:
+        results.put(("error", type(exc).__name__))
 
 
 class WorkflowRunStoreTests(unittest.TestCase):
@@ -111,6 +123,53 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(results), 6)
         self.assertEqual(len(set(results)), 1)
+
+    def test_claim_next_is_atomic_across_independent_processes(self):
+        run = self.create(key="cross-process-single-claim")
+        approved = self.store.approve(
+            run.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=run.version,
+        )
+        context = multiprocessing.get_context("spawn")
+        worker_count = 6
+        barrier = context.Barrier(worker_count)
+        results = context.Queue()
+        processes = [
+            context.Process(
+                target=_claim_one_workflow_in_process,
+                args=(self.store.database_path, f"process-worker-{index}", barrier, results),
+            )
+            for index in range(worker_count)
+        ]
+        try:
+            for process in processes:
+                process.start()
+            for process in processes:
+                process.join(timeout=45)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+                    self.fail("workflow claim process did not finish")
+                self.assertEqual(process.exitcode, 0)
+            outcomes = [results.get(timeout=5) for _ in processes]
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+            results.close()
+            results.join_thread()
+
+        errors = [item for item in outcomes if item[0] != "ok"]
+        claims = [item[1] for item in outcomes if item[0] == "ok" and item[1] is not None]
+        empty = [item for item in outcomes if item == ("ok", None)]
+        self.assertEqual(errors, [])
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0], approved.run_id)
+        self.assertEqual(len(empty), worker_count - 1)
+        final = self.store.get(approved.run_id)
+        self.assertEqual(final.state, "running")
+        self.assertEqual(final.attempts, 1)
 
     def test_claim_next_is_atomic_across_workers(self):
         queued = self.create(key="single-claim")
