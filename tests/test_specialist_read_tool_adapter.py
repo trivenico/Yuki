@@ -197,17 +197,23 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.handler(self.request())
 
-    def test_allowlist_must_be_registered_and_nonempty(self):
+    def test_allowlist_must_contain_only_registered_tools(self):
         with self.assertRaises(ValueError):
             build_read_tool_specialist_handler(
                 self.provider, self.tools, principal_resolver=lambda: self.principal,
                 allowed_tool_names=("workspace.write",),
             )
-        with self.assertRaises(ValueError):
-            build_read_tool_specialist_handler(
-                self.provider, self.tools, principal_resolver=lambda: self.principal,
-                allowed_tool_names=(),
-            )
+
+    def test_empty_allowlist_rejects_all_tool_calls_before_provider(self):
+        handler = build_read_tool_specialist_handler(
+            self.provider, self.tools, principal_resolver=lambda: self.principal,
+            allowed_tool_names=(),
+        )
+        with self.assertRaises(PermissionError):
+            handler(self.request(calls=[
+                {"name": "workspace.read", "arguments": {"path": "README.md"}},
+            ]))
+        self.assertEqual(self.provider.prompts, [])
 
 
 if __name__ == "__main__":

@@ -82,8 +82,8 @@ def build_read_tool_specialist_handler(
         raise TypeError("tools must be an AuthorizedReadOnlyTools instance.")
     if not callable(principal_resolver):
         raise TypeError("principal_resolver must be callable.")
-    if not isinstance(allowed_tool_names, tuple) or not allowed_tool_names:
-        raise ValueError("allowed_tool_names must be a non-empty tuple.")
+    if not isinstance(allowed_tool_names, tuple):
+        raise ValueError("allowed_tool_names must be a tuple.")
     registered = set(tools.tool_names)
     if any(not isinstance(name, str) or name not in registered for name in allowed_tool_names):
         raise ValueError("allow-list may contain only registered read-only tool names.")

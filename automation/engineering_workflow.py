@@ -46,12 +46,18 @@ class EngineeringWorkflow:
         workspace_changes: ApprovedWorkspaceChanges,
         test_runner: ApprovedTestRunner,
         audit,
-        allowed_inspection_tools: tuple[str, ...] = (
-            "workspace.list", "workspace.read", "workspace.search"
-        ),
+        allowed_inspection_tools: tuple[str, ...] | None = None,
     ):
         if not callable(audit):
             raise TypeError("audit callback is required.")
+        # Default to the secure capabilities actually registered by the
+        # platform. An unsupported backend yields an empty, read-only handler
+        # that rejects every requested tool before provider invocation.
+        if allowed_inspection_tools is None:
+            allowed_inspection_tools = tuple(
+                name for name in ("workspace.list", "workspace.read", "workspace.search")
+                if name in read_tools.tool_names
+            )
         self.inspect = build_read_tool_specialist_handler(
             provider, read_tools, principal_resolver=principal_resolver,
             allowed_tool_names=allowed_inspection_tools,
