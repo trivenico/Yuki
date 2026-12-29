@@ -78,10 +78,10 @@ class SpecialistToolAuditAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(result["trends"]["days"], 7)
         self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit/metrics?window_seconds=59",
+            "GET", "/v1/specialist-tool-audit/metrics", query=b"window_seconds=59",
         )[0], 400)
         self.assertEqual(self.request(
-            "GET", "/v1/specialist-tool-audit/trends?days=31",
+            "GET", "/v1/specialist-tool-audit/trends", query=b"days=31",
         )[0], 400)
 
     def test_authentication_permissions_and_read_only_methods(self):
