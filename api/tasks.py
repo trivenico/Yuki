@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 import json
+import logging
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -171,6 +172,11 @@ class AuthenticatedTaskAPI:
         except WorkflowTransitionError:
             return await self._respond(send, 409, {"error": "task_transition_conflict"})
         except (ValueError, UnicodeDecodeError):
+            # An unfiltered owner task listing has no client-controlled filter
+            # values. Preserve the generic response while recording an internal
+            # traceback if this supposedly valid path raises a validation error.
+            if method == "GET" and path == "/v1/tasks" and not scope.get("query_string", b""):
+                logging.getLogger(__name__).exception("unfiltered task listing failed validation")
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 503, {"error": "task_service_unavailable"})

@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -154,10 +155,13 @@ class AuthenticatedDesktopSkillCatalogTests(unittest.TestCase):
         self.assertNotIn("untrusted prompt content", repr(report))
 
     def test_stage_and_get_never_return_untrusted_instruction_text(self):
-        staged = self.facade.stage(
-            "/tmp/SKILL.md", skill_id="example.skill", repository="example/skills",
-            source_path="skills/SKILL.md", commit="a" * 40,
-        )
+        with tempfile.TemporaryDirectory(prefix="yuki-skill-test-") as temporary:
+            source = Path(temporary) / "SKILL.md"
+            source.write_text("# Example skill\\n", encoding="utf-8")
+            staged = self.facade.stage(
+                str(source), skill_id="example.skill", repository="example/skills",
+                source_path="skills/SKILL.md", commit="a" * 40,
+            )
         fetched = self.facade.get("example.skill")
         self.assertNotIn("instructions", staged)
         self.assertNotIn("instructions", fetched)
