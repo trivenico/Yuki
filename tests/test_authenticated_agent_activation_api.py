@@ -125,8 +125,12 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
             expected_digest=self.approved["digest"], expected_active_version=None,
         )
         path = "/v1/agent-activations/research"
-        self.assertEqual(self.request("GET", path, "reader")[0], 200)
-        self.assertEqual(self.request("GET", path + "/audit", "reader")[0], 200)
+        self.assertIsNotNone(self.activation.get_active(agent_id="research"))
+        self.assertEqual(len(self.activation.audit(agent_id="research")), 1)
+        status, active = self.request("GET", path, "reader")
+        self.assertEqual(status, 200, active)
+        status, audit = self.request("GET", path + "/audit", "reader")
+        self.assertEqual(status, 200, audit)
         self.assertEqual(self.request("DELETE", path, "reader", {
             "version": "1.0.0", "digest": self.approved["digest"], "expected_active_version": None,
         })[0], 403)

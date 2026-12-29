@@ -141,6 +141,8 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 201)
         self.assertEqual(repeated["task_id"], created["task_id"])
+        direct = self.tasks.list_task_summaries(actor_id=self.user_a.user_id)
+        self.assertIn(created["task_id"], [item.task_id for item in direct])
         status, listed = self.request("/v1/tasks", self.session_a.token)
         self.assertEqual(status, 200, listed)
         self.assertIn(created["task_id"], [item["task_id"] for item in listed["tasks"]])
