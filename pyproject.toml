@@ -48,6 +48,7 @@ email = [
 
 [project.scripts]
 yuki = "main:main"
+yuki-db-migrate = "core.postgres_migrations:main"
 
 [tool.setuptools]
 py-modules = ["main", "integrated_terminal", "yuki_cli"]
@@ -57,12 +58,13 @@ include-package-data = true
 where = ["."]
 include = [
   "api*", "automation*", "companion*", "core*", "defense*", "evaluation*",
-  "hackback*", "intelligence*", "knowledge*", "providers*", "skills*", "ui*", "voice*",
+  "hackback*", "intelligence*", "knowledge*", "migrations*", "providers*", "skills*", "ui*", "voice*",
 ]
 exclude = ["tests*", "benchmarks*", "scripts*"]
 
 [tool.setuptools.package-data]
 core = ["default_config.yaml"]
+migrations = ["security/*.sql"]
 ui = ["web/*.html", "web/*.js", "web/*.css"]
 
 [tool.pytest.ini_options]
