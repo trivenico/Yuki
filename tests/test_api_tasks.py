@@ -27,7 +27,7 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         self.app = AuthenticatedTaskAPI(self._downstream, self.auth, self.tasks)
         self.task_a = self.store.create(
             idempotency_key="owner-a-task", workflow_name="Owner A task",
-            definition=[{"name": "inspect"}], owner_id=self.user_a.user_id,
+            definition=[{"name": "inspect", "action": "emit"}], owner_id=self.user_a.user_id,
         )
         self.store.append_task_event(
             self.task_a.run_id, kind="task.created", actor_id=self.user_a.user_id,
@@ -36,7 +36,7 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         )
         self.task_b = self.store.create(
             idempotency_key="owner-b-task", workflow_name="Owner B task",
-            definition=[{"name": "private"}], owner_id=self.user_b.user_id,
+            definition=[{"name": "private", "action": "emit"}], owner_id=self.user_b.user_id,
         )
 
     def tearDown(self):
@@ -230,7 +230,7 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         task = self.store.create(
             idempotency_key="admin-approval-invalid",
             workflow_name="Approval task",
-            definition=[{"name": "inspect"}],
+            definition=[{"name": "inspect", "action": "emit"}],
             owner_id=self.admin.user_id,
         )
         headers = [(b"content-type", b"application/json")]

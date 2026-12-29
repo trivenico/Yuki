@@ -1,6 +1,7 @@
 """Security tests for durable, signed, single-use erasure receipts."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -105,11 +106,12 @@ class StageEvidenceReceiptStoreTests(unittest.TestCase):
 
     def test_malformed_persisted_payload_fails_closed(self):
         ref = self.store.issue(self.claims)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db:
             db.execute(
                 "UPDATE stage_evidence_receipts SET payload_json=? WHERE evidence_ref=?",
                 ("[]", ref),
             )
+            db.commit()
         self.assertFalse(self.store.verify_and_consume(ref, self.claims))
 
     def test_configuration_rejects_short_keys_and_unbounded_ttl(self):
