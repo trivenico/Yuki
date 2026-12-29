@@ -181,6 +181,31 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][0]["kind"], "platform")
         self.assertEqual(report["checks"][0]["status"], "compatible")
 
+    def test_unsupported_agent_skills_invocation_metadata_is_incomplete(self):
+        report = build_skill_compatibility_report({
+            "upstream_metadata": {
+                "agent_skills_frontmatter": {
+                    "allowed-tools": ["Bash", "Read"],
+                    "user-invocable": False,
+                    "command-dispatch": "tool",
+                    "command-tool": "Bash",
+                    "command-arg-mode": "raw",
+                    "disable-model-invocation": True,
+                },
+            },
+        })
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"], [{
+            "kind": "agent_skills_frontmatter",
+            "status": "unknown",
+            "detail": (
+                "The skill declares upstream tool or invocation semantics that "
+                "Yuki does not yet enforce; compatibility is incomplete."
+            ),
+        }])
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
     def test_free_form_compatibility_note_is_not_claimed_as_verified(self):
         report = build_skill_compatibility_report(
             {"compatibility": "Requires a browser with a logged-in session."},
