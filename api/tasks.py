@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 import json
-import logging
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -118,7 +117,11 @@ class AuthenticatedTaskAPI:
             if not isinstance(query_raw, bytes) or len(query_raw) > _MAX_QUERY_BYTES:
                 return await self._respond(send, 400, {"error": "invalid_query"})
             query_text = query_raw.decode("utf-8", errors="strict")
-            query = parse_qs(
+            # An empty ASGI query string means no filters. With
+            # strict_parsing=True, urllib.parse.parse_qs("") raises
+            # ValueError on supported Python versions, incorrectly turning
+            # ordinary GET /v1/tasks requests into HTTP 400 responses.
+            query = {} if not query_text else parse_qs(
                 query_text, keep_blank_values=True, strict_parsing=True,
                 encoding="utf-8", errors="strict", max_num_fields=_MAX_QUERY_FIELDS,
             )
@@ -172,11 +175,6 @@ class AuthenticatedTaskAPI:
         except WorkflowTransitionError:
             return await self._respond(send, 409, {"error": "task_transition_conflict"})
         except (ValueError, UnicodeDecodeError):
-            # An unfiltered owner task listing has no client-controlled filter
-            # values. Preserve the generic response while recording an internal
-            # traceback if this supposedly valid path raises a validation error.
-            if method == "GET" and path == "/v1/tasks" and not scope.get("query_string", b""):
-                logging.getLogger(__name__).exception("unfiltered task listing failed validation")
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 503, {"error": "task_service_unavailable"})

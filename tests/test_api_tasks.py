@@ -70,6 +70,14 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual([item["task_id"] for item in body["tasks"]], [self.task_a.run_id])
 
+    def test_list_accepts_empty_query_string_and_rejects_malformed_nonempty_query(self):
+        status, body = self.request("/v1/tasks", self.session_a.token, query=b"")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["task_id"] for item in body["tasks"]], [self.task_a.run_id])
+
+        status, body = self.request("/v1/tasks", self.session_a.token, query=b"limit")
+        self.assertEqual((status, body["error"]), (400, "invalid_request"))
+
     def test_detail_and_events_are_owner_scoped(self):
         status, body = self.request("/v1/tasks/" + self.task_a.run_id, self.session_a.token)
         self.assertEqual(status, 200)
