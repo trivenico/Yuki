@@ -47,7 +47,9 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             "core.local_brain_application_runtime.Planner", return_value=planner,
         ):
             runtime = build_local_brain_application_runtime(
-                {"workspace": directory, "max_agent_steps": 4})
+                {"workspace": directory, "max_agent_steps": 4},
+                owner_actor_id="local-test-owner",
+            )
         self.assertIsInstance(runtime, LocalBrainApplicationRuntime)
         self.assertIs(runtime.provider, manager.current_provider.return_value)
         self.assertIs(runtime.workers, workers)
@@ -56,6 +58,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")
         build_workers.assert_called_once()
+        self.assertEqual(build_workers.call_args.kwargs["owner_actor_id"], "local-test-owner")
         build_hosted.assert_called_once_with(Path(directory), provider_manager=manager)
         self.assertIs(build_workers.call_args.kwargs["activation_registry"], hosted.activation_registry)
         self.assertIs(build_workers.call_args.kwargs["agent_health_store"], hosted.health_store)
