@@ -135,7 +135,7 @@ class AuthenticatedAgentActivationAPITests(unittest.TestCase):
             "version": "1.0.0", "digest": self.approved["digest"], "expected_active_version": None,
         })[0], 403)
         self.assertEqual(self.request("DELETE", path, "admin", {
-            "version": "1.0.0", "digest": self.approved["digest"], "expected_active_version": None,
+            "version": "1.0.0", "digest": self.approved["digest"],
         })[0], 200)
         self.assertIsNone(self.activation.get_active(agent_id="research"))
 
