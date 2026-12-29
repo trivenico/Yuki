@@ -105,7 +105,7 @@ def discover_skill_manifests(root: str | Path) -> tuple[SkillCandidate, ...]:
     candidates = []
     seen = set()
     count = 0
-    for path in sorted(root_path.rglob("*.skill.json")):
+    for path in sorted(root_path.glob("*.skill.json")):
         if any(part in _SKIP_DIRS for part in path.parts):
             continue
         count += 1

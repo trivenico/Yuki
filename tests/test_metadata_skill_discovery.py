@@ -45,6 +45,21 @@ class MetadataDiscoveryTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
 
+    def test_discovery_is_scoped_to_the_explicit_root(self):
+        nested = self.root / "nested"
+        nested.mkdir()
+        self.manifest(name="weather")
+        (nested / "forecast.skill.json").write_text(json.dumps({
+            "name": "forecast",
+            "description": "Forecast lookup",
+            "risk": "low",
+            "permissions": [],
+            "entrypoint": "forecast.py",
+        }), encoding="utf-8")
+
+        candidates = discover_skill_manifests(self.root)
+        self.assertEqual(tuple(item.name for item in candidates), ("weather",))
+
     def test_discovers_metadata_without_importing_entrypoint(self):
         self.manifest()
         (self.root / "weather.py").write_text("raise RuntimeError('must not execute')", encoding="utf-8")
