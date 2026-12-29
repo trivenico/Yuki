@@ -42,7 +42,7 @@ def build_manifest_authorized_read_handler(
     agent_id: str,
     principal_resolver: Callable[[], ToolPrincipal],
     audit_store: SpecialistToolAuditStore,
-    allowed_tool_names: tuple[str, ...] = _DEFAULT_TOOLS,
+    allowed_tool_names: tuple[str, ...] | None = None,
 ) -> Callable[[str], str]:
     """Build a text-only handler whose effective grants are re-resolved per read."""
     if not callable(getattr(provider, "generate", None)) or not callable(
@@ -59,7 +59,13 @@ def build_manifest_authorized_read_handler(
         raise ValueError("agent_id_invalid")
     if not callable(principal_resolver):
         raise TypeError("principal_resolver_invalid")
-    if (not isinstance(allowed_tool_names, tuple) or not allowed_tool_names
+    if allowed_tool_names is None:
+        # Only advertise capabilities provided by the active secure backend.
+        # Unsupported platforms get a deny-all handler, not a path-based fallback.
+        allowed_tool_names = tuple(
+            name for name in _DEFAULT_TOOLS if name in tools.tool_names
+        )
+    if (not isinstance(allowed_tool_names, tuple)
             or any(not isinstance(name, str) or name not in tools.tool_names
                    for name in allowed_tool_names)
             or len(set(allowed_tool_names)) != len(allowed_tool_names)):

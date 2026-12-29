@@ -5,6 +5,7 @@ from pathlib import Path
 from api.runtime import build_conversation_runtime
 from api.inference import AuthenticatedInferenceAPI
 from core.device_pairing import DevicePairingService
+from core.device_resource_reservations import DeviceResourceReservationService
 from core.inference_jobs import InferenceJobService
 from api.agents import AuthenticatedAgentRegistryAPI
 from automation.agent_catalog import AgentManifestStore

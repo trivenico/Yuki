@@ -6,7 +6,9 @@ from pathlib import Path
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
-from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolPrincipal
+from automation.authorized_read_tools import (
+    AuthorizedReadOnlyTools, SECURE_DESCRIPTOR_ACCESS, ToolPrincipal,
+)
 from automation.manifest_authorized_read_tools import build_manifest_authorized_read_handler
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 
@@ -75,6 +77,10 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
     def request(self, calls=None):
         return json.dumps({"task": "Review workspace.", "tool_calls": calls or []})
 
+    @unittest.skipUnless(
+        SECURE_DESCRIPTOR_ACCESS,
+        "secure descriptor-relative workspace access is unavailable",
+    )
     def test_manifest_grant_allows_read_and_preserves_service_audit_identity(self):
         self.approve()
         result = self.handler(self.request([{
@@ -155,6 +161,10 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         self.assertEqual(self.provider.prompts, [])
 
 
+    @unittest.skipUnless(
+        SECURE_DESCRIPTOR_ACCESS,
+        "secure descriptor-relative workspace access is unavailable",
+    )
     def test_effective_principal_is_limited_to_manifest_grants(self):
         self.approve(("workspace:read",))
         original_execute = self.tools.execute
@@ -170,6 +180,10 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         }]))
         self.assertEqual(observed, [frozenset({"workspace:read"})])
 
+    @unittest.skipUnless(
+        SECURE_DESCRIPTOR_ACCESS,
+        "secure descriptor-relative workspace access is unavailable",
+    )
     def test_deactivation_between_reads_blocks_the_next_tool_call(self):
         approved = self.approve()
         original_execute = self.tools.execute

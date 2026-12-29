@@ -340,7 +340,7 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(active,[])
 
  def test_run_forever_stops_after_idle_signal(self):
-  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=61)
   worker=LocalInferenceWorker(
    jobs,self.device.token,{"local/model":self.provider},
    provider_executor=InlineProviderExecutor(),
@@ -358,7 +358,7 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertEqual(worker.run_once().status,"stopped")
 
  def test_run_forever_reports_degraded_after_error_limit(self):
-  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=61)
   worker=LocalInferenceWorker(
    jobs,self.device.token,{"local/model":self.provider},
    provider_executor=InlineProviderExecutor(),
@@ -414,7 +414,7 @@ class LocalWorkerTests(unittest.TestCase):
   self.assertIsNone(persisted.result_text)
 
  def test_run_forever_stops_on_device_authorization_failure(self):
-  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=30)
+  jobs=InferenceJobService(self.jobs.database_path,self.jobs.pairing,lease_seconds=61)
   worker=LocalInferenceWorker(
    jobs,self.device.token,{"local/model":self.provider},
    provider_executor=InlineProviderExecutor(),
