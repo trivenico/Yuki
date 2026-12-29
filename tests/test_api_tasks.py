@@ -88,7 +88,7 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
     def test_bounds_and_methods_are_enforced(self):
         status, _ = self.request("/v1/tasks", self.session_a.token, query=b"limit=101")
         self.assertEqual(status, 400)
-        status, _ = self.request("/v1/tasks", self.session_a.token, method="POST")
+        status, _ = self.request("/v1/tasks/" + self.task_a.run_id + "/events", self.session_a.token, method="POST")
         self.assertEqual(status, 405)
         status, _ = self.request("/v1/tasks", self.session_a.token, query=b"limit=2&limit=3")
         self.assertEqual(status, 400)
@@ -142,7 +142,7 @@ class AuthenticatedTaskAPITests(unittest.TestCase):
         self.assertEqual(status, 201)
         self.assertEqual(repeated["task_id"], created["task_id"])
         status, listed = self.request("/v1/tasks", self.session_a.token)
-        self.assertEqual(status, 200)
+        self.assertEqual(status, 200, listed)
         self.assertIn(created["task_id"], [item["task_id"] for item in listed["tasks"]])
 
     def test_task_creation_requires_idempotency_key_and_strict_json(self):

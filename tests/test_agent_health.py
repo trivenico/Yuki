@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -27,7 +28,7 @@ class AgentHealthStoreTests(unittest.TestCase):
     def test_degraded_and_stale_detection(self):
         self.store.heartbeat(worker_id="worker-a", agent_ids=("research",), status="degraded",
                              last_error_code="worker_cycle_failed")
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
             db.execute("UPDATE specialist_agent_heartbeats SET last_seen_at=?", (old,))
         row = self.store.snapshot(stale_after_seconds=5)[0]
@@ -55,7 +56,7 @@ class AgentHealthStoreTests(unittest.TestCase):
     def test_future_heartbeat_is_not_treated_as_fresh(self):
         self.store.heartbeat(worker_id="worker-a", agent_ids=("research",), status="running")
         future = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE specialist_agent_heartbeats SET last_seen_at=?", (future,))
         row = self.store.snapshot(stale_after_seconds=5)[0]
         self.assertEqual(row["status"], "stale")
@@ -99,7 +100,7 @@ class AgentHealthStoreTests(unittest.TestCase):
         # Sample after heartbeat publication; the explicit stale timestamp is
         # then safely older than the observation clock.
         now = datetime.now(timezone.utc)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             old = (now - timedelta(hours=1)).isoformat()
             db.execute(
                 "UPDATE specialist_agent_heartbeats SET last_seen_at=? WHERE worker_id=?",
@@ -113,7 +114,7 @@ class AgentHealthStoreTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         self.store.heartbeat(worker_id="worker-a", agent_ids=("a",), status="running")
         future = (now + timedelta(minutes=10)).isoformat()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute(
                 "UPDATE specialist_agent_heartbeats SET last_seen_at=?", (future,)
             )
