@@ -35,6 +35,7 @@ from core.readiness import build_readiness_report
 from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
+from core.proactive_alerts import ProactiveAlertStore
 
 
 def _ask_approval(request):
@@ -64,6 +65,14 @@ def build_agent(config):
         mcp_servers=config.get("mcp_servers", []),
     )
     return YukiCoreAgent(registry=registry, permission_gate=PermissionGate(_ask_approval))
+
+
+def _build_dashboard_alert_store(workspace):
+    """Open the terminal owner's private, durable proactive alert store."""
+    root = Path(workspace).expanduser()
+    if not root.is_absolute():
+        root = root.resolve()
+    return ProactiveAlertStore(root / ".yuki" / "proactive-alerts.sqlite3")
 
 
 def print_help():
@@ -108,6 +117,7 @@ def print_help():
   /defense remove RULE_ID        Remove a Yuki-created rule (approval required)
   /metasploit status             Execution is not implemented
   /dashboard                     Open optional Textual supervision dashboard
+  /alerts                        List owner-scoped proactive alert metadata (dashboard)
   /quit
 
 No model-directed tool execution or autonomous project editing is enabled. AI answers do not execute tools.
@@ -670,9 +680,13 @@ def main():
                     def authorize_dashboard(actor_id, action):
                         return (
                             actor_id == local_workers.operator_actor_id
-                            and action in {"worker:run", "task:approve", "task:cancel"}
+                            and action in {
+                                "worker:run", "task:approve", "task:cancel",
+                                "proactive_alerts:read", "proactive_alerts:manage",
+                            }
                         )
     
+                    proactive_alerts = _build_dashboard_alert_store(workspace)
                     run_dashboard(
                         agent,
                         command_handler=dashboard_command,
@@ -682,6 +696,7 @@ def main():
                         authorize=authorize_dashboard,
                         coordinator=local_workers.coordinator,
                         approval_session_id=local_workers.approval_session_id,
+                        proactive_alerts=proactive_alerts,
                     )
                 except RuntimeError as exc:
                     print(f"Yuki > Dashboard unavailable: {exc}")

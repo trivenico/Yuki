@@ -222,6 +222,20 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
         self.assertEqual(output, ["Yuki: Voice playback cleanup failed."])
         self.assertNotIn("private audio device", output[0])
 
+    def test_dashboard_alert_store_is_workspace_local_and_private(self):
+        import tempfile
+        from pathlib import Path
+        from integrated_terminal import _build_dashboard_alert_store
+        from core.proactive_alerts import ProactiveAlertStore
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = _build_dashboard_alert_store(directory)
+            self.assertIsInstance(store, ProactiveAlertStore)
+            self.assertEqual(
+                store.path,
+                Path(directory).resolve() / ".yuki" / "proactive-alerts.sqlite3",
+            )
+
     def test_terminal_borrows_shared_application_runtime_once(self):
         from types import SimpleNamespace
         from unittest.mock import patch
