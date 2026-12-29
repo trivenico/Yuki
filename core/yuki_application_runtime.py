@@ -170,12 +170,15 @@ def build_yuki_application_runtime(
             "cloud_principal": cloud_principal,
             "cloud_policy_revision": cloud_policy_revision,
         }
+    # Resolve the trusted local owner before composing Brain so specialist
+    # task ownership and persistent conversations share one stable identity.
+    owner_id = load_or_create_local_owner_id(workspace)
+    brain_kwargs["owner_actor_id"] = owner_id
     brain_runtime = brain_runtime_factory(
         resolved, workspace=workspace, **brain_kwargs,
     )
     conversation_runtime = None
     try:
-        owner_id = load_or_create_local_owner_id(workspace)
         memory_service = (
             memory_service_factory(resolved, owner_id)
             if memory_service_factory is not None
