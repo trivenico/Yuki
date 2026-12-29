@@ -545,3 +545,38 @@ Re-fetched five open draft PRs to distinguish already-recovered capabilities fro
 **Terminal integration detail:** current `integrated_terminal.py` creates its own provider, `YukiAgent`, `ApprovedTaskAgent`, local worker runtime and Brain runtime. Current `core/yuki_application_runtime.py` already composes the shared provider manager, Brain, owner memory and persistent conversation runtime. The terminal also creates separate memory, indexer, recovery audit, reminders, evolution, voice, security, sandbox and firewall helpers. A correct adapter needs an explicit ownership graph for all these resources and must preserve the command loop. It is not safe to replace the terminal with `run_local_chat()`, which has a different and intentionally smaller command surface.
 
 **Decision for this pass:** no source-code change was pushed. The available GitHub connector can inspect and commit files but cannot run the Python suite or a supported-host package matrix. A new terminal ownership adapter without executable regression validation would be an unverified lifecycle refactor. The next code change must be made with runnable tests for one provider/worker construction, borrowed-resource non-closure, startup rollback, auxiliary cleanup, dashboard session binding, existing command compatibility and shutdown ordering. CI must then run on the exact commit before default-terminal cutover.
+
+
+## Mainline continuation — 29 December 2026
+
+### Trusted local owner identity across Brain and chat
+
+A focused integration gap identified during review of the historical shared-runtime PR #1498 was corrected directly on canonical `main`:
+
+- `core/yuki_application_runtime.py` now resolves the stable local owner identity before Brain composition and passes it as the trusted `owner_actor_id`.
+- `core/local_brain_application_runtime.py` exposes that host-owned identity parameter and forwards it to `build_local_worker_runtime`.
+- `tests/test_yuki_application_runtime.py` and `tests/test_local_brain_application_runtime.py` assert that the application and worker factory receive the same owner identity.
+- This fixes the owner-identity mismatch only. It does **not** complete conversational Brain handoff, one-time approval, durable handoff intent, crash/replay recovery, or cross-owner/session-expiry acceptance. Chat tool execution remains deny-all; do not enable direct Brain dispatch from conversation.
+
+Main commits, in order:
+- `0ae7d30c82ceb9131229e45f8892f28ae222a24f` — add trusted owner identity to local Brain composition.
+- `6b45c538f41978b9a6a49593f1fab79caf78fb34` — test worker owner identity propagation.
+- `d6aabd46b96e2422203ba3a647fe4d1bdd679fea` — pass the persistent local owner identity into Brain composition.
+- `7630d525b915bfc46389dcf15884e128b3634eb4` — test shared owner identity between Brain and conversation runtime.
+
+The exact-head push workflows were created for `7630d525b915bfc46389dcf15884e128b3634eb4`; at the time of this checkpoint, all queried jobs were queued or pending. No passing CI result is claimed and no local test suite was run through the GitHub connector.
+
+### Historical PR reconciliation
+
+- PR #1498 remains draft/open/unmerged. Its base is a historical non-main branch, and its 301-file branch is deeply divergent from current main. The shared application runtime and several of its capabilities have already been selectively integrated. Continue narrow recovery only; do not merge the branch wholesale.
+- PR #1189 is a task-mutation delegation-revocation fence stacked on #1188. It requires parent-chain review and exact-head concurrency tests before merge.
+- PR #1423 changes CI concurrency in 19 workflow files; its current mergeability is false and CI is pending. Do not merge on the basis of commit count alone.
+- PR #1593's read-only intelligence status and unscored benchmark catalog are already represented on main; no duplicate ASI catalog is needed.
+
+### AGI/ASI evidence boundary
+
+AGI/ASI remain capability horizons, not verified current properties. The engineering roadmap requires separate reproducible evidence for reasoning, learning, memory retrieval, performance, decision quality, problem solving, creativity, human benefit, robustness and oversight. Everyday conversation may improve consented memory and preference adaptation; it does not silently train or rewrite foundation-model weights. Benchmark results never grant permissions or expand autonomy.
+
+### Release boundary
+
+Yuki remains a restricted developer preview. Mainline CI, Windows/Linux acceptance, trusted process isolation, inference reservation admission/recovery, secure desktop distribution, Windows private-data permissions, provider acceptance, and end-to-end consent/erasure workflows remain release gates. No PR was created, merged or closed in this checkpoint.
