@@ -26,6 +26,7 @@ from core.inference_runtime import build_inference_job_service
 from core.structured_tool_protocol import StructuredToolProtocol
 from core.resource_lifecycle import ResourceLifecycle
 from core.proactive_preferences import ProactiveNotificationPreferences
+from core.proactive_alerts import ProactiveAlertStore
 from core.skill_improvement_proposals import SkillImprovementProposalStore
 from core.skill_artifact_store import ImmutableSkillArtifactStore
 from core.skill_proposal_evidence import SkillProposalEvidenceVerifier
@@ -151,6 +152,9 @@ def create_app():
         proactive_preferences = ProactiveNotificationPreferences(
             profile_root / "proactive-notification-preferences.sqlite3",
         )
+        proactive_alerts = ProactiveAlertStore(
+            profile_root / "proactive-alerts.sqlite3",
+        )
         # Desktop and hosted surfaces share one durable owner-scoped task journal.
         # The hosted API permits owner-scoped submission and explicit approval,
         # but never starts workers or a scheduler; queued work remains inert.
@@ -228,6 +232,7 @@ def create_app():
             inference_metrics_store=inference_metrics_store,
             learning_service=learning_service,
             proactive_preferences=proactive_preferences,
+            proactive_alerts=proactive_alerts,
             recurring_store=recurring_store,
             task_runtime=task_runtime,
             specialist_tool_audit_store=specialist_tool_audit_store,

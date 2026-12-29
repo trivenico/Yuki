@@ -12,6 +12,7 @@ from api.inference_metrics import AuthenticatedInferenceMetricsAPI
 from api.learning import AuthenticatedLearningAPI
 from api.memory import AuthenticatedMemoryAPI
 from api.proactive_preferences import AuthenticatedProactivePreferencesAPI
+from api.proactive_alerts import AuthenticatedProactiveAlertsAPI
 from api.recurring_automation import AuthenticatedRecurringAutomationAPI
 from api.tasks import AuthenticatedTaskAPI
 from api.skill_proposals import AuthenticatedSkillProposalAPI
@@ -52,6 +53,7 @@ from evaluation.inference_metrics import InferenceMetricsStore
 from core.resource_lifecycle import ResourceLifecycle
 from core.authorized_skill_proposals import AuthorizedSkillProposalService
 from core.proactive_preferences import ProactiveNotificationPreferences
+from core.proactive_alerts import ProactiveAlertStore
 
 
 class ConversationRuntime:
@@ -135,6 +137,7 @@ def build_conversation_runtime(
     learning_service: OwnerLearningService | None = None,
     memory_service: OwnerMemoryService | None = None,
     proactive_preferences: ProactiveNotificationPreferences | None = None,
+    proactive_alerts: ProactiveAlertStore | None = None,
     recurring_store: RecurringAutomationStore | None = None,
     task_runtime: TaskRuntime | None = None,
     skill_proposal_service: AuthorizedSkillProposalService | None = None,
@@ -260,6 +263,8 @@ def build_conversation_runtime(
             raise TypeError("memory_service must be an OwnerMemoryService")
         if proactive_preferences is not None and not isinstance(proactive_preferences, ProactiveNotificationPreferences):
             raise TypeError("proactive_preferences must be ProactiveNotificationPreferences")
+        if proactive_alerts is not None and not isinstance(proactive_alerts, ProactiveAlertStore):
+            raise TypeError("proactive_alerts must be a ProactiveAlertStore")
         if recurring_store is not None:
             if not isinstance(recurring_store, RecurringAutomationStore):
                 raise TypeError("recurring_store must be a RecurringAutomationStore")
@@ -328,6 +333,8 @@ def build_conversation_runtime(
             app = AuthenticatedMemoryAPI(app, auth_service, memory_service)
         if proactive_preferences is not None:
             app = AuthenticatedProactivePreferencesAPI(app, auth_service, proactive_preferences)
+        if proactive_alerts is not None:
+            app = AuthenticatedProactiveAlertsAPI(app, auth_service, proactive_alerts)
         if recurring_store is not None:
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_store)
         if task_runtime is not None:
