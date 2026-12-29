@@ -699,5 +699,62 @@ class ConversationServiceTests(unittest.TestCase):
                 lease_renew_interval_seconds=30,
             )
 
+    def test_owner_erasure_fence_between_tool_calls_blocks_remaining_dispatch(self):
+        invocations = []
+
+        def fence_owner(_argument):
+            invocations.append("fence")
+            self.store.fence_owner_work(
+                owner_id="owner-a", request_id="erase-during-tool-batch"
+            )
+            return "fence raised"
+
+        def second_tool(_argument):
+            invocations.append("second")
+            return "must never run"
+
+        class AllowBatchTools:
+            def authorize_tool(self, name):
+                return name in {"fence_owner", "second_tool"}
+
+        def model(**_kwargs):
+            return {
+                "text": "",
+                "tool_calls": {"tool_calls": [
+                    {"id": "call_fence", "name": "fence_owner", "arguments": {}},
+                    {"id": "call_second", "name": "second_tool", "arguments": {}},
+                ]},
+            }
+
+        protocol = StructuredToolProtocol(GuardedToolRuntime(
+            {"fence_owner": fence_owner, "second_tool": second_tool},
+            AllowBatchTools(),
+        ))
+        service = ConversationService(
+            self.store, AgentExecutionLoop(model, protocol)
+        )
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Run the batch",
+            request_id="erase-batch-request",
+            expected_version=0,
+            tools=[
+                {"type": "function", "function": {"name": "fence_owner"}},
+                {"type": "function", "function": {"name": "second_tool"}},
+            ],
+        )
+
+        self.assertEqual(invocations, ["fence"])
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["answer"], "")
+        history = self.service.history(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+        )
+        self.assertEqual([item["role"] for item in history], ["user"])
+        self.assertTrue(self.store.is_owner_work_fenced(owner_id="owner-a"))
+
+
 if __name__ == "__main__":
     unittest.main()
