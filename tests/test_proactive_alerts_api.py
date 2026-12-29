@@ -8,6 +8,8 @@ from pathlib import Path
 from api.proactive_alerts import AuthenticatedProactiveAlertsAPI
 from core.auth import BuiltInAuthService
 from core.proactive_alerts import ProactiveAlertStore
+from core.proactive_preferences import ProactiveNotificationPreferences
+from types import SimpleNamespace
 
 
 class ProactiveAlertsAPITests(unittest.TestCase):
@@ -118,6 +120,40 @@ class ProactiveAlertsAPITests(unittest.TestCase):
             {"expected_version": 2}, self.owner.token,
         )
         self.assertEqual(status, 409)
+
+    def test_explicit_task_event_scan_creates_owner_scoped_alerts(self):
+        preferences = ProactiveNotificationPreferences(
+            Path(self.tempdir.name) / "preferences.sqlite3",
+        )
+        class FakeTaskRuntime:
+            def list_task_summaries(inner, *, actor_id, limit):
+                if actor_id != self.owner.user_id:
+                    raise AssertionError("unexpected owner")
+                return [SimpleNamespace(task_id="task-scan-1")]
+            def recent_events(inner, *, actor_id, task_id, limit):
+                if actor_id != self.owner.user_id or task_id != "task-scan-1":
+                    raise AssertionError("unexpected task scope")
+                return [SimpleNamespace(kind="task.failed", sequence=7)]
+        self.app = AuthenticatedProactiveAlertsAPI(
+            self.app.app, self.auth, self.store,
+            task_runtime=FakeTaskRuntime(),
+            proactive_preferences=preferences,
+        )
+        status, data = self.request(
+            "POST", "/v1/proactive/alerts/scan", {}, self.owner.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(data["scan"]["scanned_tasks"], 1)
+        self.assertEqual(data["scan"]["alerts_created"], 1)
+        self.assertEqual(data["scan"]["notification_events_queued"], 0)
+        rows = self.store.recent(owner_id=self.owner.user_id)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["subject"], "task-scan-1:7")
+
+    def test_task_event_scan_requires_auth_and_is_explicit(self):
+        status, data = self.request("POST", "/v1/proactive/alerts/scan", {})
+        self.assertEqual(status, 401)
+        self.assertEqual(data["error"], "authentication_required")
 
     def test_unrelated_routes_are_delegated(self):
         status, _ = self.request("GET", "/v1/health")

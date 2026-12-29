@@ -334,7 +334,11 @@ def build_conversation_runtime(
         if proactive_preferences is not None:
             app = AuthenticatedProactivePreferencesAPI(app, auth_service, proactive_preferences)
         if proactive_alerts is not None:
-            app = AuthenticatedProactiveAlertsAPI(app, auth_service, proactive_alerts)
+            app = AuthenticatedProactiveAlertsAPI(
+                app, auth_service, proactive_alerts,
+                task_runtime=task_runtime,
+                proactive_preferences=proactive_preferences,
+            )
         if recurring_store is not None:
             app = AuthenticatedRecurringAutomationAPI(app, auth_service, recurring_store)
         if task_runtime is not None:
