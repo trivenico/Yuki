@@ -343,38 +343,61 @@ class DevicePairingService:
                 raise PermissionError("device_revocation_pending")
             return operation(self._device(row))
 
-    def with_online_device(self, owner_id: str, device_id: str,
-                           operation: Callable[[PairedDevice], object], *,
-                           online_window_seconds: int = 90):
-        """Run an owner-scoped operation only for a recently heartbeating device."""
+    def with_online_device_in_transaction(
+        self, db: sqlite3.Connection, owner_id: str, device_id: str,
+        operation: Callable[[PairedDevice], object], *,
+        online_window_seconds: int = 90,
+    ):
+        """Validate an online owner device using the caller's pairing DB transaction.
+
+        The caller must hold this service's pairing/jobs database write lock
+        (BEGIN IMMEDIATE). This method never opens or commits a connection, so
+        admission can persist its job intent before acquiring the reservation
+        ledger lock without reversing the global lock order.
+        """
+        if not isinstance(db, sqlite3.Connection) or not db.in_transaction:
+            raise ValueError("active_pairing_database_transaction_required")
+        databases = db.execute("PRAGMA database_list").fetchall()
+        main_path = next((row["file"] for row in databases if row["name"] == "main"), "")
+        if not main_path or Path(main_path).resolve() != Path(self.database_path).resolve():
+            raise ValueError("pairing_database_transaction_required")
         owner_id = self._owner(owner_id)
         if not isinstance(device_id, str) or not 1 <= len(device_id) <= 128:
             raise ValueError("invalid_device_id")
         if type(online_window_seconds) is not int or not 15 <= online_window_seconds <= 3600:
             raise ValueError("invalid_online_window_seconds")
         cutoff = _stamp(_now() - timedelta(seconds=online_window_seconds))
+        row = db.execute("""
+            SELECT * FROM paired_devices
+            WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
+        """, (owner_id, device_id)).fetchone()
+        if row is None:
+            raise DevicePairingError("Invalid or revoked paired device.")
+        if self.device_revocation_pending_in_transaction(db, owner_id, device_id):
+            raise PermissionError("device_revocation_pending")
+        try:
+            state = db.execute("""
+                SELECT status,last_seen_at FROM device_agent_state
+                WHERE owner_id=? AND device_id=?
+            """, (owner_id, device_id)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                raise DevicePairingError("paired_device_offline_or_degraded") from None
+            raise
+        if state is None or state["status"] == "degraded" or state["last_seen_at"] < cutoff:
+            raise DevicePairingError("paired_device_offline_or_degraded")
+        return operation(self._device(row))
+
+    def with_online_device(self, owner_id: str, device_id: str,
+                           operation: Callable[[PairedDevice], object], *,
+                           online_window_seconds: int = 90):
+        """Run an owner-scoped operation only for a recently heartbeating device."""
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""
-                SELECT * FROM paired_devices
-                WHERE owner_id=? AND device_id=? AND revoked_at IS NULL
-            """, (owner_id, device_id)).fetchone()
-            if row is None:
-                raise DevicePairingError("Invalid or revoked paired device.")
-            if self.device_revocation_pending_in_transaction(db, owner_id, device_id):
-                raise PermissionError("device_revocation_pending")
-            try:
-                state = db.execute("""
-                    SELECT status,last_seen_at FROM device_agent_state
-                    WHERE owner_id=? AND device_id=?
-                """, (owner_id, device_id)).fetchone()
-            except sqlite3.OperationalError as exc:
-                if "no such table" in str(exc).lower():
-                    raise DevicePairingError("paired_device_offline_or_degraded") from None
-                raise
-            if state is None or state["status"] == "degraded" or state["last_seen_at"] < cutoff:
-                raise DevicePairingError("paired_device_offline_or_degraded")
-            return operation(self._device(row))
+            return self.with_online_device_in_transaction(
+                db, owner_id, device_id, operation,
+                online_window_seconds=online_window_seconds,
+            )
     def with_active_device_ids(self, owner_id: str,
                                operation: Callable[[set[str]], object]):
         """Run a device-presence snapshot callback under the revocation lock."""
