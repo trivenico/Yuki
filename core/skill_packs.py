@@ -209,6 +209,23 @@ def _read_agent_skill_markdown(source: Path | bytes) -> dict[str, Any]:
         custom = {}
     if not isinstance(custom, dict) or len(custom) > 32:
         raise ValueError("SKILL.md metadata must be a bounded mapping.")
+    # Preserve recognized upstream execution/invocation declarations instead
+    # of silently discarding semantics Yuki does not yet implement. The
+    # compatibility assessor reports these as unknown; metadata never grants
+    # tools or changes Yuki's approval policy.
+    upstream_metadata = dict(custom)
+    upstream_fields = {
+        key: metadata[key]
+        for key in (
+            "allowed-tools", "user-invocable", "disable-model-invocation",
+            "command-dispatch", "command-tool", "command-arg-mode", "homepage",
+        )
+        if key in metadata
+    }
+    if upstream_fields:
+        if "agent_skills_frontmatter" in upstream_metadata:
+            raise ValueError("SKILL.md metadata uses a reserved upstream metadata key.")
+        upstream_metadata["agent_skills_frontmatter"] = upstream_fields
     # Third-party metadata cannot downgrade approval requirements. Every imported
     # SKILL.md starts high-risk until the user reviews it in Yuki.
     risk = "high"
@@ -219,7 +236,7 @@ def _read_agent_skill_markdown(source: Path | bytes) -> dict[str, Any]:
         "instructions": body,
         "risk": risk,
         "source_format": "agentskills-md",
-        "upstream_metadata": custom,
+        "upstream_metadata": upstream_metadata,
     }
     for source_key in ("license", "author", "version", "compatibility"):
         item = metadata.get(source_key)
