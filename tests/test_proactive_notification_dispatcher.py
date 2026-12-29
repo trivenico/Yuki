@@ -1,6 +1,8 @@
+"""Standard-library regression coverage for proactive notification dispatch."""
 from datetime import datetime, timedelta, timezone
-
-import pytest
+import tempfile
+import unittest
+from pathlib import Path
 
 from core.proactive_alerts import ProactiveAlertStore
 from core.proactive_notification_dispatcher import ProactiveNotificationDispatcher
@@ -17,122 +19,107 @@ class Clock:
         self.value += timedelta(seconds=seconds)
 
 
-def record(store, *, owner="owner-a"):
-    return store.observe(
-        owner_id=owner,
-        category="task.failed",
-        subject="task-42",
-        message="Task failed and needs review.",
-        notifications_enabled=True,
-        now=datetime(2026, 12, 27, 12, tzinfo=timezone.utc),
-    )
+class ProactiveNotificationDispatcherTests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.store = ProactiveAlertStore(Path(self.tempdir.name) / "alerts.sqlite3")
+        self.now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
+
+    def tearDown(self):
+        self.tempdir.cleanup()
+
+    def record(self, owner="owner-a"):
+        return self.store.observe(
+            owner_id=owner, category="task.failed", subject="task-42",
+            message="Task failed and needs review.", notifications_enabled=True,
+            now=self.now,
+        )
+
+    def test_disabled_preference_does_not_claim_or_deliver(self):
+        self.record()
+        calls = []
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, lambda event: calls.append(event) or True,
+            notifications_enabled_for=lambda _owner: False,
+        )
+        self.assertEqual(dispatcher.dispatch_one(owner_id="owner-a").status, "disabled")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.store.notification_history(owner_id="owner-a")[0]["status"], "pending")
+
+    def test_preference_revoked_after_claim_releases_without_attempt(self):
+        item = self.record()
+        clock = Clock()
+        states = iter([True, False])
+        delivered = []
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, lambda event: delivered.append(event) or True,
+            notifications_enabled_for=lambda _owner: next(states), clock=clock,
+        )
+        result = dispatcher.dispatch_one(owner_id="owner-a")
+        self.assertEqual(result.status, "disabled")
+        self.assertEqual(result.notification_id, item["notification_id"])
+        self.assertEqual(delivered, [])
+        history = self.store.notification_history(owner_id="owner-a")[0]
+        self.assertEqual((history["status"], history["attempts"]), ("pending", 0))
+
+    def test_delivery_success_hides_lease_and_records_outcome(self):
+        item = self.record()
+        delivered = []
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, lambda event: delivered.append(event) or True,
+            notifications_enabled_for=lambda owner: owner == "owner-a", clock=Clock(),
+        )
+        result = dispatcher.dispatch_one(owner_id="owner-a")
+        self.assertEqual(result.status, "delivered")
+        self.assertEqual(result.notification_id, item["notification_id"])
+        self.assertEqual(len(delivered), 1)
+        self.assertNotIn("lease_token", delivered[0])
+        history = self.store.notification_history(owner_id="owner-a")[0]
+        self.assertEqual((history["status"], history["attempts"]), ("delivered", 1))
+        self.assertIsNotNone(history["delivered_at"])
+
+    def test_transport_failure_uses_backoff_and_redacts_exception_text(self):
+        self.record()
+        clock = Clock()
+        def fail(_event):
+            raise RuntimeError("private payload and secret token")
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, fail, notifications_enabled_for=lambda _owner: True,
+            max_attempts=2, clock=clock,
+        )
+        first = dispatcher.dispatch_one(owner_id="owner-a")
+        self.assertEqual(first.status, "retry_scheduled")
+        history = self.store.notification_history(owner_id="owner-a")[0]
+        self.assertEqual((history["status"], history["last_error_type"]), ("pending", "RuntimeError"))
+        self.assertNotIn("secret", str(history))
+        self.assertEqual(dispatcher.dispatch_one(owner_id="owner-a").status, "empty")
+        clock.advance(5)
+        second = dispatcher.dispatch_one(owner_id="owner-a")
+        self.assertEqual(second.status, "retry_scheduled")
+        history = self.store.notification_history(owner_id="owner-a")[0]
+        self.assertEqual((history["status"], history["attempts"]), ("failed", 2))
+
+    def test_only_true_transport_result_counts_as_delivery(self):
+        self.record()
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, lambda _event: 1,
+            notifications_enabled_for=lambda _owner: True, clock=Clock(),
+        )
+        self.assertEqual(dispatcher.dispatch_one(owner_id="owner-a").status, "retry_scheduled")
+        self.assertEqual(self.store.notification_history(owner_id="owner-a")[0]["status"], "pending")
+
+    def test_invalid_second_preference_releases_claim_and_fails_closed(self):
+        self.record()
+        states = iter([True, 1])
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, lambda _event: True,
+            notifications_enabled_for=lambda _owner: next(states), clock=Clock(),
+        )
+        with self.assertRaises(ValueError):
+            dispatcher.dispatch_one(owner_id="owner-a")
+        history = self.store.notification_history(owner_id="owner-a")[0]
+        self.assertEqual((history["status"], history["attempts"]), ("pending", 0))
 
 
-def test_disabled_preference_does_not_claim_or_deliver(tmp_path):
-    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
-    record(store)
-    calls = []
-    dispatcher = ProactiveNotificationDispatcher(
-        store, lambda event: calls.append(event) or True,
-        notifications_enabled_for=lambda _owner: False,
-    )
-    assert dispatcher.dispatch_one(owner_id="owner-a").status == "disabled"
-    assert calls == []
-    assert store.notification_history(owner_id="owner-a")[0]["status"] == "pending"
-
-
-def test_preference_revoked_after_claim_releases_without_attempt(tmp_path):
-    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
-    item = record(store)
-    clock = Clock()
-    states = iter([True, False])
-    delivered = []
-    dispatcher = ProactiveNotificationDispatcher(
-        store, lambda event: delivered.append(event) or True,
-        notifications_enabled_for=lambda _owner: next(states),
-        clock=clock,
-    )
-    result = dispatcher.dispatch_one(owner_id="owner-a")
-    assert result.status == "disabled"
-    assert result.notification_id == item["notification_id"]
-    assert delivered == []
-    history = store.notification_history(owner_id="owner-a")[0]
-    assert history["status"] == "pending"
-    assert history["attempts"] == 0
-
-
-def test_delivery_success_hides_lease_and_records_outcome(tmp_path):
-    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
-    item = record(store)
-    delivered = []
-    dispatcher = ProactiveNotificationDispatcher(
-        store, lambda event: delivered.append(event) or True,
-        notifications_enabled_for=lambda owner: owner == "owner-a",
-        clock=Clock(),
-    )
-    result = dispatcher.dispatch_one(owner_id="owner-a")
-    assert result.status == "delivered"
-    assert result.notification_id == item["notification_id"]
-    assert len(delivered) == 1
-    assert "lease_token" not in delivered[0]
-    history = store.notification_history(owner_id="owner-a")[0]
-    assert history["status"] == "delivered"
-    assert history["attempts"] == 1
-    assert history["delivered_at"] is not None
-
-
-def test_transport_failure_uses_backoff_and_redacts_exception_text(tmp_path):
-    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
-    record(store)
-    clock = Clock()
-
-    def fail(_event):
-        raise RuntimeError("private payload and secret token")
-
-    dispatcher = ProactiveNotificationDispatcher(
-        store, fail, notifications_enabled_for=lambda _owner: True,
-        max_attempts=2, clock=clock,
-    )
-    first = dispatcher.dispatch_one(owner_id="owner-a")
-    assert first.status == "retry_scheduled"
-    history = store.notification_history(owner_id="owner-a")[0]
-    assert history["status"] == "pending"
-    assert history["last_error_type"] == "RuntimeError"
-    assert "secret" not in str(history)
-
-    assert dispatcher.dispatch_one(owner_id="owner-a").status == "empty"
-    clock.advance(5)
-    second = dispatcher.dispatch_one(owner_id="owner-a")
-    assert second.status == "retry_scheduled"
-    history = store.notification_history(owner_id="owner-a")[0]
-    assert history["status"] == "failed"
-    assert history["attempts"] == 2
-
-
-def test_only_true_transport_result_counts_as_delivery(tmp_path):
-    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
-    record(store)
-    dispatcher = ProactiveNotificationDispatcher(
-        store, lambda _event: 1,
-        notifications_enabled_for=lambda _owner: True,
-        clock=Clock(),
-    )
-    result = dispatcher.dispatch_one(owner_id="owner-a")
-    assert result.status == "retry_scheduled"
-    assert store.notification_history(owner_id="owner-a")[0]["status"] == "pending"
-
-
-def test_invalid_second_preference_releases_claim_and_fails_closed(tmp_path):
-    store = ProactiveAlertStore(tmp_path / "alerts.sqlite")
-    record(store)
-    states = iter([True, 1])
-    dispatcher = ProactiveNotificationDispatcher(
-        store, lambda _event: True,
-        notifications_enabled_for=lambda _owner: next(states),
-        clock=Clock(),
-    )
-    with pytest.raises(ValueError):
-        dispatcher.dispatch_one(owner_id="owner-a")
-    history = store.notification_history(owner_id="owner-a")[0]
-    assert history["status"] == "pending"
-    assert history["attempts"] == 0
+if __name__ == "__main__":
+    unittest.main()
