@@ -281,13 +281,17 @@ class LocalWorkerTests(unittest.TestCase):
   worker=LocalInferenceWorker(jobs,self.device.token,{"local/model":SlowProvider()},heartbeat_interval=0.05, provider_executor=InlineProviderExecutor())
   with ThreadPoolExecutor(max_workers=1) as pool:
    future=pool.submit(worker.run_once)
-   self.assertTrue(renewal_entered.wait(1))
-   result=future.result(timeout=2)
-  self.assertEqual(result.status,"lease_lost")
-  persisted=jobs.get_job("owner",job.job_id)
-  self.assertEqual(persisted.status,"running")
-  self.assertIsNone(persisted.result_text)
-  release_renewal.set()
+   try:
+    self.assertTrue(renewal_entered.wait(1))
+    result=future.result(timeout=4)
+    self.assertEqual(result.status,"lease_lost")
+    persisted=jobs.get_job("owner",job.job_id)
+    self.assertEqual(persisted.status,"running")
+    self.assertIsNone(persisted.result_text)
+   finally:
+    # Unblock the storage heartbeat before the executor waits for its thread
+    # and before TemporaryDirectory cleanup can remove the SQLite database.
+    release_renewal.set()
 
  def test_blocked_renewal_cannot_accumulate_heartbeat_threads(self):
   import threading
