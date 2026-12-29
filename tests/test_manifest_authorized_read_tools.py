@@ -91,6 +91,10 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
         self.assertEqual(self.audit[-1]["actor_id"], "worker-service")
         self.assertEqual(self.audit[-1]["outcome"], "succeeded")
 
+    @unittest.skipUnless(
+        SECURE_DESCRIPTOR_ACCESS,
+        "manifest permission denial requires a registered secure workspace tool",
+    )
     def test_manifest_missing_permission_denies_even_when_service_has_it(self):
         self.approve(("web:read",))
         with self.assertRaises(PermissionError):

@@ -27,7 +27,7 @@ def build_audited_read_tool_specialist_handler(
     audit_store: SpecialistToolAuditStore,
     principal_resolver: Callable[[], ToolPrincipal],
     principal_is_trusted: Callable[[ToolPrincipal], bool],
-    allowed_tool_names: tuple[str, ...] = ("workspace.list", "workspace.read", "workspace.search"),
+    allowed_tool_names: tuple[str, ...] | None = None,
 ) -> Callable[[str], str]:
     """Compose a read-only specialist whose every tool attempt is durably audited.
 
@@ -82,10 +82,18 @@ def build_read_tool_specialist_handler(
         raise TypeError("tools must be an AuthorizedReadOnlyTools instance.")
     if not callable(principal_resolver):
         raise TypeError("principal_resolver must be callable.")
-    if not isinstance(allowed_tool_names, tuple):
-        raise ValueError("allowed_tool_names must be a tuple.")
     registered = set(tools.tool_names)
-    if any(not isinstance(name, str) or name not in registered for name in allowed_tool_names):
+    if allowed_tool_names is None:
+        # Advertise only capabilities provided by the active secure backend.
+        # Unsupported platforms get a deny-all handler, never a path fallback.
+        allowed_tool_names = tuple(
+            name for name in ("workspace.list", "workspace.read", "workspace.search")
+            if name in registered
+        )
+    if (not isinstance(allowed_tool_names, tuple)
+            or any(not isinstance(name, str) or name not in registered
+                   for name in allowed_tool_names)
+            or len(set(allowed_tool_names)) != len(allowed_tool_names)):
         raise ValueError("allow-list may contain only registered read-only tool names.")
     allow = frozenset(allowed_tool_names)
 
