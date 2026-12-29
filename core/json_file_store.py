@@ -88,10 +88,14 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
     descriptor, temporary_name = tempfile.mkstemp(
         prefix="." + target.name + "-", suffix=".tmp", dir=str(target.parent)
     )
+    # Keep ownership until fdopen succeeds. If setup (including fchmod or
+    # fdopen itself) fails, the finally block closes the raw descriptor.
     try:
         if os.name == "posix":
             os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        descriptor = -1  # The file object now owns and closes the descriptor.
+        with handle:
             json.dump(value, handle, ensure_ascii=False, indent=indent)
             handle.flush()
             os.fsync(handle.fileno())
@@ -103,6 +107,11 @@ def atomic_write_json(path: str | Path, value: Any, *, indent: int = 2) -> None:
             finally:
                 os.close(directory_fd)
     finally:
+        if descriptor >= 0:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
         try:
             os.unlink(temporary_name)
         except FileNotFoundError:

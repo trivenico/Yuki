@@ -53,6 +53,26 @@ class JsonFileStoreTests(unittest.TestCase):
             )
             self.assertEqual(list(path.parent.glob("*.tmp")), [])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX descriptor semantics")
+    def test_fchmod_failure_closes_raw_descriptor_and_removes_temp_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            opened = []
+
+            def fail_fchmod(descriptor, mode):
+                opened.append(descriptor)
+                raise PermissionError("simulated chmod denial")
+
+            with patch("core.json_file_store.os.fchmod", side_effect=fail_fchmod):
+                with self.assertRaises(PermissionError):
+                    atomic_write_json(path, {"value": "not committed"})
+
+            self.assertEqual(len(opened), 1)
+            with self.assertRaises(OSError):
+                os.fstat(opened[0])
+            self.assertEqual(list(path.parent.glob("*.tmp")), [])
+            self.assertFalse(path.exists())
+
     def test_atomic_replace_permission_failure_preserves_previous_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
