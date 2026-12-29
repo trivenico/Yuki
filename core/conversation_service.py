@@ -10,7 +10,10 @@ import uuid
 from typing import Any, Sequence
 
 from core.agent_execution_loop import AgentExecutionLoop
-from core.conversation_store import ConversationConflict, ConversationStore
+from core.conversation_store import (
+    AccountErasureInProgress, ConversationConflict, ConversationStore,
+)
+from core.owner_erasure_fence import OwnerErasureTombstoned
 from companion.persona import DEFAULT_PERSONA, Persona
 from core.role_engine import RoleEngine
 from core.memory_context import MemoryContextError, build_memory_context_system_text
@@ -151,9 +154,17 @@ class ConversationService:
             raise
         try:
             def cancellation_check():
-                return heartbeat.lost.is_set() or (
-                    cancellation_requested is not None and cancellation_requested()
-                )
+                if heartbeat.lost.is_set():
+                    return True
+                # Fail closed if the local owner fence or shared erasure
+                # tombstone cannot be checked. This callback is polled by the
+                # agent loop and again between individual tool calls.
+                try:
+                    if self.store.is_owner_work_fenced(owner_id=owner_id):
+                        return True
+                except Exception:
+                    return True
+                return cancellation_requested is not None and cancellation_requested()
 
             result = self._reply_unleased(
                 owner_id=owner_id, conversation_id=conversation_id,
@@ -332,6 +343,26 @@ class ConversationService:
                     if request_system_text is not None:
                         kwargs["system_text"] = request_system_text
                     result = agent_loop.run(user_text, on_text_delta=on_text_delta, cancellation_requested=cancellation_requested, **kwargs)
+                # Erasure must drain active generations without writing another
+                # user-visible assistant turn after the owner fence is raised.
+                try:
+                    owner_fenced = self.store.is_owner_work_fenced(owner_id=owner_id)
+                except Exception:
+                    owner_fenced = True
+                if owner_fenced:
+                    self.store.finish_generation(
+                        owner_id=owner_id, conversation_id=conversation_id,
+                        request_id=request_id, status="cancelled",
+                    )
+                    return {
+                        "conversation_id": conversation_id,
+                        "status": "cancelled",
+                        "answer": "",
+                        "version": user_result["version"],
+                        "model_turns": result.model_turns,
+                        "tool_calls": result.tool_calls,
+                        "replayed": False,
+                    }
                 if lease_lost is not None and lease_lost.is_set():
                     raise _GenerationLeaseLost("conversation generation lease was lost; result was not persisted.")
                 status = result.status
@@ -352,12 +383,29 @@ class ConversationService:
                 status = "failed"
                 answer = "I couldn't complete that request because the AI service or a guarded operation failed."
 
-            assistant_result = self.store.append_message(
-                owner_id=owner_id, conversation_id=conversation_id,
-                role="assistant", content=answer,
-                idempotency_key=f"assistant:{request_id}",
-                expected_version=user_result["version"], lease_token=lease_token,
-            )
+            try:
+                assistant_result = self.store.append_message(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    role="assistant", content=answer,
+                    idempotency_key=f"assistant:{request_id}",
+                    expected_version=user_result["version"], lease_token=lease_token,
+                )
+            except (AccountErasureInProgress, OwnerErasureTombstoned):
+                # Close the race where erasure is fenced after the last poll
+                # but before the transactional assistant-message write.
+                self.store.finish_generation(
+                    owner_id=owner_id, conversation_id=conversation_id,
+                    request_id=request_id, status="cancelled",
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "status": "cancelled",
+                    "answer": "",
+                    "version": user_result["version"],
+                    "model_turns": model_turns,
+                    "tool_calls": tool_calls,
+                    "replayed": False,
+                }
             self.store.finish_generation(
                 owner_id=owner_id, conversation_id=conversation_id,
                 request_id=request_id,

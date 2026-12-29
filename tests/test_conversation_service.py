@@ -409,6 +409,58 @@ class ConversationServiceTests(unittest.TestCase):
 
 
 
+    def test_owner_erasure_fence_cancels_generation_before_tool_dispatch(self):
+        invocations = []
+
+        class AllowEcho:
+            def authorize_tool(self, name):
+                return name == "echo"
+
+        def model(**kwargs):
+            # Simulate an erasure request arriving while the provider call is
+            # in flight. Its proposed side effect must never be dispatched.
+            self.store.fence_owner_work(
+                owner_id="owner-a", request_id="erase-during-generation"
+            )
+            return {"text": "", "tool_calls": {"tool_calls": [{
+                "id": "call_after_erasure", "name": "echo",
+                "arguments": {"value": "must-not-run"},
+            }]}}
+
+        runtime = GuardedToolRuntime(
+            {"echo": lambda raw: invocations.append(raw) or raw}, AllowEcho()
+        )
+        loop = AgentExecutionLoop(model, StructuredToolProtocol(runtime))
+        service = ConversationService(self.store, loop)
+        result = service.reply(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+            user_text="Run a tool while erasure starts",
+            request_id="erasure-race-request",
+            expected_version=0,
+            tools=[],
+        )
+
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["answer"], "")
+        self.assertEqual(result["version"], 1)
+        self.assertEqual(invocations, [])
+        self.assertEqual(
+            [item["role"] for item in service.history(
+                owner_id="owner-a",
+                conversation_id=self.conversation["conversation_id"],
+            )],
+            ["user"],
+        )
+        self.assertEqual(self.store.list_interrupted_generations(
+            owner_id="owner-a",
+            conversation_id=self.conversation["conversation_id"],
+        ), [])
+        erased = self.store.delete_all_owner_conversations(
+            owner_id="owner-a", request_id="erase-during-generation"
+        )
+        self.assertEqual(erased["conversations_deleted"], 1)
+
     def test_cancelled_generation_persists_explicit_stopped_status(self):
         result = self.service.reply(
             owner_id="owner-a",

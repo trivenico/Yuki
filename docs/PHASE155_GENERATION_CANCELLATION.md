@@ -24,6 +24,16 @@ The streaming ASGI endpoint watches for `http.disconnect`. A disconnected client
 
 The conversation service persists a sanitized assistant turn stating that generation was stopped at the user's request. The generation lease is released in the normal `finally` path.
 
+## Owner erasure interaction
+
+Conversation generation polls the local owner-work fence and, when configured,
+the shared durable owner-erasure tombstone. The agent loop rechecks cancellation
+immediately after each provider response and between tool calls. If erasure is
+observed, the generation is marked cancelled through the cleanup path and no
+assistant output is appended; this prevents a late response from recreating
+user-visible conversation data after erasure begins. The assistant-message
+transaction also handles the fence race between the final poll and persistence.
+
 ## Safety and limitations
 
 - Cancellation is scoped to the authenticated owner, conversation and request ID.

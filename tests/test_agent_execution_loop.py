@@ -121,6 +121,21 @@ class AgentExecutionLoopTests(unittest.TestCase):
         self.assertEqual(result.status, "cancelled")
         self.assertEqual(model_calls, [])
 
+    def test_cancellation_after_model_response_prevents_final_text_completion(self):
+        state = {"cancelled": False}
+
+        def model(**kwargs):
+            state["cancelled"] = True
+            return {"text": "Must not be accepted", "tool_calls": {"tool_calls": []}}
+
+        result = AgentExecutionLoop(
+            model, self.protocol,
+            cancellation_requested=lambda: state["cancelled"],
+        ).run("Stop while provider is running", tools=[])
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.model_turns, 1)
+
     def test_cancellation_after_model_before_tool_dispatch(self):
         def model(**kwargs):
             return {"text": "", "tool_calls": {"tool_calls": [

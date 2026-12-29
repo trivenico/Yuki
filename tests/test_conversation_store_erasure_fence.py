@@ -127,6 +127,22 @@ class ConversationErasureFenceTests(unittest.TestCase):
             lease_token="generation-lease-1",
         ))
 
+    def test_shared_tombstone_is_visible_to_live_generation_fence_checks(self):
+        from core.owner_erasure_fence import OwnerErasureFence
+
+        shared_path = Path(self.temp.name) / "live-generation-erasure.sqlite3"
+        fence = OwnerErasureFence(shared_path)
+        store = ConversationStore(
+            Path(self.temp.name) / "live-generation-conversations.sqlite3",
+            erasure_fence=fence,
+        )
+        store.create_conversation(owner_id=self.owner)
+        self.assertFalse(store.is_owner_work_fenced(owner_id=self.owner))
+        OwnerErasureFence(shared_path).create_tombstone(
+            owner_id=self.owner, request_id="erase-live-generation"
+        )
+        self.assertTrue(store.is_owner_work_fenced(owner_id=self.owner))
+
     def test_shared_tombstone_fences_conversation_writes_and_keeps_cleanup_available(self):
         from core.owner_erasure_fence import OwnerErasureFence, OwnerErasureTombstoned
 

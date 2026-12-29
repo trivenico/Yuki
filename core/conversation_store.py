@@ -438,7 +438,17 @@ class ConversationStore:
                     "SELECT 1 FROM owner_work_fences WHERE owner_id=? AND request_id=?",
                     (owner, request_id.strip()),
                 ).fetchone()
-        return row is not None
+        if row is not None:
+            return True
+        # The shared tombstone may be written by a separate service/store.
+        # Include it in the live fence check so running generations can stop
+        # before the next model/tool boundary, not only at terminal persistence.
+        if self.erasure_fence is not None:
+            checker = getattr(self.erasure_fence, "is_tombstoned", None)
+            if not callable(checker):
+                raise RuntimeError("erasure_fence_must_support_tombstone_checks")
+            return bool(checker(owner_id=owner))
+        return False
 
     def delete_all_owner_conversations(self, *, owner_id: str, request_id: str) -> dict[str, Any]:
         """Delete all conversations for one fenced owner after generation work drains."""
