@@ -30,10 +30,12 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.addCleanup(self.tools.close)
 
     def test_registry_is_explicit_and_read_only(self):
-        self.assertEqual(
-            self.tools.tool_names,
-            ("workspace.list", "workspace.read", "workspace.search"),
+        expected = (
+            ("workspace.list", "workspace.read", "workspace.search")
+            if SECURE_DESCRIPTOR_ACCESS
+            else ()
         )
+        self.assertEqual(self.tools.tool_names, expected)
         self.assertFalse(any("write" in name or "shell" in name or "exec" in name
                              for name in self.tools.tool_names))
 
@@ -177,17 +179,46 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
         self.assertTrue(result.data["truncated"])
 
     def test_workspace_reads_fail_closed_without_secure_descriptor_support(self):
-        self.tools._root_fd = None
-        for tool_name, arguments in (
+        cases = (
             ("workspace.list", {"path": "."}),
             ("workspace.read", {"path": "README.md"}),
             ("workspace.search", {"query": "Yuki"}),
-        ):
+        )
+        if not SECURE_DESCRIPTOR_ACCESS:
+            self.assertEqual(self.tools.tool_names, ())
+            for tool_name, arguments in cases:
+                with self.subTest(tool=tool_name), self.assertRaises(ToolAuthorizationError):
+                    self.tools.execute(
+                        principal=self.principal, tool_name=tool_name,
+                        arguments=arguments,
+                    )
+            return
+
+        # Simulate losing the pinned descriptor after construction: previously
+        # registered tools must still fail closed at execution time.
+        self.tools._root_fd = None
+        for tool_name, arguments in cases:
             with self.subTest(tool=tool_name), self.assertRaises(ToolInputError):
                 self.tools.execute(
                     principal=self.principal, tool_name=tool_name,
                     arguments=arguments,
                 )
+
+    def test_unsupported_backend_never_registers_workspace_capabilities(self):
+        with patch("automation.authorized_read_tools.SECURE_DESCRIPTOR_ACCESS", False):
+            tools = AuthorizedReadOnlyTools(
+                self.root,
+                audit=self.audit_events.append,
+                principal_is_trusted=lambda principal: principal.actor_id == "alice",
+            )
+        self.addCleanup(tools.close)
+        self.assertEqual(tools.tool_names, ())
+        with self.assertRaises(ToolAuthorizationError):
+            tools.execute(
+                principal=self.principal,
+                tool_name="workspace.read",
+                arguments={"path": "README.md"},
+            )
 
     @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_audit_events_are_bounded_and_recorded(self):

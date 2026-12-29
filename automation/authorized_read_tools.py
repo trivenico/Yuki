@@ -99,11 +99,18 @@ class AuthorizedReadOnlyTools:
         )
         self._audit = audit
         self._principal_is_trusted = principal_is_trusted
-        self._tools: dict[str, _Tool] = {
-            "workspace.list": _Tool("workspace:read", self._list_files),
-            "workspace.read": _Tool("workspace:read", self._read_file),
-            "workspace.search": _Tool("workspace:read", self._search_text),
-        }
+        # Do not advertise capabilities whose secure backend is unavailable.
+        # A native Windows backend must satisfy the same no-follow, pinned-root
+        # guarantees before these tools can be registered there.
+        self._tools: dict[str, _Tool] = (
+            {
+                "workspace.list": _Tool("workspace:read", self._list_files),
+                "workspace.read": _Tool("workspace:read", self._read_file),
+                "workspace.search": _Tool("workspace:read", self._search_text),
+            }
+            if self._root_fd is not None
+            else {}
+        )
 
     @property
     def tool_names(self) -> tuple[str, ...]:
