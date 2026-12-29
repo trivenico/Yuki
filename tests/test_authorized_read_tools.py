@@ -95,6 +95,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             tools.execute(principal=self.principal, tool_name="workspace.read",
                           arguments={"path": "README.md"})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_input_and_file_size_limits(self):
         with self.assertRaises(ToolInputError):
             self.tools.execute(principal=self.principal, tool_name="workspace.search",

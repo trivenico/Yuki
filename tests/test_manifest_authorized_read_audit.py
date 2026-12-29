@@ -6,7 +6,9 @@ from pathlib import Path
 
 from automation.agent_activation import AgentActivationRegistry, TrustedHandlerBinding
 from automation.agent_catalog import AgentManifestStore
-from automation.authorized_read_tools import AuthorizedReadOnlyTools, ToolPrincipal
+from automation.authorized_read_tools import (
+    AuthorizedReadOnlyTools, SECURE_DESCRIPTOR_ACCESS, ToolPrincipal,
+)
 from automation.manifest_authorized_read_tools import build_manifest_authorized_read_handler
 from automation.specialist_tool_audit import SpecialistToolAuditStore
 
@@ -76,6 +78,7 @@ class ManifestAuthorizedReadAuditTests(unittest.TestCase):
     def request(calls=None):
         return json.dumps({"task": "Review workspace.", "tool_calls": calls or []})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_correlated_hash_chain_records_success_without_raw_content(self):
         self.approve()
         self.assertEqual(self.handler(self.request([{
@@ -90,6 +93,7 @@ class ManifestAuthorizedReadAuditTests(unittest.TestCase):
         self.assertNotIn("Workspace fixture", payloads)
         self.assertNotIn("README.md", payloads)
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_missing_manifest_permission_is_audited_and_denied(self):
         self.approve(("web:read",))
         with self.assertRaises(PermissionError):

@@ -66,7 +66,7 @@ def build_read_tool_specialist_handler(
     tools: AuthorizedReadOnlyTools,
     *,
     principal_resolver: Callable[[], ToolPrincipal],
-    allowed_tool_names: tuple[str, ...] = ("workspace.list", "workspace.read", "workspace.search"),
+    allowed_tool_names: tuple[str, ...] | None = None,
 ) -> Callable[[str], str]:
     """Build a text-only specialist handler with an explicit read-tool allow-list.
 

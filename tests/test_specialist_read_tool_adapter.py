@@ -106,6 +106,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
             handler.close()
             close.assert_called_once_with()
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_audit_persistence_failure_prevents_workspace_read_and_provider_call(self):
         class FailingAuditStore(SpecialistToolAuditStore):
             def append(self, **_kwargs):
@@ -136,6 +137,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
         self.assertIn("app.py", self.provider.prompts[0])
         self.assertIn("greet", self.provider.prompts[0])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_model_is_never_allowed_to_invent_or_execute_calls(self):
         handler = build_read_tool_specialist_handler(
             self.provider, self.tools, principal_resolver=lambda: self.principal,
@@ -147,6 +149,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
             ]))
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_tool_permission_denial_fails_before_provider_call(self):
         no_permission = ToolPrincipal("worker-service", frozenset())
         handler = build_read_tool_specialist_handler(
@@ -158,6 +161,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
             ]))
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_untrusted_principal_resolution_fails_closed(self):
         handler = build_read_tool_specialist_handler(
             self.provider, self.tools,
@@ -169,6 +173,7 @@ class SpecialistReadToolAdapterTests(unittest.TestCase):
             ]))
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative workspace access is unavailable")
     def test_secret_path_and_path_traversal_are_rejected(self):
         for path in (".env", "../outside.txt"):
             with self.subTest(path=path):
