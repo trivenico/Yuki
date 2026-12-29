@@ -160,7 +160,7 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
         self.request("POST", "/v1/memory", self.owner_token,
                      {"text": "erase me", "category": "note"})
         self.assertEqual(self.request("DELETE", "/v1/memory", self.owner_token),
-                         (400, {"error": "invalid_request"}))
+                         (400, {"error": "explicit_erase_confirmation_required"}))
         status, result = self.request(
             "DELETE", "/v1/memory", self.owner_token, {"confirm": True},
         )
