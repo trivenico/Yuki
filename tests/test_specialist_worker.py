@@ -269,7 +269,9 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.runtime.approval_execution_authorizer = lambda *_args: True
         task_id = self.create_task(approval=True)
         queued = self.store.get(task_id)
-        self.store.approve(task_id, actor_id="reviewer", session_id="secure-session",
+        # Approval must be performed by the task owner; the worker's
+        # execution authorizer is an additional fence, not an owner override.
+        self.store.approve(task_id, actor_id="alice", session_id="secure-session",
                            expected_version=queued.version)
         result = self.worker({"code-review": lambda _: "approved result"}).run_once()
         self.assertEqual(result.task_id, task_id)
@@ -615,7 +617,7 @@ class SpecialistWorkerTests(unittest.TestCase):
             def close(self):
                 self.close_calls += 1
 
-        provider = ClosableProvider(output="healthy result", available=True)
+        provider = ClosableProvider()
 
         class Manager:
             def create_selected_adapter(self):
