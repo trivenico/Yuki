@@ -7,13 +7,13 @@ from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 from ui.task_controls import approve_queued_task, execute_worker_cycle
 from ui.task_views import render_task_events, render_task_summaries
-from ui.proactive_views import render_proactive_alerts, transition_proactive_alert
+from ui.proactive_views import render_proactive_alerts, scan_proactive_task_events, transition_proactive_alert
 
 
 def run_dashboard(
     agent=None, *, command_handler=None, task_runtime=None, actor_id=None,
     worker_supervisor=None, authorize=None, coordinator=None,
-    approval_session_id=None, proactive_alerts=None,
+    approval_session_id=None, proactive_alerts=None, proactive_task_monitor=None,
 ) -> None:
     try:
         from textual.app import App, ComposeResult
@@ -30,7 +30,7 @@ def run_dashboard(
             with Vertical():
                 yield Label("Yuki supervision console · sensitive actions remain approval-gated")
                 yield RichLog(id="log", wrap=True, markup=False)
-                yield Input(placeholder="/plan create GOAL · /plan PLAN_ID · /plan cancel PLAN_ID CANCEL · /approve TASK_ID VERSION APPROVE", id="command")
+                yield Input(placeholder="/alerts scan · /alerts · /alert ack|resolve ALERT_ID VERSION CONFIRM · /plan create GOAL · /approve TASK_ID VERSION APPROVE", id="command")
             yield Footer()
         def on_mount(self):
             self.query_one("#log", RichLog).write("Dashboard ready. No background actions are running.")
@@ -167,6 +167,19 @@ def run_dashboard(
                     log.write("Worker execution configuration or confirmation is invalid.")
                 except Exception:
                     log.write("Worker cycle failed safely; inspect the authorized task event log.")
+                return
+            if command == "/alerts scan":
+                if proactive_task_monitor is None or actor_id is None:
+                    log.write("Proactive task scanning is not configured.")
+                    return
+                try:
+                    log.write(scan_proactive_task_events(
+                        proactive_task_monitor, actor_id, authorize=authorize,
+                    ))
+                except PermissionError:
+                    log.write("Proactive task scanning is not authorized.")
+                except Exception:
+                    log.write("Proactive task scan failed safely; inspect the task event history.")
                 return
             if command == "/alerts":
                 if proactive_alerts is None or actor_id is None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from core.proactive_alerts import ProactiveAlertStore
+from core.proactive_task_events import ProactiveTaskEventMonitor
 
 
 def _authorize(authorize: Callable[[str, str], bool] | None, actor_id: str, action: str) -> None:
@@ -42,6 +43,22 @@ def render_proactive_alerts(
     return "\n".join(lines)
 
 
+def scan_proactive_task_events(
+    monitor: ProactiveTaskEventMonitor, actor_id: str, *,
+    authorize: Callable[[str, str], bool] | None,
+) -> str:
+    """Run one bounded, owner-scoped scan after explicit operator authorization."""
+    if not isinstance(monitor, ProactiveTaskEventMonitor):
+        raise TypeError("a configured ProactiveTaskEventMonitor is required.")
+    _authorize(authorize, actor_id, "proactive_alerts:scan")
+    report = monitor.run_once(actor_id=actor_id.strip())
+    return (
+        f"Task event scan complete: tasks={report.scanned_tasks}, "
+        f"events={report.scanned_events}, alerts_created={report.alerts_created}, "
+        f"notifications_queued={report.notification_events_queued}."
+    )
+
+
 def transition_proactive_alert(
     store: ProactiveAlertStore, actor_id: str, action: str, alert_id: str, *,
     expected_version: int, confirmation: str,
@@ -68,4 +85,4 @@ def transition_proactive_alert(
     )
 
 
-__all__ = ["render_proactive_alerts", "transition_proactive_alert"]
+__all__ = ["render_proactive_alerts", "scan_proactive_task_events", "transition_proactive_alert"]

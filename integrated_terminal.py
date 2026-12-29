@@ -36,6 +36,7 @@ from core.resilience import ResilienceMonitor
 from core.self_healing import SelfHealingEngine
 from core.recovery_audit import RecoveryAuditLog
 from core.proactive_alerts import ProactiveAlertStore
+from core.proactive_task_events import ProactiveTaskEventMonitor
 
 
 def _ask_approval(request):
@@ -73,6 +74,13 @@ def _build_dashboard_alert_store(workspace):
     if not root.is_absolute():
         root = root.resolve()
     return ProactiveAlertStore(root / ".yuki" / "proactive-alerts.sqlite3")
+
+
+def _build_dashboard_task_event_monitor(task_runtime, alert_store):
+    """Build an explicitly invoked scanner; notifications remain disabled by default."""
+    return ProactiveTaskEventMonitor(
+        task_runtime, alert_store, notifications_enabled_for=lambda _owner: False,
+    )
 
 
 def print_help():
@@ -683,10 +691,14 @@ def main():
                             and action in {
                                 "worker:run", "task:approve", "task:cancel",
                                 "proactive_alerts:read", "proactive_alerts:manage",
+                                "proactive_alerts:scan",
                             }
                         )
     
                     proactive_alerts = _build_dashboard_alert_store(workspace)
+                    proactive_task_monitor = _build_dashboard_task_event_monitor(
+                        local_workers.runtime, proactive_alerts,
+                    )
                     run_dashboard(
                         agent,
                         command_handler=dashboard_command,
@@ -697,6 +709,7 @@ def main():
                         coordinator=local_workers.coordinator,
                         approval_session_id=local_workers.approval_session_id,
                         proactive_alerts=proactive_alerts,
+                        proactive_task_monitor=proactive_task_monitor,
                     )
                 except RuntimeError as exc:
                     print(f"Yuki > Dashboard unavailable: {exc}")

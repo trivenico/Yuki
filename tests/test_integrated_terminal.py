@@ -236,6 +236,25 @@ class TerminalProviderLifecycleTests(unittest.TestCase):
                 Path(directory).resolve() / ".yuki" / "proactive-alerts.sqlite3",
             )
 
+    def test_dashboard_task_monitor_is_explicit_and_notifications_default_off(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from integrated_terminal import _build_dashboard_alert_store, _build_dashboard_task_event_monitor
+        from core.proactive_task_events import ProactiveTaskEventMonitor
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = _build_dashboard_alert_store(directory)
+            runtime = SimpleNamespace(
+                list_task_summaries=lambda **kwargs: [],
+                recent_events=lambda **kwargs: [],
+            )
+            monitor = _build_dashboard_task_event_monitor(runtime, store)
+            self.assertIsInstance(monitor, ProactiveTaskEventMonitor)
+            report = monitor.run_once(actor_id="local-owner")
+            self.assertEqual(report.notification_events_queued, 0)
+            self.assertEqual(store.notification_history(owner_id="local-owner"), [])
+
     def test_terminal_borrows_shared_application_runtime_once(self):
         from types import SimpleNamespace
         from unittest.mock import patch
