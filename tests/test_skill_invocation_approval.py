@@ -154,6 +154,12 @@ class SkillInvocationApprovalTests(unittest.TestCase):
             current_approval_revision="revision-1",
         )
         self.assertEqual(intent["state"], "launch_intent")
+        self.assertNotEqual(intent["approval_id"], approval)
+        self.assertRegex(intent["approval_id"], r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            self.store.get_launch_intent(binding.invocation_id)["approval_id"],
+            intent["approval_id"],
+        )
         replay = self.store.authorize_launch(
             approval, binding, auth_service=self.auth,
             actor_session_token=self.actor_session,

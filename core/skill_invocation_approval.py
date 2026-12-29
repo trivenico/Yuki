@@ -338,7 +338,9 @@ class OneShotInvocationApprovalStore:
             db.commit()
             return {
                 "invocation_id": binding.invocation_id,
-                "approval_id": approval_id,
+                # Return the same non-secret durable identifier as replay and
+                # get_launch_intent(); never echo the raw bearer token.
+                "approval_id": approval_key,
                 "binding_sha256": binding.binding_sha256,
                 "state": "launch_intent",
                 "created_at": now,
