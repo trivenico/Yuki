@@ -66,6 +66,50 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual([item.call_id for item in results], ["first"])
         self.assertEqual(self.calls, [{"n": 1}])
 
+    def test_cancellation_during_authorization_blocks_side_effect(self):
+        cancelled = {"value": False}
+
+        class SlowApprovalPolicy(Policy):
+            def authorize_tool(inner_self, name):
+                inner_self.requests.append(name)
+                cancelled["value"] = True
+                return True
+
+        calls = []
+        runtime = GuardedToolRuntime(
+            {"write": lambda argument: calls.append(argument) or "done"},
+            SlowApprovalPolicy(),
+            audit=lambda action, outcome: self.audit.append((action, outcome)),
+        )
+        protocol = StructuredToolProtocol(runtime)
+        results = protocol.dispatch(
+            self.envelope([self.call(name="write")]),
+            cancellation_requested=lambda: cancelled["value"],
+        )
+        self.assertEqual(results, ())
+        self.assertEqual(calls, [])
+        self.assertIn(("tool:write", "cancelled_before_dispatch"), self.audit)
+
+    def test_cancellation_guard_failure_after_authorization_fails_closed(self):
+        calls = []
+        runtime = GuardedToolRuntime(
+            {"write": lambda argument: calls.append(argument) or "done"}, Policy(),
+        )
+        protocol = StructuredToolProtocol(runtime)
+        checks = iter((False,))
+        def guard():
+            try:
+                next(checks)
+            except StopIteration:
+                raise RuntimeError("guard unavailable")
+            return False
+        with self.assertRaises(ToolProtocolError):
+            protocol.dispatch(
+                self.envelope([self.call(name="write")]),
+                cancellation_requested=guard,
+            )
+        self.assertEqual(calls, [])
+
     def test_invalid_cancellation_callback_is_rejected_before_execution(self):
         with self.assertRaises(TypeError):
             self.protocol.dispatch(

@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from core.guarded_tool_runtime import GuardedToolRuntime
+from core.guarded_tool_runtime import GuardedToolRuntime, ToolDispatchCancelled
 
 _MAX_RESPONSE_CHARS = 24_000
 _MAX_CALLS = 5
@@ -136,7 +136,12 @@ class StructuredToolProtocol:
                 if cancelled:
                     break
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
-            output = self._runtime.invoke(call.name, argument)
+            try:
+                output = self._runtime.invoke(
+                    call.name, argument, before_dispatch=cancellation_requested,
+                )
+            except ToolDispatchCancelled:
+                break
             results.append(StructuredToolResult(call.call_id, call.name, output))
         return tuple(results)
 

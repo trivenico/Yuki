@@ -4,6 +4,10 @@ from __future__ import annotations
 from typing import Any, Callable
 
 
+class ToolDispatchCancelled(RuntimeError):
+    """A cancellation/revocation check stopped a tool before its side effect."""
+
+
 class GuardedToolRuntime:
     def __init__(
         self,
@@ -65,13 +69,15 @@ class GuardedToolRuntime:
             "be written. Inspect the operation before retrying."
         )
 
-    def invoke(self, name: str, argument: str = "") -> str:
+    def invoke(self, name: str, argument: str = "", *, before_dispatch=None) -> str:
         if not isinstance(name, str) or not name or len(name) > 128:
             self._record("invalid", "invalid_name")
             return "Invalid tool name."
         if not isinstance(argument, str) or len(argument) > self._max_argument_chars:
             self._record(name, "invalid_argument")
             return "Tool argument is invalid or too long."
+        if before_dispatch is not None and not callable(before_dispatch):
+            raise TypeError("before_dispatch must be callable when provided")
         if name not in self._tools:
             self._record(name, "not_found")
             return "Unknown tool."
@@ -82,6 +88,18 @@ class GuardedToolRuntime:
         if not authorized:
             self._record(name, "denied")
             return "Tool blocked by Yuki's local security policy."
+        # Authorization may wait for owner confirmation. Re-check cancellation
+        # after that boundary and immediately before recording/performing effects.
+        if before_dispatch is not None:
+            try:
+                if before_dispatch():
+                    self._record(name, "cancelled_before_dispatch")
+                    raise ToolDispatchCancelled("tool dispatch cancelled before side effect")
+            except ToolDispatchCancelled:
+                raise
+            except Exception as exc:
+                self._record(name, "dispatch_guard_failed")
+                raise ToolDispatchCancelled("tool dispatch guard failed closed") from exc
         if self._require_audit and not self._record(name, "dispatch_authorized"):
             return "Tool blocked because the required audit record could not be written."
         try:
