@@ -141,7 +141,7 @@ class SpecialistToolAuditStore:
             raise ValueError("specialist_tool_audit_timestamp_invalid")
         timestamp = parsed_timestamp.astimezone(timezone.utc).isoformat()
         event_id = str(uuid.uuid4())
-        with closing(self._connect()) as db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             last = db.execute(
                 "SELECT sequence, entry_hash FROM specialist_tool_audit ORDER BY sequence DESC LIMIT 1"
