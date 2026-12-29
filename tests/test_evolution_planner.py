@@ -48,6 +48,10 @@ class EvolutionPlannerTests(unittest.TestCase):
         self.assertTrue(result.plan.subtasks[0].requires_approval)
         self.assertIsNone(result.plan.subtasks[0].task_id)
         self.assertEqual(result.plan.subtasks[0].status, "pending")
+        self.assertIn("Evolution objective: Improve repository test reliability",
+                      result.plan.subtasks[0].description)
+        self.assertIn("Inspect current test reliability",
+                      result.plan.subtasks[0].description)
 
     def test_caller_cannot_disable_evolution_approval(self):
         result = self.planner.plan(
@@ -85,6 +89,11 @@ class EvolutionPlannerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.planner.plan(actor_id="alice", proposal=EvolutionProposal(
                 objective="  ", request_id="bad", subtasks=self.proposal().subtasks,
+            ))
+        with self.assertRaises(ValueError):
+            self.planner.plan(actor_id="alice", proposal=EvolutionProposal(
+                objective="x" * 1001, request_id="too-long",
+                subtasks=self.proposal().subtasks,
             ))
         with self.assertRaises(ValueError):
             self.planner.plan(actor_id="alice", proposal=EvolutionProposal(

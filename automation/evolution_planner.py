@@ -16,7 +16,7 @@ from automation.agent_coordinator import (
 )
 
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$")
-_MAX_OBJECTIVE = 4000
+_MAX_OBJECTIVE = 1000
 _MAX_SUBTASKS = 20
 
 
@@ -61,9 +61,12 @@ class EvolutionPlanner:
         for item in proposal.subtasks:
             if not isinstance(item, SubtaskSpec):
                 raise ValueError("all subtasks must be SubtaskSpec values.")
+            description = f"Evolution objective: {objective}\n\n{item.description.strip()}"
+            if len(description) > 2000:
+                raise ValueError("objective and subtask description exceed the coordinator limit.")
             normalized.append(SubtaskSpec(
                 subtask_id=item.subtask_id,
-                description=item.description,
+                description=description,
                 required_capabilities=item.required_capabilities,
                 depends_on=item.depends_on,
                 requires_approval=True,
