@@ -54,6 +54,37 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual([item.call_id for item in results], ["first", "second"])
         self.assertEqual(self.calls, [{"n": 1}, {"n": 2}])
 
+    def test_cancellation_between_calls_prevents_later_tool_execution(self):
+        checks = iter((False, True))
+        results = self.protocol.dispatch(
+            self.envelope([
+                self.call("first", arguments={"n": 1}),
+                self.call("second", arguments={"n": 2}),
+            ]),
+            cancellation_requested=lambda: next(checks),
+        )
+        self.assertEqual([item.call_id for item in results], ["first"])
+        self.assertEqual(self.calls, [{"n": 1}])
+
+    def test_invalid_cancellation_callback_is_rejected_before_execution(self):
+        with self.assertRaises(TypeError):
+            self.protocol.dispatch(
+                self.envelope([self.call()]),
+                cancellation_requested=True,
+            )
+        self.assertEqual(self.calls, [])
+
+    def test_cancellation_check_failure_fails_closed(self):
+        def broken_check():
+            raise RuntimeError("private cancellation detail")
+
+        with self.assertRaisesRegex(ToolProtocolError, "cancellation check failed"):
+            self.protocol.dispatch(
+                self.envelope([self.call()]),
+                cancellation_requested=broken_check,
+            )
+        self.assertEqual(self.calls, [])
+
     def test_malformed_later_call_prevents_partial_execution(self):
         payload = self.envelope([
             self.call("valid"),

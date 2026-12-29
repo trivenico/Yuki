@@ -115,12 +115,26 @@ class StructuredToolProtocol:
             raise TypeError("runtime must be a GuardedToolRuntime.")
         self._runtime = runtime
 
-    def dispatch(self, response: str) -> tuple[StructuredToolResult, ...]:
+    def dispatch(
+        self,
+        response: str,
+        *,
+        cancellation_requested=None,
+    ) -> tuple[StructuredToolResult, ...]:
         # Parse the entire envelope before dispatching to avoid partial execution
         # when a later call in the same batch is malformed.
+        if cancellation_requested is not None and not callable(cancellation_requested):
+            raise TypeError("cancellation_requested must be callable.")
         calls = parse_tool_calls(response)
         results = []
         for call in calls:
+            if cancellation_requested is not None:
+                try:
+                    cancelled = cancellation_requested()
+                except Exception as exc:
+                    raise ToolProtocolError("cancellation check failed.") from exc
+                if cancelled:
+                    break
             argument = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
             output = self._runtime.invoke(call.name, argument)
             results.append(StructuredToolResult(call.call_id, call.name, output))
