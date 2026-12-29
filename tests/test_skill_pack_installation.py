@@ -282,6 +282,27 @@ class SkillPackTests(unittest.TestCase):
         self.assertTrue(loaded[0].requires_approval)
         self.assertEqual(target.name, "systematic-debugging.json")
 
+    def test_preserves_upstream_execution_metadata_without_granting_permissions(self):
+        raw = (
+            b"---\\nname: command-helper\\ndescription: Command helper\\n"
+            b"allowed-tools: [Bash, Read]\\n"
+            b"user-invocable: false\\n"
+            b"command-dispatch: tool\\n"
+            b"command-tool: Bash\\n"
+            b"command-arg-mode: raw\\n"
+            b"disable-model-invocation: true\\n"
+            b"---\\nDo not execute this imported instruction.\\n"
+        )
+        manifest = read_skill_pack_bytes(raw, "SKILL.md")
+        preserved = manifest["upstream_metadata"]["agent_skills_frontmatter"]
+        self.assertEqual(preserved["allowed-tools"], ["Bash", "Read"])
+        self.assertIs(preserved["user-invocable"], False)
+        self.assertEqual(preserved["command-dispatch"], "tool")
+        self.assertEqual(preserved["command-tool"], "Bash")
+        self.assertEqual(preserved["command-arg-mode"], "raw")
+        self.assertIs(preserved["disable-model-invocation"], True)
+        self.assertEqual(manifest["risk"], "high")
+
     def test_imports_agent_skills_markdown_frontmatter_and_body(self):
         source = self.root / "SKILL.md"
         source.write_text(
