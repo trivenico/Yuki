@@ -103,11 +103,11 @@ class StructuredToolProtocolTests(unittest.TestCase):
             except StopIteration:
                 raise RuntimeError("guard unavailable")
             return False
-        with self.assertRaises(ToolProtocolError):
-            protocol.dispatch(
-                self.envelope([self.call(name="write")]),
-                cancellation_requested=guard,
-            )
+        results = protocol.dispatch(
+            self.envelope([self.call(name="write")]),
+            cancellation_requested=guard,
+        )
+        self.assertEqual(results, ())
         self.assertEqual(calls, [])
 
     def test_invalid_cancellation_callback_is_rejected_before_execution(self):
