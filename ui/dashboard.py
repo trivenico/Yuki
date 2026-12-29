@@ -7,12 +7,13 @@ from automation.agent_coordinator import SubtaskSpec
 from core.planner import Planner
 from ui.task_controls import approve_queued_task, execute_worker_cycle
 from ui.task_views import render_task_events, render_task_summaries
+from ui.proactive_views import render_proactive_alerts, transition_proactive_alert
 
 
 def run_dashboard(
     agent=None, *, command_handler=None, task_runtime=None, actor_id=None,
     worker_supervisor=None, authorize=None, coordinator=None,
-    approval_session_id=None,
+    approval_session_id=None, proactive_alerts=None,
 ) -> None:
     try:
         from textual.app import App, ComposeResult
@@ -166,6 +167,43 @@ def run_dashboard(
                     log.write("Worker execution configuration or confirmation is invalid.")
                 except Exception:
                     log.write("Worker cycle failed safely; inspect the authorized task event log.")
+                return
+            if command == "/alerts":
+                if proactive_alerts is None or actor_id is None:
+                    log.write("Proactive alert monitoring is not configured.")
+                    return
+                try:
+                    log.write(render_proactive_alerts(
+                        proactive_alerts, actor_id, authorize=authorize,
+                    ))
+                except PermissionError:
+                    log.write("Proactive alert listing is not authorized.")
+                except Exception:
+                    log.write("Proactive alert listing failed safely.")
+                return
+            if command.startswith("/alert "):
+                parts = command.split()
+                if (
+                    len(parts) != 5 or parts[1] not in {"ack", "resolve"}
+                    or proactive_alerts is None or actor_id is None
+                ):
+                    log.write("Usage: /alert ack|resolve ALERT_ID VERSION ACKNOWLEDGE|RESOLVE")
+                    return
+                try:
+                    version = int(parts[3])
+                    log.write(transition_proactive_alert(
+                        proactive_alerts, actor_id, parts[1], parts[2],
+                        expected_version=version, confirmation=parts[4],
+                        authorize=authorize,
+                    ))
+                except PermissionError:
+                    log.write("Proactive alert transition is not authorized.")
+                except (ValueError, TypeError):
+                    log.write("Invalid alert id, version, or explicit confirmation.")
+                except KeyError:
+                    log.write("Alert not found for the authenticated operator.")
+                except Exception:
+                    log.write("Alert transition failed safely; reload /alerts and verify its version.")
                 return
             if command == "/tasks":
                 if task_runtime is None or actor_id is None:
