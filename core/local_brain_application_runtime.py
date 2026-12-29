@@ -10,7 +10,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from automation.local_worker_runtime import LocalWorkerRuntime, build_local_worker_runtime
+from automation.local_worker_runtime import (
+    LOCAL_OPERATOR_ACTOR,
+    LocalWorkerRuntime,
+    build_local_worker_runtime,
+)
 from automation.specialist_catalog import SpecialistIntentPlanner
 from automation.hosted_specialist_runtime import build_hosted_specialist_runtime
 from core.brain_runtime import BrainRuntime
@@ -69,6 +73,7 @@ def build_local_brain_application_runtime(
     config: dict[str, Any] | None = None,
     *,
     workspace: str | Path | None = None,
+    owner_actor_id: str = LOCAL_OPERATOR_ACTOR,
     erasure_fence: OwnerErasureFence | None = None,
     cloud_authorization_gateway: Any | None = None,
     cloud_principal: Principal | None = None,
@@ -110,6 +115,7 @@ def build_local_brain_application_runtime(
             activation_registry=hosted_specialists.activation_registry,
             agent_health_store=hosted_specialists.health_store,
             provider_health_store=hosted_specialists.provider_health_store,
+            owner_actor_id=owner_actor_id,
             erasure_fence=erasure_fence,
         )
         planner = SpecialistIntentPlanner(Planner(max_steps=max_steps))
