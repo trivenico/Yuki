@@ -292,6 +292,10 @@ class LocalWorkerTests(unittest.TestCase):
     # Unblock the storage heartbeat before the executor waits for its thread
     # and before TemporaryDirectory cleanup can remove the SQLite database.
     release_renewal.set()
+    heartbeat = worker._heartbeat_thread
+    if heartbeat is not None:
+     heartbeat.join(timeout=2)
+     self.assertFalse(heartbeat.is_alive(), "storage heartbeat must exit before SQLite fixture cleanup")
 
  def test_blocked_renewal_cannot_accumulate_heartbeat_threads(self):
   import threading
