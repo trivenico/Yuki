@@ -70,6 +70,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             self.tools.execute(principal={"actor_id": "alice", "permissions": ["workspace:read"]},
                                tool_name="workspace.read", arguments={"path": "README.md"})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_path_traversal_and_secret_files_are_rejected(self):
         for path in ("../outside.txt", ".env", ".env.production", ".git/config"):
             with self.subTest(path=path):
@@ -104,6 +105,7 @@ class AuthorizedReadOnlyToolsTests(unittest.TestCase):
             self.tools.execute(principal=self.principal, tool_name="workspace.read",
                                arguments={"path": "large.txt"})
 
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor-relative access is unavailable")
     def test_symlink_cannot_escape_workspace(self):
         outside = Path(self.tmp.name) / "outside.txt"
         outside.write_text("not for this tool", encoding="utf-8")

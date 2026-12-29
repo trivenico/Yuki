@@ -140,6 +140,10 @@ class ManifestAuthorizedReadTests(unittest.TestCase):
             }]))
         self.assertEqual(self.provider.prompts, [])
 
+    @unittest.skipUnless(
+        SECURE_DESCRIPTOR_ACCESS,
+        "secure descriptor-relative workspace access is unavailable",
+    )
     def test_successful_call_has_durable_correlated_audit(self):
         self.approve()
         self.handler(self.request([{

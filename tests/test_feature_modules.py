@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from core.planner import Planner
 from core.config import load_config
-from main import build_agent
+from integrated_terminal import build_agent
 from core.vector_memory import VectorMemory
 from core.permissions import PermissionGate
 from defense.firewall import FirewallManager, FirewallError

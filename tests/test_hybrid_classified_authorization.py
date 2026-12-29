@@ -47,15 +47,16 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
         self.principal = Principal(
             "owner-1", "human", permissions=frozenset({"provider:cloud_generate"}))
 
-    def make_provider(self, gateway=None):
+    def make_provider(self, gateway=None, principal=None):
         return HybridProvider(
             self.local, self.cloud, cloud_tasks={"summarize"},
             cloud_authorization_gateway=gateway,
+            cloud_principal=principal,
             cloud_policy_revision="policy-v1" if gateway else None,
         )
 
     def test_default_and_compatibility_entry_points_are_local_only(self):
-        provider = self.make_provider(self.gateway)
+        provider = self.make_provider(self.gateway, self.principal)
         self.assertEqual(provider.generate("private"), "local:private")
         self.assertEqual(provider.generate_for("summarize", "private"), "local:private")
         self.assertEqual(self.cloud.calls, [])
@@ -74,7 +75,7 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
             policy = CloudConsentAuthorizationPolicy(self.policy, store)
             gateway = AuthorizationGateway(
                 policy, audit=lambda request, decision: self.audit.append((request, decision)))
-            provider = self.make_provider(gateway)
+            provider = self.make_provider(gateway, self.principal)
             self.assertEqual(provider.generate_classified(
                 "summarize", prompt, data_classification="public",
                 cloud_consent=True, cloud_consent_id=token, principal=self.principal), "cloud:hello")
@@ -97,11 +98,8 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
                 destination_digest=destination)
             policy = CloudConsentAuthorizationPolicy(self.policy, store)
             gateway = AuthorizationGateway(policy, audit=lambda *_: None)
-            provider = self.make_provider(gateway)
-            with self.assertRaises(PermissionError):
-                provider.generate_classified(
-                    "summarize", prompt, data_classification="public",
-                    cloud_consent=True, cloud_consent_id=token)
+            with self.assertRaises(TypeError):
+                self.make_provider(gateway)
             self.assertEqual(self.cloud.calls, [])
 
     def test_public_and_boolean_consent_without_gateway_never_dispatches(self):
@@ -113,7 +111,7 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
         self.assertEqual(self.cloud.calls, [])
 
     def test_confidential_and_unclassified_data_remain_local(self):
-        provider = self.make_provider(self.gateway)
+        provider = self.make_provider(self.gateway, self.principal)
         self.assertEqual(provider.generate_classified(
             "summarize", "secret", data_classification="confidential",
             cloud_consent=True), "local:secret")
@@ -125,7 +123,7 @@ class ClassifiedHybridProviderTests(unittest.TestCase):
     def test_audit_failure_denies_cloud_dispatch(self):
         gateway = AuthorizationGateway(
             self.policy, audit=lambda *_: (_ for _ in ()).throw(RuntimeError("audit offline")))
-        provider = self.make_provider(gateway)
+        provider = self.make_provider(gateway, self.principal)
         with self.assertRaises(PermissionError):
             provider.generate_classified(
                 "summarize", "hello", data_classification="public",
