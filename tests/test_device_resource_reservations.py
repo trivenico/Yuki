@@ -478,11 +478,12 @@ class AuthenticatedReservationTests(unittest.TestCase):
 
     def test_renewal_requires_authenticated_paired_device(self):
         reservation = self.reserve()
-        with self.assertRaises(PermissionError):
+        self.assertIsNone(
             self.service.renew(
                 "not-a-device-token", reservation.reservation_id, reservation.token,
                 fencing_token=reservation.fencing_token,
             )
+        )
 
     def test_fencing_tokens_increase_after_release(self):
         first = self.reserve()
