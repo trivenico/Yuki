@@ -132,6 +132,9 @@ class DurableCliIntegrationTests(unittest.TestCase):
         listing = self.command(f"/durable task list {goal_id}")
         self.assertIn("skill.invoke", listing)
         self.assertIn("queued", listing)
+        # Durable execution consumes a fresh one-shot approval even for this
+        # low-risk test skill; bind it to the exact submitted argument.
+        self.approvals.approve(self.low.name, "hello")
         ran = self.command("/durable run")
         self.assertIn("succeeded", ran)
         self.assertEqual(self.low.calls, ["hello"])

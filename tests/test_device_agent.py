@@ -381,7 +381,7 @@ class DeviceAgentServiceTests(unittest.TestCase):
         self.assertEqual(pending[0].operation_kind, "reserve")
         self.assertEqual(pending[0].error_code,
                          "device_revoked_reconciliation_required")
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db:
             row = db.execute(
                 "SELECT state, lease_token_hash FROM inference_reservation_operations "
                 "WHERE operation_id=?", (operation.operation_id,),
