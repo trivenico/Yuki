@@ -1,6 +1,7 @@
 name: Yuki Rust PCAP guard
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - "native/pcap_guard/**"
