@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from contextlib import closing
 import stat
 import tempfile
 import threading
@@ -272,7 +273,7 @@ class DeviceAgentServiceTests(unittest.TestCase):
                 self.assertEqual(revoked.error_code, "device_revoked")
                 self.assertIsNone(revoked.lease_expires_at)
                 self.assertIsNone(revoked.lease_token)
-                with sqlite3.connect(self.database) as db:
+                with closing(sqlite3.connect(self.database)) as db:
                     lease_hash = db.execute(
                         "SELECT lease_token_hash FROM inference_jobs WHERE job_id=?",
                         (job_id,),

@@ -470,7 +470,9 @@ class AuthenticatedReservationTests(unittest.TestCase):
             other_device.token, reservation.reservation_id, reservation.token,
             fencing_token=reservation.fencing_token,
         ))
-        # The rightful paired device retains the original active lease.
+        # Unauthorized attempts must not renew the lease. Advance the
+        # deterministic clock before verifying the rightful owner's renewal.
+        self.clock.advance(1)
         expiry = self.service.renew(
             self.device.token, reservation.reservation_id, reservation.token,
             fencing_token=reservation.fencing_token,
