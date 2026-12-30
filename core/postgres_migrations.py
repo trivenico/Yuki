@@ -127,7 +127,7 @@ def _validate_history(applied: dict[int, tuple[str, str]], migrations: Iterable[
         raise MigrationError("Migration ledger has a gap; refusing out-of-order history")
 
 
-def _validate_executor_role(cursor: Any, owner_role: str) -> None:
+def _validate_executor_role(cursor: Any, owner_role: str) -> str:
     """Require a NOINHERIT LOGIN with only the configured owner-role membership."""
     cursor.execute(
         "SELECT session_user, rolcanlogin, rolinherit, rolsuper, rolcreatedb, "
@@ -176,6 +176,7 @@ def _validate_executor_role(cursor: Any, owner_role: str) -> None:
     )
     if cursor.fetchall():
         raise MigrationError("Migration executor LOGIN role must not be assumable by other roles")
+    return session_user
 
 
 def _validate_owner_role(cursor: Any, owner_role: str, session_user: str) -> None:
@@ -242,7 +243,7 @@ def migrate(connection: Any, *, apply: bool = False, owner_role: str | None = No
     role_assumed = False
     try:
         if owner_role is not None:
-            _validate_executor_role(cursor, owner_role)
+            session_user = _validate_executor_role(cursor, owner_role)
             if not owner_role or "\x00" in owner_role:
                 raise MigrationError("Invalid migration owner role")
             try:

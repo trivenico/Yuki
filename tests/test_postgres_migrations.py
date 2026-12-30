@@ -199,8 +199,12 @@ class MigrationExecutionTests(unittest.TestCase):
     def test_executor_must_be_a_dedicated_non_escalating_login(self) -> None:
         cursor = MagicMock()
         cursor.fetchone.return_value = ("yuki_migration_login", True, False, False, False, False, False, False)
-        migrations._validate_executor_role(cursor)
-        cursor.execute.assert_called_once()
+        cursor.fetchall.side_effect = [[("yuki_schema_owner", False)], []]
+        self.assertEqual(
+            migrations._validate_executor_role(cursor, "yuki_schema_owner"),
+            "yuki_migration_login",
+        )
+        self.assertEqual(cursor.execute.call_count, 3)
 
     def test_executor_rejects_non_login_and_escalating_roles(self) -> None:
         for attributes in (
@@ -216,7 +220,7 @@ class MigrationExecutionTests(unittest.TestCase):
                 cursor = MagicMock()
                 cursor.fetchone.return_value = attributes
                 with self.assertRaises(migrations.MigrationError):
-                    migrations._validate_executor_role(cursor)
+                    migrations._validate_executor_role(cursor, "yuki_schema_owner")
 
     def test_missing_executor_identity_is_rejected(self) -> None:
         cursor = MagicMock()
@@ -243,7 +247,7 @@ class MigrationExecutionTests(unittest.TestCase):
                 cursor = MagicMock()
                 cursor.fetchone.return_value = attributes
                 with self.assertRaisesRegex(migrations.MigrationError, "NOLOGIN"):
-                    migrations._validate_owner_role(cursor, "yuki_schema_owner")
+                    migrations._validate_owner_role(cursor, "yuki_schema_owner", "yuki_migration_login")
 
     def test_safe_owner_role_is_accepted(self) -> None:
         cursor = MagicMock()
