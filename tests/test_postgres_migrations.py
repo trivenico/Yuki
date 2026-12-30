@@ -153,6 +153,7 @@ class MigrationRoleCleanupIntegrationUnitTests(unittest.TestCase):
         cursor.fetchall.side_effect = [
             [("yuki_schema_owner", False)],  # executor has only owner-role membership
             [],  # no other roles can assume the executor
+            [],  # owner role is not a member of any other role
             [("yuki_migration_login", False)],  # owner role belongs only to executor
             [],  # migration ledger has no rows
         ]

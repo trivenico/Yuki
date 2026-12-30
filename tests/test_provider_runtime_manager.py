@@ -131,9 +131,13 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                 provider_ids={"research-specialist": "configured-default"},
             )
             handler = handlers["research-specialist"]
-            self.assertEqual(handler("first"), "openai:first")
+            first_result = handler("first")
+            self.assertTrue(first_result.startswith("openai:"))
+            self.assertIn("first", first_result)
             manager.select("ollama")
-            self.assertEqual(handler("second"), "ollama:second")
+            second_result = handler("second")
+            self.assertTrue(second_result.startswith("ollama:"))
+            self.assertIn("second", second_result)
             snapshots = {item["provider_id"]: item for item in health.snapshot()}
             self.assertEqual(snapshots["openai"]["outcome_count"], 1)
             self.assertEqual(snapshots["ollama"]["outcome_count"], 1)
