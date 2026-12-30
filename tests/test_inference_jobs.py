@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from core.device_pairing import DevicePairingService
+from core.device_agent import DeviceAgentService
 from core.auth import BuiltInAuthService
 from core.device_resource_reservations import DeviceResourceReservationService, StaleReservation
 from core.inference_jobs import InferenceJobService
@@ -28,9 +29,16 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.reservations = DeviceResourceReservationService(
             str(root / "reservations.sqlite"), self.auth, self.pairing,
         )
-        self.reservations.publish_capacity(
-            self.device.token, memory_bytes=10_000, cpu_millicores=10_000,
-            gpu_memory_bytes=10_000,
+        self.agent = DeviceAgentService(
+            self.database, self.pairing, reservation_service=self.reservations,
+        )
+        self.agent.heartbeat(
+            self.device.token, sequence=1, status="idle",
+            capabilities={
+                "ram_available_bytes": 10_000,
+                "cpu_millicores": 10_000,
+                "gpus": [{"memory_available_bytes": 10_000}],
+            },
         )
         self.jobs = InferenceJobService(
             self.database, self.pairing, reservation_service=self.reservations,
