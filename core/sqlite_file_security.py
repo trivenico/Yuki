@@ -68,11 +68,14 @@ def prepare_private_sqlite_path(database_path: str | Path) -> str:
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode):
                 raise SQLitePathSecurityError("database_must_be_regular_file")
+            # st_nlink is available on supported POSIX and Windows runtimes.
+            # Reject aliases on every platform; otherwise another path can
+            # mutate the same SQLite inode outside this store's path checks.
+            if info.st_nlink != 1:
+                raise SQLitePathSecurityError("database_hard_links_not_allowed")
             if os.name == "posix":
                 if info.st_uid != os.getuid():
                     raise SQLitePathSecurityError("database_must_be_owned_by_user")
-                if info.st_nlink != 1:
-                    raise SQLitePathSecurityError("database_hard_links_not_allowed")
                 os.fchmod(descriptor, 0o600)
         finally:
             os.close(descriptor)

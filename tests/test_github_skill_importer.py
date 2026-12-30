@@ -163,7 +163,7 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
                     "commit": "d" * 40, "blob_sha": "e" * 40,
                 }
                 output = []
-                with patch(
+                with patch("yuki_cli._external_skill_owner", return_value=actor), patch(
                     "core.github_skill_importer.fetch_pinned_skill",
                     return_value=(provenance, updated_raw),
                 ) as fetch:
