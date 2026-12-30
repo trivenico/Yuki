@@ -276,7 +276,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.db.execute("DELETE FROM knowledge_source_activation WHERE source_id='source-a'")
         self.db.execute("UPDATE knowledge_generations SET state='superseded' WHERE generation_id='g1'")
 
-    def test_v2_migration_rejects_orphan_active_generation_without_mutating_schema(self):
+    def test_v2_migration_rejects_orphan_active_source_without_mutating_schema(self):
         db = sqlite3.connect(":memory:")
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(schema_module._SCHEMA_V1 + schema_module._SCHEMA_V2)
@@ -285,11 +285,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                    ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                     "identity-a","active","now","now"))
-        db.execute("""INSERT INTO knowledge_generations
-            (generation_id,source_id,scope_id,content_sha256,manifest_sha256,
-             parser_id,parser_version,chunker_id,chunker_version,state,chunk_count,created_at)
-            VALUES ('g1','source-a','scope-a',?,?,'plain','1','fixed','1','active',0,'now')""",
-            ("a"*64,"b"*64))
+        # The v2 active-generation trigger correctly prevents constructing
+        # an orphan active generation through normal SQL. The active source
+        # without an activation row is already sufficient to exercise the
+        # migration's legacy-state rejection path.
         db.execute("PRAGMA user_version=2")
         with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
             initialize_knowledge_schema(db)

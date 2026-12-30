@@ -31,9 +31,18 @@ class _ReservationJournalTestCipher:
 
         if key_id != "test-aesgcm-v1" or len(ciphertext) < 28:
             raise ValueError("invalid_test_ciphertext")
-        return AESGCM(self._key).decrypt(
-            ciphertext[:12], ciphertext[12:], associated_data
-        )
+        try:
+            return AESGCM(self._key).decrypt(
+                ciphertext[:12], ciphertext[12:], associated_data
+            )
+        except Exception as exc:
+            # Keep the test cipher's public error contract aligned with the
+            # production cipher adapter for authenticated-data mismatches.
+            from cryptography.exceptions import InvalidTag
+
+            if isinstance(exc, InvalidTag):
+                raise ValueError("associated_data_mismatch") from None
+            raise
 
 
 class InferenceJobReservationBindingTests(unittest.TestCase):

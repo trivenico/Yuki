@@ -589,6 +589,10 @@ class WorkerProcessManagerTests(unittest.TestCase):
     def test_prune_retains_worker_when_health_probe_fails(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         original_handle, stop_event = self.manager._handles["research-worker"]
+        # The adapter starts a real daemon thread; stop it even though the
+        # health probe under test deliberately fails.
+        self.addCleanup(original_handle.join, 1.0)
+        self.addCleanup(stop_event.set)
 
         class FailingHealthHandle:
             def is_alive(self):
