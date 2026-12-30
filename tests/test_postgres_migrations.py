@@ -226,7 +226,7 @@ class MigrationExecutionTests(unittest.TestCase):
         cursor = MagicMock()
         cursor.fetchone.return_value = None
         with self.assertRaisesRegex(migrations.MigrationError, "LOGIN"):
-            migrations._validate_executor_role(cursor)
+            migrations._validate_executor_role(cursor, "yuki_schema_owner")
 
     def test_owner_role_must_exist(self) -> None:
         cursor = MagicMock()
@@ -252,8 +252,9 @@ class MigrationExecutionTests(unittest.TestCase):
     def test_safe_owner_role_is_accepted(self) -> None:
         cursor = MagicMock()
         cursor.fetchone.return_value = (False, False, False, False, False, False)
-        migrations._validate_owner_role(cursor, "yuki_schema_owner")
-        cursor.execute.assert_called_once()
+        cursor.fetchall.side_effect = [[], [("yuki_migration_login", False)]]
+        migrations._validate_owner_role(cursor, "yuki_schema_owner", "yuki_migration_login")
+        self.assertEqual(cursor.execute.call_count, 3)
 
     def test_nonempty_schema_without_ledger_is_rejected(self) -> None:
         cursor = MagicMock()
