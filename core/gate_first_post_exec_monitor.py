@@ -112,25 +112,40 @@ class DockerGatePostExecMonitor:
         stderr = b""
         output_truncated = False
         if not timed_out and not cancelled:
-            logs = self.docker_client._run([
-                self.docker_client.docker_binary, "logs", container.container_id,
-            ])
-            if getattr(logs, "returncode", None) != 0:
-                raise ExecutionGateDockerLifecycleError("Docker could not retrieve completed task logs")
-            out = getattr(logs, "stdout", b"")
-            err = getattr(logs, "stderr", b"")
-            if isinstance(out, str):
-                out = out.encode("utf-8", errors="replace")
-            if isinstance(err, str):
-                err = err.encode("utf-8", errors="replace")
-            if not isinstance(out, bytes) or not isinstance(err, bytes):
-                raise ExecutionGateDockerLifecycleError("Docker logs returned unsupported output types")
-            output_truncated = len(out) + len(err) > min(
-                self.output_limit_bytes, profile.policy.max_output_bytes,
-            )
             ceiling = min(self.output_limit_bytes, profile.policy.max_output_bytes)
-            stdout = out[:ceiling]
-            stderr = err[:max(0, ceiling - len(stdout))]
+
+            def stop_reason() -> str | None:
+                if cancellation_check is not None:
+                    try:
+                        if cancellation_check() is True:
+                            return "cancelled"
+                    except Exception:
+                        return "cancelled"
+                if time.monotonic() >= deadline:
+                    return "timeout"
+                return None
+
+            remaining = max(0.1, min(3600.0, deadline - time.monotonic()))
+            try:
+                stdout, stderr, output_truncated, stop = self.docker_client.follow_logs(
+                    container_id=container.container_id,
+                    should_stop=stop_reason,
+                    timeout_seconds=remaining,
+                    output_limit_bytes=ceiling,
+                )
+            except ExecutionGateDockerLifecycleError:
+                raise
+            except Exception as exc:
+                raise ExecutionGateDockerLifecycleError(
+                    "Docker could not follow bounded completed task logs"
+                ) from exc
+            if not isinstance(stdout, bytes) or not isinstance(stderr, bytes) or type(output_truncated) is not bool:
+                raise ExecutionGateDockerLifecycleError("Docker live log follower returned invalid output")
+            if stop not in {None, "cancelled", "timeout", "output_limit"}:
+                raise ExecutionGateDockerLifecycleError("Docker live log follower returned an invalid stop reason")
+            cancelled = stop == "cancelled"
+            timed_out = stop == "timeout"
+            output_truncated = output_truncated or stop == "output_limit"
         return SandboxExecutionResult(
             exit_code=exit_code,
             stdout=stdout,

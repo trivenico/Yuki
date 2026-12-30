@@ -197,8 +197,7 @@ def _effective_linux_memory(
     return total, available
 
 
-def _clamp_cpu_quota(affinity: int, *, paths: dict[str, Path]) -> int:
-    """Return whole CPUs without rounding fractional capacity upward.
+def _clamp_cpu_quota(affinity: int, *, paths: dict[str, Path]) -> int:    """Return whole CPUs without rounding fractional capacity upward.
 
     Kept for compatibility with older capability consumers. New scheduling
     decisions must use millicores so fractional quotas remain representable.
@@ -397,8 +396,7 @@ class DeviceAgentClient:
             or not parsed.netloc
             or not hostname
             or parsed.query
-            or parsed.fragment
-            or any(ord(char) < 0x20 or char.isspace() for char in endpoint)
+            or parsed.fragment            or any(ord(char) < 0x20 or char.isspace() for char in endpoint)
         ):
             raise ValueError("invalid device endpoint")
         if parsed.scheme != "https" and hostname not in {"localhost", "127.0.0.1", "::1"}:
@@ -447,11 +445,14 @@ class DeviceAgentClient:
             if os.name == "nt":
                 import msvcrt
 
-                if os.fstat(descriptor).st_size == 0:
-                    os.write(descriptor, b"0")
-                    os.fsync(descriptor)
+                # Serialize first-use initialization before inspecting or
+                # seeding an empty file; otherwise concurrent clients race.
                 os.lseek(descriptor, 0, os.SEEK_SET)
                 msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+                if os.fstat(descriptor).st_size == 0:
+                    os.lseek(descriptor, 0, os.SEEK_SET)
+                    os.write(descriptor, b"0")
+                    os.fsync(descriptor)
             else:
                 import fcntl
 
