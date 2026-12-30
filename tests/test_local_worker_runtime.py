@@ -100,7 +100,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                     agent_manifest_store=catalog,
                 )
 
-    def test_factory_rejects_activation_handler_that_bypasses_observed_handler(self):
+    def test_factory_requires_shared_health_store_for_prebound_activation_handlers(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             catalog = AgentManifestStore(str(root / "manifests.sqlite3"))
@@ -114,7 +114,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
                 },
             )
             with self.assertRaisesRegex(
-                ValueError, "activation_registry_handler_must_match_runtime_handler",
+                ValueError, "non-empty activation_registry requires its shared provider_health_store",
             ):
                 build_local_worker_runtime(
                     root, FakeProvider(), activation_registry=registry,
