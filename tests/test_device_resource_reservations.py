@@ -144,8 +144,12 @@ class AuthenticatedReservationTests(unittest.TestCase):
 
     def test_reservation_accounts_for_memory_cpu_and_gpu(self):
         self.reserve()
-        self.reserve(task="task-b", key="key-b", memory_bytes=600,
-                     cpu_millicores=1000, gpu_memory_bytes=400)
+        # The service preserves a 5% host safety margin: keep the first two
+        # reservations within 95% of the published RAM/CPU/GPU capacity.
+        self.reserve(task="task-b", key="key-b", memory_bytes=550,
+                     cpu_millicores=900, gpu_memory_bytes=370)
+        # The next request exceeds the remaining safe RAM capacity (950 bytes),
+        # even though the raw heartbeat still reports 1000 bytes.
         with self.assertRaises(CapacityUnavailable):
             self.reserve(task="task-c", key="key-c", memory_bytes=1)
 
