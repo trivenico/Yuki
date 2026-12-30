@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -42,6 +43,7 @@ def _host_preflight(tmp_path):
     }
 
 
+@pytest.mark.skipif(os.name != "posix", reason="gate-first Docker executor requires a POSIX host")
 def test_gate_first_executor_uses_builtin_post_exec_monitor(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
@@ -60,6 +62,7 @@ def test_gate_first_executor_uses_builtin_post_exec_monitor(tmp_path):
     assert isinstance(executor.post_exec_monitor, DockerGatePostExecMonitor)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="gate-first Docker executor requires a POSIX host")
 def test_gate_first_executor_rejects_invalid_lease_before_docker(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
@@ -86,6 +89,7 @@ def test_gate_first_executor_rejects_invalid_lease_before_docker(tmp_path):
 
 
 @pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.skipif(os.name != "posix", reason="gate-first Docker executor requires a POSIX host")
 def test_executor_records_terminal_failure_when_post_exec_monitor_raises(tmp_path, monkeypatch, error_type):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
@@ -258,6 +262,7 @@ def test_post_exec_monitor_stops_and_removes_on_live_output_overflow(tmp_path):
     assert any(argv[-3:] == ["rm", "-f", container.container_id] for argv in calls)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="gate-first Docker executor requires a POSIX host")
 def test_gate_first_execution_requires_host_preflight_before_private_state_or_docker(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
@@ -295,6 +300,7 @@ def test_gate_first_execution_requires_host_preflight_before_private_state_or_do
     assert list(private_root.iterdir()) == []
 
 
+@pytest.mark.skipif(os.name != "posix", reason="gate-first Docker executor requires a POSIX host")
 def test_gate_first_execution_rejects_incomplete_host_preflight(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
@@ -329,6 +335,7 @@ def test_gate_first_execution_rejects_incomplete_host_preflight(tmp_path):
     assert list(private_root.iterdir()) == []
 
 
+@pytest.mark.skipif(os.name != "posix", reason="gate-first Docker executor requires a POSIX host")
 def test_gate_first_execution_rejects_integer_one_as_boolean_preflight_evidence(tmp_path):
     private_root = tmp_path / "private"
     private_root.mkdir(mode=0o700)
