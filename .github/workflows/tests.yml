@@ -25,6 +25,9 @@ jobs:
       fail-fast: false
       # Every test module runs exactly once in one of four deterministic,
       # size-balanced shards to bound per-worker collection and execution memory.
+      # Cap concurrent shards so the full matrix does not exhaust shared CI
+      # runner capacity and starve the independent platform smoke checks.
+      max-parallel: 4
       matrix:
         include:
           - os: ubuntu-latest
