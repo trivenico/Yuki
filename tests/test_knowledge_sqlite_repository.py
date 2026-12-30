@@ -21,9 +21,10 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
 
-    def insert_source(self):
-        self.db.execute("INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
-                        ("scope-a","owner-a","workspace-a","policy-1","active","now","now"))
+    def insert_source(self, *, scope_exists=False):
+        if not scope_exists:
+            self.db.execute("INSERT INTO knowledge_scopes VALUES (?,?,?,?,?,?,?)",
+                            ("scope-a","owner-a","workspace-a","policy-1","active","now","now"))
         self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                         ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                          "identity-a","pending","now","now"))
@@ -263,7 +264,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                 ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                  "identity-a","active","now","now"))
-        self.insert_source()
+        self.insert_source(scope_exists=True)
         self.insert_generation("g1")
         self.db.execute("INSERT INTO knowledge_source_activation VALUES (?,?,?,?)",
                         ("source-a","scope-a","g1","now"))

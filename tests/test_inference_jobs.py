@@ -14,14 +14,26 @@ from core.inference_jobs import InferenceJobService
 
 
 class _ReservationJournalTestCipher:
+    """Real AEAD test cipher; never use a plaintext passthrough as encryption."""
+
+    _key = b"Yuki reservation journal test key!!"[:32]
+
     def encrypt(self, plaintext, *, associated_data):
-        return "test-key", associated_data + b"\\x00" + plaintext
+        import os
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        nonce = os.urandom(12)
+        ciphertext = AESGCM(self._key).encrypt(nonce, plaintext, associated_data)
+        return "test-aesgcm-v1", nonce + ciphertext
 
     def decrypt(self, key_id, ciphertext, *, associated_data):
-        prefix = associated_data + b"\\x00"
-        if key_id != "test-key" or not ciphertext.startswith(prefix):
-            raise ValueError("associated_data_mismatch")
-        return ciphertext[len(prefix):]
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        if key_id != "test-aesgcm-v1" or len(ciphertext) < 28:
+            raise ValueError("invalid_test_ciphertext")
+        return AESGCM(self._key).decrypt(
+            ciphertext[:12], ciphertext[12:], associated_data
+        )
 
 
 class InferenceJobReservationBindingTests(unittest.TestCase):
@@ -118,14 +130,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertEqual(renewed.lease_token, claimed.lease_token)
 
     def test_terminal_completion_journals_release_for_direct_job_binding(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=TestCipher(),
             reservation_service=self.reservations,
@@ -170,14 +175,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertEqual(state, "released")
 
     def test_failed_completion_also_journals_reservation_release(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=TestCipher(),
             reservation_service=self.reservations,
@@ -290,16 +288,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         )
 
     def test_preclaim_reserve_bind_and_renew_require_a_live_worker_claim(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=TestCipher(),
         )
@@ -324,16 +313,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(count, 0)
 
     def test_queued_job_cannot_use_a_fabricated_worker_lease_for_reservation(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=TestCipher(),
         )
@@ -830,16 +810,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertNotEqual(claimed_retry.lease_token, first.lease_token)
 
     def test_encrypted_retry_rebinds_payload_to_new_job_identity(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         first = jobs.claim_next(self.device.token)
         self._expire()
@@ -892,16 +863,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
 
     def test_encrypted_input_and_result_use_cipher_columns_not_legacy_text_columns(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         claimed = jobs.claim_next(self.device.token)
         completed = jobs.complete_job(
@@ -929,16 +891,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertTrue(row[5])
 
     def test_encrypted_result_rejects_ciphertext_from_another_field(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         claimed = jobs.claim_next(self.device.token)
         jobs.complete_job(
@@ -963,16 +916,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
 
     def test_partial_encrypted_input_metadata_fails_closed(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         with closing(sqlite3.connect(self.database)) as db:
             db.execute(
@@ -985,16 +929,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", self.job.job_id)
 
     def test_encrypted_result_rejects_legacy_plaintext_residue(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         claimed = jobs.claim_next(self.device.token)
         jobs.complete_job(
@@ -1015,16 +950,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
 
     def test_encrypted_service_rejects_plaintext_input_after_cipher_metadata_removed(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         with closing(sqlite3.connect(self.database)) as db:
             db.execute(
@@ -1038,16 +964,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.get_job("owner", self.job.job_id)
 
     def test_encrypted_service_rejects_plaintext_result_after_cipher_metadata_removed(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-
+        TestCipher = _ReservationJournalTestCipher
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         claimed = jobs.claim_next(self.device.token)
         jobs.complete_job(
@@ -1173,16 +1090,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
 
     def _reservation_test_cipher(self):
-        class TestCipher:
-            def encrypt(self, plaintext, *, associated_data):
-                return "reservation-test-key", associated_data + b"\\x00" + plaintext
-
-            def decrypt(self, key_id, ciphertext, *, associated_data):
-                prefix = associated_data + b"\\x00"
-                if key_id != "reservation-test-key" or not ciphertext.startswith(prefix):
-                    raise ValueError("associated_data_mismatch")
-                return ciphertext[len(prefix):]
-        return TestCipher()
+        return _ReservationJournalTestCipher
 
 
     def _begin_reservation_operation(self, jobs, owner_id, job_id, **kwargs):
