@@ -122,7 +122,9 @@ class AuthenticatedReservationTests(unittest.TestCase):
                 memory_bytes=1, cpu_millicores=1, idempotency_key="forged",
                 reservation_secret="forged-session-secret-with-enough-entropy",
             )
-        with self.assertRaises(CapacityUnavailable):
+        # The device belongs to another authenticated owner; the pairing
+        # service rejects the ownership mismatch before capacity evaluation.
+        with self.assertRaises(DevicePairingError):
             self.service.reserve(
                 self.other_session.token, self.device.device.device_id, "task",
                 memory_bytes=1, cpu_millicores=1, idempotency_key="cross-owner",
@@ -133,7 +135,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
         other_challenge = self.pairing.create_pairing_challenge(self.other_session.user.user_id)
         other_device = self.pairing.pair_device(other_challenge.code, "Other node")
         self.service.publish_capacity(other_device.token, memory_bytes=10, cpu_millicores=10)
-        with self.assertRaises(CapacityUnavailable):
+        with self.assertRaises(DevicePairingError):
             self.service.reserve(
                 self.session.token, other_device.device.device_id, "task",
                 memory_bytes=1, cpu_millicores=1, idempotency_key="cross",
