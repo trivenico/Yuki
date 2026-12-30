@@ -177,7 +177,6 @@ def build_local_worker_runtime(
         WorkflowRunStore(database_path),
         authorize=authorize,
         learning_service=learning_service,
-        agent_health_store=agent_health_store,
         learning_owner_resolver=lambda _run: owner_actor_id,
         worker_service_actor_ids=(WORKER_SERVICE_ACTOR,),
         approval_session_validator=local_approval_session_is_live,
