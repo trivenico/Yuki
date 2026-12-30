@@ -4,7 +4,6 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import closing
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
@@ -249,9 +248,8 @@ class ConversationAPITests(unittest.TestCase):
     def test_conversation_delete_reports_account_erasure_fence(self):
         conversation = self.app.conversations.create(owner_id=self.user.user_id)
         conversation_id = conversation["conversation_id"]
-        with closing(self.app.conversations.store._connect()) as db:
-            with db:
-                db.execute(
+        with self.app.conversations.store._connect() as db:
+            db.execute(
                     "INSERT INTO owner_work_fences(owner_id, request_id, fenced_at) VALUES (?, ?, ?)",
                     (self.user.user_id, "erasure-request-api", "2026-12-27T00:00:00+00:00"),
                 )
