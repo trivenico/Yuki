@@ -57,8 +57,7 @@ class DenyAllTools:
 
 def create_app():
     config = load_config()
-    workspace = workspace_path(str(config["workspace"]))
-    workspace.mkdir(parents=True, exist_ok=True)
+    workspace = prepare_private_desktop_root(workspace_path(str(config["workspace"])))
     profile_root = prepare_private_desktop_root(desktop_data_root())
 
     # CLI bootstrap, native desktop login and the web surface must resolve the

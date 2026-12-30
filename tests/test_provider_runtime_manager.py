@@ -151,6 +151,7 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
         entered = Event()
         release = Event()
         failures = []
+        observed_provider_ids = []
 
         class BlockingFailureProvider:
             def is_available(self):
@@ -185,6 +186,8 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
                     selected.probe()
                 except Exception as exc:
                     failures.append(exc)
+                finally:
+                    observed_provider_ids.append(selected.probed_provider_id())
 
             thread = Thread(target=probe)
             thread.start()
@@ -196,7 +199,7 @@ class ProviderRuntimeManagerTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
             self.assertEqual(len(failures), 1)
             self.assertIsInstance(failures[0], OSError)
-            self.assertEqual(selected.probed_provider_id(), "openai")
+            self.assertEqual(observed_provider_ids, ["openai"])
             self.assertEqual(manager.current_selection()[0], "ollama")
             manager.close()
 

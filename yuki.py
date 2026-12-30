@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from core.json_file_store import atomic_write_json, file_lock
+from core.portable_paths import ensure_private_directory
 
 from yuki_agent import YukiAgent
 from yuki_learning import record_outcome, suggest_lessons, load_history, clear_history
@@ -104,7 +105,7 @@ _DURABLE_TASK_DB = Path(__file__).with_name('.yuki') / 'durable_tasks.sqlite3'
 
 
 def _get_durable_task_engine():
-    _DURABLE_TASK_DB.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(_DURABLE_TASK_DB.parent)
     return DurableTaskEngine(_DURABLE_TASK_DB)
 
 
@@ -122,7 +123,7 @@ def _build_approved_skill_runtime():
 
 def _get_skill_approval_store():
     from core.approved_skill_wiring import SkillApprovalStore
-    _SKILL_APPROVAL_DB.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(_SKILL_APPROVAL_DB.parent)
     return SkillApprovalStore(_SKILL_APPROVAL_DB)
 
 
