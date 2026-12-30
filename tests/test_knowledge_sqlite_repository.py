@@ -83,7 +83,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.execute("PRAGMA user_version=2")
 
         def deny_v3_trigger(action, arg1, arg2, database, trigger):
-            if action == sqlite3.SQLITE_CREATE_TRIGGER and arg1 == "knowledge_activation_insert_publishes_generation":
+            if action == sqlite3.SQLITE_CREATE_TRIGGER and arg1 == "knowledge_source_active_requires_activation_insert":
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
 

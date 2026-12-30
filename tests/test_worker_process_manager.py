@@ -599,7 +599,9 @@ class WorkerProcessManagerTests(unittest.TestCase):
 
     def test_exited_handles_are_pruned_without_restart(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
-        self.adapter.handles[0].alive = False
+        handle = self.adapter.handles[0]
+        handle.event.set()
+        handle.join(1.0)
         self.assertEqual(self.manager.prune_exited(), ("research-worker",))
         self.assertEqual(len(self.adapter.handles), 1)
         self.assertEqual(self.manager.snapshot(), ())
