@@ -66,6 +66,11 @@ def test_rate_limit_subject_capacity_fails_closed_without_eviction(tmp_path, mon
     with pytest.raises(PairingRateLimited):
         service.create_pairing_challenge("owner-2")
 
-    # Capacity pressure must not evict an existing subject or reset its quota.
+    # Existing subjects retain their own quota even when the table is full.
+    # Consume the remaining nine attempts, then verify the original quota is
+    # still enforced rather than having been reset by capacity handling.
+    for _ in range(9):
+        assert service.create_pairing_challenge("owner-1").code
+
     with pytest.raises(PairingRateLimited):
         service.create_pairing_challenge("owner-1")
