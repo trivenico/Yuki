@@ -19,23 +19,62 @@ concurrency:
 
 jobs:
   test:
-    name: Full suite Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    name: Full suite Python ${{ matrix.python-version }} / ${{ matrix.os }} / shard ${{ matrix.shard }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # Run the full suite on every supported Python minor on Linux and
-      # the primary supported interpreter on the supported Windows target.
-      # Desktop and CLI platform validation is limited to Windows and Linux.
+      # Every test module runs exactly once in one of four deterministic,
+      # size-balanced shards to bound per-worker collection and execution memory.
       matrix:
         include:
           - os: ubuntu-latest
             python-version: "3.10"
+            shard: 0
+          - os: ubuntu-latest
+            python-version: "3.10"
+            shard: 1
+          - os: ubuntu-latest
+            python-version: "3.10"
+            shard: 2
+          - os: ubuntu-latest
+            python-version: "3.10"
+            shard: 3
           - os: ubuntu-latest
             python-version: "3.11"
+            shard: 0
+          - os: ubuntu-latest
+            python-version: "3.11"
+            shard: 1
+          - os: ubuntu-latest
+            python-version: "3.11"
+            shard: 2
+          - os: ubuntu-latest
+            python-version: "3.11"
+            shard: 3
           - os: ubuntu-latest
             python-version: "3.12"
+            shard: 0
+          - os: ubuntu-latest
+            python-version: "3.12"
+            shard: 1
+          - os: ubuntu-latest
+            python-version: "3.12"
+            shard: 2
+          - os: ubuntu-latest
+            python-version: "3.12"
+            shard: 3
           - os: windows-latest
             python-version: "3.11"
+            shard: 0
+          - os: windows-latest
+            python-version: "3.11"
+            shard: 1
+          - os: windows-latest
+            python-version: "3.11"
+            shard: 2
+          - os: windows-latest
+            python-version: "3.11"
+            shard: 3
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
@@ -50,8 +89,10 @@ jobs:
         run: python -m pip check
       - name: Compile Python sources
         run: python -m compileall -q .
-      - name: Run unit tests (stop at first failure for actionable diagnostics)
-        run: python -m pytest -x -q --tb=short
+      - name: Verify deterministic test sharding
+        run: python -m unittest discover -s tests -p test_run_test_shard.py -v
+      - name: Run complete test inventory shard
+        run: python scripts/run_test_shard.py --shard-index ${{ matrix.shard }} --shard-count 4
 
   installed-cli:
     name: Installed CLI Python ${{ matrix.python-version }} / ${{ matrix.os }}
