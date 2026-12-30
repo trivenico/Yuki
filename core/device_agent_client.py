@@ -40,7 +40,7 @@ def _unescape_mountinfo_path(value: str) -> str:
         value.replace("\\040", " ")
         .replace("\\011", "\t")
         .replace("\\012", "\n")
-        .replace("\\134", "\\\\")
+        .replace("\\134", "\\")
     )
 
 

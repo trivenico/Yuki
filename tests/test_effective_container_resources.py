@@ -355,11 +355,12 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             mountinfo = root / "mountinfo"
 
             def escape_mountinfo_path(value):
+                slash = chr(92)
                 return (
-                    value.replace("\\\\", "\\\\134")
-                    .replace(" ", "\\\\040")
-                    .replace("\t", "\\\\011")
-                    .replace("\n", "\\\\012")
+                    value.replace(slash, slash + "134")
+                    .replace(" ", slash + "040")
+                    .replace("\t", slash + "011")
+                    .replace("\n", slash + "012")
                 )
 
             escaped_root = escape_mountinfo_path("/tenant\tspace")
