@@ -221,6 +221,7 @@ class DurableSkillWorkerTests(unittest.TestCase):
 
     def test_worker_reports_committed_success_if_followup_response_fails(self):
         task = self.submit("read_demo", "commit-then-error", key="commit-response-error")
+        self.approvals.approve("read_demo", "commit-then-error")
         original_complete = self.engine.complete
 
         def commit_then_raise(task_id, worker_id, result=None):
