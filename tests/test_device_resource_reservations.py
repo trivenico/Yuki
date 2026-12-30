@@ -917,12 +917,15 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertEqual(status, "released")
         with closing(sqlite3.connect(self.pairing.database_path)) as jobs_db, jobs_db:
             jobs_db.execute("BEGIN IMMEDIATE")
-            with self.assertRaises(StaleReservation):
-                self.service.release_active_reservation(
-                    self.session.user.user_id, self.device.device.device_id,
-                    "release-commit", reservation.reservation_id,
-                    reservation.fencing_token, lambda _row: self.fail("released lease reused"),
-                )
+            replayed = []
+            replay = self.service.release_active_reservation(
+                self.session.user.user_id, self.device.device.device_id,
+                "release-commit", reservation.reservation_id,
+                reservation.fencing_token,
+                lambda row: replayed.append(row["status"]) or "job-transition-already-committed",
+            )
+        self.assertEqual(replay, "job-transition-already-committed")
+        self.assertEqual(replayed, ["released"])
 
     def test_fenced_renewal_rejects_expired_lease_without_running_callback(self):
         reservation = self.reserve(task="renew-expired", key="renew-expired")
