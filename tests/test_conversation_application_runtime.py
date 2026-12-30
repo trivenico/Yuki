@@ -129,28 +129,31 @@ class ConversationApplicationRuntimeTests(unittest.TestCase):
         self.assertIsInstance(raised.exception.__cause__, ResourceShutdownError)
 
     def test_failed_store_shutdown_remains_retryable(self):
-        class FailingStore:
-            def __init__(self):
-                self.close_calls = 0
+        with tempfile.TemporaryDirectory() as directory:
+            store = ConversationStore(Path(directory) / "retry.sqlite3")
+            close_calls = 0
 
-            def close(self):
-                self.close_calls += 1
-                if self.close_calls == 1:
+            def fail_once():
+                nonlocal close_calls
+                close_calls += 1
+                if close_calls == 1:
                     raise OSError("temporary store shutdown failure")
 
-        store = FailingStore()
-        runtime = build_conversation_application_runtime(
-            {}, agent_loop=_agent_loop(), owner_id="local-owner",
-            store_factory=lambda config: store,
-        )
-        with self.assertRaises(ResourceShutdownError):
-            runtime.close()
-        self.assertFalse(runtime.closed)
+            # Preserve the real store type contract while injecting a transient
+            # shutdown fault at the resource lifecycle boundary.
+            store.close = fail_once
+            runtime = build_conversation_application_runtime(
+                {}, agent_loop=_agent_loop(), owner_id="local-owner",
+                store_factory=lambda config: store,
+            )
+            with self.assertRaises(ResourceShutdownError):
+                runtime.close()
+            self.assertFalse(runtime.closed)
 
-        runtime.close()
-        self.assertTrue(runtime.closed)
-        runtime.close()
-        self.assertEqual(store.close_calls, 2)
+            runtime.close()
+            self.assertTrue(runtime.closed)
+            runtime.close()
+            self.assertEqual(close_calls, 2)
 
 
 if __name__ == "__main__":
