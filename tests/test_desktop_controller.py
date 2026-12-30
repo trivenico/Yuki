@@ -12,6 +12,7 @@ from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
 from core.auth import BuiltInAuthService
 from ui.desktop.auth import DesktopSessionManager
+from ui.desktop.backup import BackupError
 from ui.desktop.bootstrap import AuthenticatedDesktopIdentity
 from ui.desktop.controller import DesktopCompanionController
 
