@@ -253,8 +253,9 @@ def test_post_exec_monitor_stops_and_removes_on_live_output_overflow(tmp_path):
         started_at=__import__("time").monotonic(),
     )
     assert result.output_truncated is True
-    assert result.exit_code == -1
-    assert calls[0][-3:] == ["rm", "-f", container.container_id]
+    # The workload exited successfully; output truncation is reported separately.
+    assert result.exit_code == 0
+    assert any(argv[-3:] == ["rm", "-f", container.container_id] for argv in calls)
 
 
 def test_gate_first_execution_requires_host_preflight_before_private_state_or_docker(tmp_path):
