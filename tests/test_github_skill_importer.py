@@ -142,8 +142,8 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
 
     def test_cli_pinned_github_update_replaces_source_and_returns_to_quarantine(self):
         updated_raw = (
-            b"---\\nname: research-helper\\ndescription: Updated research helper\\n"
-            b"license: MIT\\n---\\nUse the revised research workflow.\\n"
+            b"---\nname: research-helper\ndescription: Updated research helper\n"
+            b"license: MIT\n---\nUse the revised research workflow.\n"
         )
         with tempfile.TemporaryDirectory(prefix="yuki-cli-skill-update-test-") as temporary:
             root = Path(temporary)
