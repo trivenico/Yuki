@@ -22,6 +22,9 @@ def fixture(packet_count: int = 256, packet_size: int = 512) -> bytes:
         raise ValueError("packet_count is outside supported bounds")
     if not 1 <= packet_size <= reader._MAX_PACKET_BYTES:
         raise ValueError("packet_size is outside supported bounds")
+    capture_bytes = 24 + packet_count * (16 + packet_size)
+    if capture_bytes > reader._MAX_FILE_BYTES:
+        raise ValueError("combined capture exceeds the parser file-size limit")
     header = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, packet_size, 1)
     packet = bytes((index % 251 for index in range(packet_size)))
     records = b"".join(
