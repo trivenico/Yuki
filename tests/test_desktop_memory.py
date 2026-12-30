@@ -279,23 +279,26 @@ class DesktopMemoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "profile"
             keyring = FakeKeyring()
+            # Keep every factory call on the same profile root. Otherwise the
+            # second call silently targets the user's real desktop directory,
+            # where no ciphertext exists, and tests first-run key creation.
             with patch("ui.desktop.memory.desktop_data_root", return_value=root):
                 memory = create_desktop_memory(keyring, actor_id="alice")
                 memory.enable()
                 memory.remember("preserve encrypted account history")
-            profile_id = load_or_create_profile_id(root)
-            account = account_memory_keyring_account(profile_id, "alice")
-            path = root / account_memory_filename(profile_id, "alice")
-            original = path.read_bytes()
-            keyring.values.pop(("yuki-companion-memory", account))
-            keyring.set_password(
-                "yuki-companion-memory", "default",
-                "bGVnYWN5LXNoYXJlZC1rZXktcGxhY2Vob2xkZXI=",
-            )
-            with self.assertRaisesRegex(RuntimeError, "Could not safely access"):
-                create_desktop_memory(keyring, actor_id="alice")
-            self.assertEqual(path.read_bytes(), original)
-            self.assertNotIn(("yuki-companion-memory", account), keyring.values)
+                profile_id = load_or_create_profile_id(root)
+                account = account_memory_keyring_account(profile_id, "alice")
+                path = root / account_memory_filename(profile_id, "alice")
+                original = path.read_bytes()
+                keyring.values.pop(("yuki-companion-memory", account))
+                keyring.set_password(
+                    "yuki-companion-memory", "default",
+                    "bGVnYWN5LXNoYXJlZC1rZXktcGxhY2Vob2xkZXI=",
+                )
+                with self.assertRaisesRegex(RuntimeError, "Could not safely access"):
+                    create_desktop_memory(keyring, actor_id="alice")
+                self.assertEqual(path.read_bytes(), original)
+                self.assertNotIn(("yuki-companion-memory", account), keyring.values)
 
     def test_desktop_memory_uses_shared_owner_erasure_fence(self):
         with tempfile.TemporaryDirectory() as directory:
