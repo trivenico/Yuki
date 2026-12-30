@@ -345,5 +345,32 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         self.assertEqual(paths["memory"], mount.resolve() / "container123")
 
 
+    def test_mountinfo_decodes_tab_newline_and_literal_backslash_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mount = root / "cgroup\nmount\\literal"
+            mount.mkdir()
+            membership = root / "cgroup"
+            membership.write_text("0::/tenant\tspace/service\n")
+            mountinfo = root / "mountinfo"
+
+            def escape_mountinfo_path(value):
+                return (
+                    value.replace("\\\\", "\\\\134")
+                    .replace(" ", "\\\\040")
+                    .replace("\t", "\\\\011")
+                    .replace("\n", "\\\\012")
+                )
+
+            escaped_root = escape_mountinfo_path("/tenant\tspace")
+            escaped_mount = escape_mountinfo_path(str(mount))
+            mountinfo.write_text(
+                f"36 25 0:32 {escaped_root} {escaped_mount} rw - cgroup2 cgroup rw\n"
+            )
+            paths = _linux_cgroup_paths(
+                proc_cgroup=membership, cgroup_root=root / "unified", mountinfo=mountinfo
+            )
+        self.assertEqual(paths["v2"], mount.resolve() / "service")
+
 if __name__ == "__main__":
     unittest.main()
