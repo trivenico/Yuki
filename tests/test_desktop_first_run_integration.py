@@ -51,7 +51,7 @@ class DesktopFirstRunIntegrationTests(unittest.TestCase):
 
             self.assertEqual(code, 0, output)
             self.assertTrue((profile / "auth.sqlite3").is_file())
-            self.assertIn("Launch Yuki Desktop", output[-1])
+            self.assertIn("Sign in with this account in Yuki Desktop", output[-1])
             self.assertNotIn("auth login", output[-1])
 
             auth = BuiltInAuthService(str(profile / "auth.sqlite3"))
