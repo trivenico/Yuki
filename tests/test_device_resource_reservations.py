@@ -494,7 +494,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
         first = self.reserve()
         with self.assertRaises(ReservationConflict):
             self.reserve(task="different-task")
-        with self.assertRaises(CapacityUnavailable):
+        with self.assertRaises(DevicePairingError):
             self.service.reserve(
                 self.other_session.token, self.device.device.device_id, "task-a",
                 memory_bytes=400, cpu_millicores=500, gpu_memory_bytes=100,
