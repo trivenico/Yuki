@@ -331,11 +331,15 @@ class DesktopLaunchCleanupTests(unittest.TestCase):
             def setText(self, value):
                 raise AssertionError("successful revocation must not report a warning")
 
+        retired_sessions = []
+        session = Session()
         failed = _retire_speech_session(
-            Session(), playback_active=True, status_label=Status(),
+            session, playback_active=True, status_label=Status(),
+            retired_sessions=retired_sessions,
         )
         self.assertFalse(failed)
         self.assertEqual(events, ["disable"])
+        self.assertEqual(retired_sessions, [session])
 
     def test_speech_session_closes_immediately_when_playback_is_idle(self):
         from ui.desktop.launch import _retire_speech_session
@@ -352,11 +356,14 @@ class DesktopLaunchCleanupTests(unittest.TestCase):
             def setText(self, value):
                 raise AssertionError("successful cleanup must not report a warning")
 
+        retired_sessions = []
         failed = _retire_speech_session(
             Session(), playback_active=False, status_label=Status(),
+            retired_sessions=retired_sessions,
         )
         self.assertFalse(failed)
         self.assertEqual(events, ["disable", "close"])
+        self.assertEqual(retired_sessions, [])
 
     def test_retired_speech_backend_close_failure_is_reported(self):
         from ui.desktop.launch import _close_retired_speech_session
@@ -395,11 +402,15 @@ class DesktopLaunchCleanupTests(unittest.TestCase):
                 self.value = value
 
         status = Status()
+        retired_sessions = []
+        session = Session()
         failed = _retire_speech_session(
-            Session(), playback_active=True, status_label=status,
+            session, playback_active=True, status_label=status,
+            retired_sessions=retired_sessions,
         )
         self.assertTrue(failed)
         self.assertEqual(events, ["disable"])
+        self.assertEqual(retired_sessions, [session])
         self.assertEqual(
             status.value, "Warning: spoken-reply interruption failed (PermissionError).",
         )
