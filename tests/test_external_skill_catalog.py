@@ -171,6 +171,23 @@ class ExternalSkillCatalogTests(unittest.TestCase):
 
 
 
+    def test_catalog_rejects_windows_reparse_point_record(self):
+        from types import SimpleNamespace
+        import os
+
+        self.stage()
+        record = next((self.catalog.directory).glob("*.json"))
+        actual = os.lstat(record)
+        reparse = SimpleNamespace(
+            st_mode=actual.st_mode,
+            st_dev=actual.st_dev,
+            st_ino=actual.st_ino,
+            st_file_attributes=0x400,
+        )
+        with patch("core.external_skill_catalog.os.lstat", return_value=reparse):
+            with self.assertRaisesRegex(ValueError, "invalid"):
+                self.catalog.get("google.test-research")
+
     def test_catalog_rejects_symlinked_record(self):
         import os
         if not hasattr(os, "symlink"):
