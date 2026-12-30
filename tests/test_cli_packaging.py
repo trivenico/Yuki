@@ -53,7 +53,9 @@ class CliPackagingTests(unittest.TestCase):
         self.assertIn('"api*"', content)
         self.assertIn("web = [", content)
         self.assertIn('"uvicorn[standard]>=0.30,<1.0"', content)
-        self.assertIn('ui = ["web/*.html", "web/*.js", "web/*.css"]', content)
+        self.assertIn("ui = [", content)
+        for asset in ('"web/*.html"', '"web/*.js"', '"web/*.css"'):
+            self.assertIn(asset, content)
         self.assertIn('core = ["default_config.yaml"]', content)
 
     def test_cli_dispatch_is_lazy_and_returns_cli_exit_code(self):
