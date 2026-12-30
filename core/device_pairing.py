@@ -358,7 +358,7 @@ class DevicePairingService:
         if not isinstance(db, sqlite3.Connection) or not db.in_transaction:
             raise ValueError("active_pairing_database_transaction_required")
         databases = db.execute("PRAGMA database_list").fetchall()
-        main_path = next((row["file"] for row in databases if row["name"] == "main"), "")
+        main_path = next((row[2] for row in databases if row[1] == "main"), "")
         if not main_path or Path(main_path).resolve() != Path(self.database_path).resolve():
             raise ValueError("pairing_database_transaction_required")
         owner_id = self._owner(owner_id)

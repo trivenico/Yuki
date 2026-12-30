@@ -117,7 +117,7 @@ class ConversationErasureFenceTests(unittest.TestCase):
             owner_id=self.owner, conversation_id=conversation["conversation_id"],
             request_id="generation-1", status="completed",
         ))
-        with sqlite3.connect(store.database_path) as db:
+        with closing(sqlite3.connect(store.database_path)) as db:
             status = db.execute(
                 "SELECT status FROM conversation_generation_runs WHERE owner_id=? AND request_id=?",
                 (self.owner, "generation-1"),
