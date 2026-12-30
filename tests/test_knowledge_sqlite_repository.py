@@ -290,6 +290,9 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         # without an activation row is already sufficient to exercise the
         # migration's legacy-state rejection path.
         db.execute("PRAGMA user_version=2")
+        # Initialization requires an idle connection; commit the deliberately
+        # legacy v2 state before asking the migrator to validate it.
+        db.commit()
         with self.assertRaisesRegex(KnowledgeSchemaError, "activation_state_inconsistent"):
             initialize_knowledge_schema(db)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)

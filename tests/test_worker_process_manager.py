@@ -549,8 +549,6 @@ class WorkerProcessManagerTests(unittest.TestCase):
 
             def is_alive(self):
                 self.probes += 1
-                if self.probes == 1:
-                    return True
                 raise OSError("temporary process query failure")
 
             def join(self, timeout):
