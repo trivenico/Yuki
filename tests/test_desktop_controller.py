@@ -220,12 +220,15 @@ class ControllerTests(unittest.TestCase):
         restored = Path(self.temp.name) / "restored-profile"
         with patch("ui.desktop.controller.desktop_data_root", return_value=profile):
             created = self.controller.create_backup(backup, "a secure backup passphrase")
-            self.assertEqual(created["file_count"], 1)
+            # The stable profile identity is created during backup and is
+            # included alongside settings so restored account namespaces remain stable.
+            self.assertEqual(created["file_count"], 2)
             result = self.controller.restore_backup(
                 backup, restored, "a secure backup passphrase"
             )
-        self.assertEqual(result["file_count"], 1)
+        self.assertEqual(result["file_count"], 2)
         self.assertEqual((restored / ".yuki" / "settings.json").read_text(), '{"theme":"dark"}')
+        self.assertTrue((restored / ".yuki" / "profile_identity.json").is_file())
         self.assertTrue((profile / "settings.json").exists())
 
     def test_restore_refuses_active_profile_and_parent_directory(self):
