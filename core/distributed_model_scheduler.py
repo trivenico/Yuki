@@ -188,12 +188,12 @@ class DistributedModelScheduler:
                 rejected.append({"device_id": device_id, "reason": reason})
                 continue
 
-            # Best-fit minimizes RAM/GPU headroom; CPU capacity and stable ID
-            # provide deterministic tie-breaks.
+            # Best-fit minimizes RAM, GPU, and CPU headroom so a small
+            # workload does not consume a larger device when a tighter fit exists.
             candidates.append((
                 (ram - requirements.memory_bytes,
                  gpu_memory - requirements.gpu_memory_bytes,
-                 -cpu, device_id),
+                 cpu - required_cpu, device_id),
                 device_id,
             ))
 
