@@ -63,10 +63,16 @@ class AuthenticatedIncomeOpportunityAPI:
                     raw_query = scope.get("query_string", b"")
                     if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
                         return await self._respond(send, 400, {"error": "invalid_query"})
-                    query = parse_qs(
-                        raw_query.decode("ascii"),
-                        keep_blank_values=True, strict_parsing=True,
-                    )
+                    try:
+                        query = parse_qs(
+                            raw_query.decode("ascii"),
+                            keep_blank_values=True, strict_parsing=True,
+                            max_num_fields=16,
+                        )
+                    except ValueError:
+                        # Malformed or excessively fragmented query strings are
+                        # client input errors, not generic request-body failures.
+                        return await self._respond(send, 400, {"error": "invalid_query"})
                     if set(query) - {"status", "platform_id", "limit"} or any(
                         len(values) != 1 for values in query.values()
                     ):
