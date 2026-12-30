@@ -60,6 +60,18 @@ class MainEntrypointTests(unittest.TestCase):
             self.assertEqual(main.main(["web"]), 0)
         web_main.assert_called_once_with()
 
+    def test_database_migration_dispatch_is_lazy_and_forwards_flags(self) -> None:
+        migration_main = Mock(return_value=3)
+        migrations = _module("core.postgres_migrations", main=migration_main)
+        core = _module("core")
+        core.__path__ = []
+        with patch.dict(sys.modules, {
+            "core": core,
+            "core.postgres_migrations": migrations,
+        }):
+            self.assertEqual(main.main(["db-migrate", "--plan"]), 3)
+        migration_main.assert_called_once_with(["--plan"])
+
     def test_other_arguments_are_delegated_to_cli(self) -> None:
         run_cli = Mock(return_value=4)
         cli = _module("yuki_cli", run_cli=run_cli)

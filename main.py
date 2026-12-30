@@ -48,6 +48,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = run_web()
         return int(result or 0)
 
+    if arguments and arguments[0] == "db-migrate":
+        from core.postgres_migrations import main as run_database_migrations
+
+        return int(run_database_migrations(arguments[1:]) or 0)
+
     if arguments:
         from yuki_cli import run_cli
 
