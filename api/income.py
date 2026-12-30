@@ -64,8 +64,11 @@ class AuthenticatedIncomeOpportunityAPI:
                     if not isinstance(raw_query, bytes) or len(raw_query) > _MAX_QUERY:
                         return await self._respond(send, 400, {"error": "invalid_query"})
                     try:
-                        query = parse_qs(
-                            raw_query.decode("ascii"),
+                        # Python 3.10 treats an empty query as a malformed
+                        # field under strict_parsing; an absent query is valid.
+                        query_text = raw_query.decode("ascii")
+                        query = {} if not query_text else parse_qs(
+                            query_text,
                             keep_blank_values=True, strict_parsing=True,
                             max_num_fields=16,
                         )
