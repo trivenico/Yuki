@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from api.conversations import YukiConversationAPI
+from api.proactive_preferences import AuthenticatedProactivePreferencesAPI
 from core.auth import BuiltInAuthService
 from core.agent_execution_loop import AgentExecutionLoop
 from core.conversation_service import ConversationService
@@ -518,7 +519,7 @@ class ConversationAPITests(unittest.TestCase):
 
     def test_proactive_preferences_are_authenticated_owner_scoped_and_default_off(self):
         store = ProactiveNotificationPreferences(Path(self.tempdir.name) / "proactive.sqlite3")
-        self.app.proactive_preferences_for_user = lambda user: store
+        self.app = AuthenticatedProactivePreferencesAPI(self.app, self.auth, store)
         status, data, _ = self.request("GET", "/v1/proactive/preferences")
         self.assertEqual(status, 401)
 
@@ -530,7 +531,7 @@ class ConversationAPITests(unittest.TestCase):
 
         status, data, _ = self.request(
             "PUT", "/v1/proactive/preferences",
-            {"notifications_enabled": True}, self.issued.token,
+            {"notifications_enabled": True, "confirm": True}, self.issued.token,
         )
         self.assertEqual(status, 200)
         self.assertTrue(data["notifications_enabled"])
@@ -545,7 +546,7 @@ class ConversationAPITests(unittest.TestCase):
 
     def test_proactive_preferences_reject_client_supplied_owner_identity(self):
         store = ProactiveNotificationPreferences(Path(self.tempdir.name) / "proactive.sqlite3")
-        self.app.proactive_preferences_for_user = lambda user: store
+        self.app = AuthenticatedProactivePreferencesAPI(self.app, self.auth, store)
         status, data, _ = self.request(
             "PUT", "/v1/proactive/preferences",
             {"owner_id": "another-user", "notifications_enabled": True},
