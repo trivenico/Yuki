@@ -287,7 +287,7 @@ class AuthenticatedInferenceAPI:
             if match and method == "GET" and not match.group(2):
                 job = await asyncio.to_thread(self.jobs.get_job, user.user_id, match.group(1))
                 return await self._respond(send, 200 if job else 404,
-                                           {"job": job.public_dict()} if job else {"error": "not_found"})
+                                           {"job": self._owner_job(job)} if job else {"error": "not_found"})
             if match and method == "POST" and match.group(2) == "/cancel":
                 cancelled = await asyncio.to_thread(
                     self.jobs.cancel_job, user.user_id, match.group(1)
@@ -350,6 +350,13 @@ class AuthenticatedInferenceAPI:
     @staticmethod
     def _bearer(scope):
         return bearer_token_from_scope(scope)
+
+    @staticmethod
+    def _owner_job(job):
+        """Expose a completed result only on the authenticated owner's detail route."""
+        value = job.public_dict()
+        value["result_text"] = job.result_text
+        return value
 
     @staticmethod
     def _job_summary(job):
