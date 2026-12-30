@@ -125,6 +125,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
             agent_id="research",
             version="1.0.0",
             expected_digest=self.digest,
+            expected_active_version=None,
         )
         self.runtime = TaskRuntime(
             WorkflowRunStore(str(root / "tasks.sqlite")),

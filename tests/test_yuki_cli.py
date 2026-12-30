@@ -96,7 +96,7 @@ class YukiCliTests(unittest.TestCase):
             spec_file.write_text(json.dumps(document), encoding="utf-8")
             output = []
             code = run_cli(["agents", "spec", "validate", str(spec_file)], output_fn=output.append)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 0, output)
         report = json.loads(output[0])
         self.assertEqual(report["execution_order"], ["research", "report"])
         self.assertFalse(report["authorization_granted"])

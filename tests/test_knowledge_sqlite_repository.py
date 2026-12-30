@@ -28,6 +28,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         self.db.execute("INSERT INTO knowledge_sources VALUES (?,?,?,?,?,?,?,?,?)",
                         ("source-a","scope-a","owner-a","workspace-a","docs/a.md",
                          "identity-a","pending","now","now"))
+        self.db.commit()
 
     def insert_generation(self, gid, state="staging"):
         self.db.execute("""INSERT INTO knowledge_generations

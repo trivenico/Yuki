@@ -1090,7 +1090,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
 
     def _reservation_test_cipher(self):
-        return _ReservationJournalTestCipher
+        return _ReservationJournalTestCipher()
 
 
     def _begin_reservation_operation(self, jobs, owner_id, job_id, **kwargs):
