@@ -485,6 +485,10 @@ class WorkerProcessManagerTests(unittest.TestCase):
         finally:
             allow_probe.set()
             prune.join(1.0)
+            # The fake health handle reports exit but does not stop the real
+            # worker thread created by FakeProcessAdapter.
+            stop_event.set()
+            original_handle.join(1.0)
         self.assertTrue(prune_done.is_set())
         self.assertFalse(prune.is_alive())
 

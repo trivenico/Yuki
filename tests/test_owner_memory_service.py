@@ -303,11 +303,11 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         service.set_enabled(self.owner, True)
         service.remember(self.owner, "before erasure")
         fence.create_tombstone(owner_id=self.owner.user_id, request_id="erase-request")
-        with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks read"):
+        with self.assertRaisesRegex(OwnerErasureTombstoned, "owner_erasure_tombstone_blocks_read"):
             service.list(self.owner)
         with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks write"):
             service.remember(self.owner, "after erasure")
-        with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks read"):
+        with self.assertRaisesRegex(OwnerErasureTombstoned, "owner_erasure_tombstone_blocks_read"):
             service.context_for_owner(self.owner.user_id).context_entries(query="before")
 
     def test_memory_cleanup_remains_available_after_shared_erasure_tombstone(self):

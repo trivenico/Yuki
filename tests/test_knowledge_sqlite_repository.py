@@ -93,7 +93,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(lambda *_args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertIsNone(db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='knowledge_activation_insert_publishes_generation'"
+            "SELECT 1 FROM sqlite_master WHERE name='knowledge_source_active_requires_activation_insert'"
         ).fetchone())
         self.assertEqual(initialize_knowledge_schema(db), 4)
         db.close()

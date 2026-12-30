@@ -616,10 +616,6 @@ class InferenceJobService:
    row=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
    if row is None: raise LookupError("reservation_operation_not_found")
    current=self._reservation_operation_from_row(row)
-   if current.reservation_id is not None and reservation_id is not None and current.reservation_id!=reservation_id:
-    raise ValueError("reservation_operation_provider_outcome_conflict")
-   if current.fencing_token is not None and fencing_token is not None and current.fencing_token!=fencing_token:
-    raise ValueError("reservation_operation_provider_outcome_conflict")
    if current.reservation_id is None and current.fencing_token is not None:
     raise RuntimeError("reservation_operation_provider_outcome_inconsistent")
    # A reserve/bind/renew operation may be acknowledged after the job claim
@@ -646,6 +642,14 @@ class InferenceJobService:
       and current.error_code==(error_code if error_code is not None else current.error_code))
     if same: return current
     raise ValueError("reservation_operation_terminal_conflict")
+   if current.reservation_id is not None and reservation_id is not None and current.reservation_id!=reservation_id:
+    if current.state==state:
+     raise ValueError("reservation_operation_terminal_conflict")
+    raise ValueError("reservation_operation_provider_outcome_conflict")
+   if current.fencing_token is not None and fencing_token is not None and current.fencing_token!=fencing_token:
+    if current.state==state:
+     raise ValueError("reservation_operation_terminal_conflict")
+    raise ValueError("reservation_operation_provider_outcome_conflict")
    if current.state!=expected_state:
     raise ValueError("reservation_operation_state_conflict")
    if state=="abandoned" and (
