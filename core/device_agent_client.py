@@ -197,7 +197,8 @@ def _effective_linux_memory(
     return total, available
 
 
-def _clamp_cpu_quota(affinity: int, *, paths: dict[str, Path]) -> int:    """Return whole CPUs without rounding fractional capacity upward.
+def _clamp_cpu_quota(affinity: int, *, paths: dict[str, Path]) -> int:
+    """Return whole CPUs without rounding fractional capacity upward.
 
     Kept for compatibility with older capability consumers. New scheduling
     decisions must use millicores so fractional quotas remain representable.
@@ -396,7 +397,8 @@ class DeviceAgentClient:
             or not parsed.netloc
             or not hostname
             or parsed.query
-            or parsed.fragment            or any(ord(char) < 0x20 or char.isspace() for char in endpoint)
+            or parsed.fragment
+            or any(ord(char) < 0x20 or char.isspace() for char in endpoint)
         ):
             raise ValueError("invalid device endpoint")
         if parsed.scheme != "https" and hostname not in {"localhost", "127.0.0.1", "::1"}:
