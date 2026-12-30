@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import sys
 from typing import Iterable, Sequence
 
 
@@ -70,6 +71,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     for path in selected:
         print(f"  {path.relative_to(root).as_posix()}")
+
+    # Running this file by path sets sys.path[0] to scripts/, not the
+    # repository root. Make package imports match `python -m pytest`.
+    sys.path.insert(0, str(root))
 
     import pytest
 
