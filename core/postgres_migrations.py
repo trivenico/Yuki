@@ -280,7 +280,7 @@ def migrate(connection: Any, *, apply: bool = False, owner_role: str | None = No
                     # schema. Omitting pg_catalog lets PostgreSQL search built-ins
                     # ahead of user schemas; pg_temp stays explicitly last so
                     # temporary objects cannot shadow application relations.
-                    tx.execute("SET LOCAL search_path = public, pg_temp")
+                    tx.execute("SET LOCAL search_path = pg_catalog, public, pg_temp")
                     tx.execute(item.sql)
                     tx.execute(
                         f"INSERT INTO {LEDGER_TABLE}(version, name, checksum) VALUES (%s, %s, %s)",
