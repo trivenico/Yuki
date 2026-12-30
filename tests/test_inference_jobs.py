@@ -1483,7 +1483,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_reservation_id"):
             jobs.record_reservation_operation_outcome(
                 "owner", operation.operation_id,
-                lease_token=self._reservation_claims[id(jobs)].lease_token,
+                lease_token="a" * 43,
                 reservation_id="not-a-ledger-reservation-id", fencing_token=1,
             )
         with self.assertRaisesRegex(ValueError, "invalid_reservation_id"):
