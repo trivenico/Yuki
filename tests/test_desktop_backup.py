@@ -401,9 +401,12 @@ class DesktopBackupTests(unittest.TestCase):
             self.assertFalse(bob_destination.exists())
 
             alice_destination = root / "restored-for-alice"
+            # Restore into a fresh destination keyring. Reusing the source
+            # keyring correctly makes import idempotent and reports no new key.
+            alice_restore_keyring = Keyring()
             result = restore_encrypted_backup(
                 backup, alice_destination, "a sufficiently long passphrase",
-                keyring_module=alice_keyring, import_memory_key=True,
+                keyring_module=alice_restore_keyring, import_memory_key=True,
                 memory_actor_id="alice",
             )
             self.assertTrue(result["memory_key_imported"])
@@ -413,7 +416,7 @@ class DesktopBackupTests(unittest.TestCase):
                 / account_memory_filename(restored_id, "alice")
             )
             restored_alice = EncryptedMemoryStore(
-                restored_path, keyring_module=alice_keyring,
+                restored_path, keyring_module=alice_restore_keyring,
                 keyring_account=account_memory_keyring_account(restored_id, "alice"),
             )
             self.assertEqual(
