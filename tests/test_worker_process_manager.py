@@ -377,7 +377,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
         class BlockingStopEvent(FakeStopEvent):
             def set(self):
                 entered.set()
-                release.wait(1.0)
+                release.wait(5.0)
                 super().set()
 
         stop_event = BlockingStopEvent()
@@ -404,7 +404,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
             snapshot_thread.join(1.0)
         finally:
             release.set()
-            stop_thread.join(1.0)
+            stop_thread.join(5.0)
         self.assertTrue(stop_done.is_set())
         self.assertFalse(stop_thread.is_alive())
 

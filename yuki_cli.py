@@ -766,7 +766,6 @@ def run_cli(
             output_fn("Set YUKI_DEVICE_ENDPOINT and YUKI_DEVICE_TOKEN before starting the paired device client.")
             return 2
         try:
-            from pathlib import Path
             client = DeviceAgentClient(
                 endpoint, token,
                 sequence_path=sequence_file or (Path.home() / ".yuki" / "device-sequence"),
