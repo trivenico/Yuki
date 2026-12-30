@@ -325,11 +325,15 @@ class DeviceAgentServiceTests(unittest.TestCase):
         current = jobs.get_job("owner-a", job.job_id)
         self.assertEqual(current.status, "running")
         self.assertEqual(current.lease_token, None)
-        completed = jobs.complete_job(
-            self.credential.token, job.job_id,
-            lease_token=claim.lease_token, result_text="still authorized",
-        )
-        self.assertEqual(completed.status, "succeeded")
+        # The cross-database reservation callback failed, so the durable
+        # revocation intent must remain pending and fence device traffic until
+        # reconciliation. The old worker lease must not complete during that
+        # uncertain interval, even though the paired-device row rolled back.
+        with self.assertRaisesRegex(PermissionError, "device_revocation_pending"):
+            jobs.complete_job(
+                self.credential.token, job.job_id,
+                lease_token=claim.lease_token, result_text="still authorized",
+            )
 
 
     def test_revocation_preserves_unresolved_reservation_intent_for_reconciliation(self):
