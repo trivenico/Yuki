@@ -146,6 +146,10 @@ class DockerGatePostExecMonitor:
             cancelled = stop == "cancelled"
             timed_out = stop == "timeout"
             output_truncated = output_truncated or stop == "output_limit"
+            if stop is not None:
+                # The workload has already exited, but stop conditions still
+                # require explicit daemon-side cleanup and absence verification.
+                self.docker_client.remove_container(container_id=container.container_id)
         return SandboxExecutionResult(
             exit_code=exit_code,
             stdout=stdout,

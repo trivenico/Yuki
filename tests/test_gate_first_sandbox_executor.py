@@ -193,6 +193,11 @@ def test_post_exec_monitor_cancels_and_removes_container(tmp_path):
     calls = []
     def runner(argv, **kwargs):
         calls.append(argv)
+        if "inspect" in argv:
+            return SimpleNamespace(
+                returncode=1, stdout=b"",
+                stderr=("Error: No such container: " + "c" * 64).encode(),
+            )
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     client = _docker_client(tmp_path, runner)
@@ -212,13 +217,25 @@ def test_post_exec_monitor_cancels_and_removes_container(tmp_path):
     )
     assert result.cancelled is True
     assert result.exit_code == -1
-    assert calls[0][-3:] == ["rm", "-f", container.container_id]
+    assert any(argv[-3:] == ["rm", "-f", container.container_id] for argv in calls)
 
 
 def test_post_exec_monitor_stops_and_removes_on_live_output_overflow(tmp_path):
     calls = []
+    removed = False
     def runner(argv, **kwargs):
+        nonlocal removed
         calls.append(argv)
+        if "inspect" in argv:
+            if removed:
+                return SimpleNamespace(
+                    returncode=1, stdout=b"",
+                    stderr=("Error: No such container: " + "c" * 64).encode(),
+                )
+            payload = [{"Id": "c" * 64, "State": {"Running": False, "ExitCode": 0, "OOMKilled": False}}]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload).encode(), stderr=b"")
+        if "rm" in argv:
+            removed = True
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
     client = _docker_client(tmp_path, runner)
