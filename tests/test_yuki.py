@@ -72,17 +72,18 @@ class ProviderTests(unittest.TestCase):
 
 
 class ProviderManagerTests(unittest.TestCase):
-    def test_real_provider_is_default_and_unimplemented_provider_is_rejected(self):
+    def test_native_only_is_default_and_unimplemented_provider_is_rejected(self):
         manager = ProviderManager(environ={})
-        self.assertEqual(manager.current().name, "openai")
+        self.assertIsNone(manager.current())
+        self.assertIsNone(manager.create_selected_adapter())
         self.assertEqual(manager.select("openai"), "Selected provider: openai")
         result = manager.select("anthropic")
         self.assertIn("not implemented", result)
         self.assertEqual(manager.current().name, "openai")
 
-    def test_selected_adapter_is_created(self):
+    def test_selected_adapter_is_created_when_explicitly_configured(self):
         from providers.openai_compatible import OpenAICompatibleProvider
-        manager = ProviderManager(environ={})
+        manager = ProviderManager(environ={"YUKI_PROVIDER": "openai"})
         adapter = manager.create_selected_adapter()
         self.assertIsInstance(adapter, OpenAICompatibleProvider)
         self.assertFalse(adapter.is_available())
