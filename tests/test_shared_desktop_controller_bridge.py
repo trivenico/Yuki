@@ -204,7 +204,7 @@ class SharedDesktopControllerBridgeTests(unittest.TestCase):
         bridge.enable_external_skill("example.skill", confirm=True)
         bridge.disable_external_skill("example.skill", confirm=True)
         bridge.revoke_external_skill("example.skill", confirm=True)
-        bridge.update_external_skill("/tmp/SKILL.md", skill_id="example.skill", confirm=True)
+        bridge.update_external_skill(source_file="/tmp/SKILL.md", skill_id="example.skill", confirm=True)
         bridge.remove_external_skill("example.skill", confirm=True)
         self.assertEqual([item[0] for item in skills.calls],
             ["list", "get", "inspect", "compatibility", "stage", "review", "enable", "disable", "revoke", "update", "remove"])

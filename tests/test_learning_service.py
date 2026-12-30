@@ -246,6 +246,7 @@ class OwnerLearningServiceTests(unittest.TestCase):
             "outcome": "success",
             "rating": 5,
             "source_event_id": "feedback:task-42:rating:v1",
+            "expected_consent_epoch": self.service.consent_state_for_owner("alice")["consent_epoch"],
         }
         self.assertTrue(self.service.record_user_feedback("alice", **kwargs))
         self.assertTrue(self.service.record_user_feedback("alice", **kwargs))

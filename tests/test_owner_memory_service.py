@@ -305,7 +305,7 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         fence.create_tombstone(owner_id=self.owner.user_id, request_id="erase-request")
         with self.assertRaisesRegex(OwnerErasureTombstoned, "owner_erasure_tombstone_blocks_read"):
             service.list(self.owner)
-        with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks write"):
+        with self.assertRaisesRegex(OwnerErasureTombstoned, "owner_erasure_tombstone_blocks_write"):
             service.remember(self.owner, "after erasure")
         with self.assertRaisesRegex(OwnerErasureTombstoned, "owner_erasure_tombstone_blocks_read"):
             service.context_for_owner(self.owner.user_id).context_entries(query="before")

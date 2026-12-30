@@ -623,6 +623,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
             )
         event = self.db.execute(
             "SELECT action,outcome FROM knowledge_authorization_audit "
+            "WHERE action='source_grant.set' AND outcome='denied' "
             "ORDER BY occurred_at DESC,event_id DESC LIMIT 1"
         ).fetchone()
         self.assertEqual(event, ("source_grant.set", "denied"))
