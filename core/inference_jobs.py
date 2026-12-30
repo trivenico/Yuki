@@ -171,7 +171,7 @@ class InferenceJobService:
    raise RuntimeError("inference_input_storage_inconsistent")
   if input_cipher is not None or input_key is not None:
    if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
-   if input_cipher is None or input_key is None or values["input_text"] != "": raise RuntimeError("inference_input_storage_inconsistent")
+   if input_cipher is None or input_key is None or values["input_text"] != "": raise ValueError("inference_input_storage_inconsistent")
    values["input_text"]=self._decrypt_payload(values["job_id"],values["owner_id"],"input",input_key,input_cipher)
   if self._cipher is not None and result_cipher is None and result_key is None and values["result_text"] is not None:
    raise RuntimeError("inference_result_storage_inconsistent")

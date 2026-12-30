@@ -401,6 +401,11 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual((status, body), (200, {"proposals": []}))
 
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.two.token,
+        )
         status, body = await self.request(
             f"/v1/learning/proposals/{proposal_id}/dismiss",
             method="POST", payload={"confirm": True}, token=self.two.token,

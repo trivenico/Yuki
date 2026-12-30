@@ -421,6 +421,8 @@ class WorkerProcessManagerTests(unittest.TestCase):
     def test_slow_process_health_probe_does_not_block_other_snapshots(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         original_handle, stop_event = self.manager._handles["research-worker"]
+        self.addCleanup(original_handle.join, 1.0)
+        self.addCleanup(stop_event.set)
         probe_entered = Event()
         allow_probe = Event()
 
@@ -565,6 +567,8 @@ class WorkerProcessManagerTests(unittest.TestCase):
     def test_snapshot_reports_uncertain_health_probe_without_losing_worker(self):
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         original_handle, stop_event = self.manager._handles["research-worker"]
+        self.addCleanup(original_handle.join, 1.0)
+        self.addCleanup(stop_event.set)
 
         class FailingHealthHandle:
             def is_alive(self):
