@@ -335,6 +335,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(body["job"]["status"], "succeeded")
+        self.assertNotIn("result_text", body["job"])
         status, body = self.request("GET", f"/v1/inference/jobs/{job_id}", token=self.owner_one.token)
         self.assertEqual((status, body["job"]["result_text"]), (200, "finished"))
         status, body = self.request("GET", "/v1/inference/jobs", token=self.owner_one.token)
