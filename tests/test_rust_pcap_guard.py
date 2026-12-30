@@ -91,10 +91,6 @@ class RustPcapGuardParityTests(unittest.TestCase):
                     )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_native_and_python_reject_resource_limit_and_metadata_violations(self):
         if reader._rust_parse_pcap is None:
             self.skipTest("optional Rust extension is not installed")
@@ -154,3 +150,7 @@ if __name__ == "__main__":
                         native_options["max_packet_bytes"],
                         native_options["max_packets"],
                     )
+
+
+if __name__ == "__main__":
+    unittest.main()
