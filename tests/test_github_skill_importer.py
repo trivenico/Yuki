@@ -161,6 +161,7 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
                 provenance = {
                     "repository": "example/skills", "path": PATH,
                     "commit": "d" * 40, "blob_sha": "e" * 40,
+                    "pack": {"license": "MIT"},
                 }
                 output = []
                 with patch("yuki_cli._external_skill_owner", return_value=actor), patch(
