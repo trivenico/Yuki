@@ -1167,6 +1167,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             idempotency_key="claim-bound-reserve", operation_kind="reserve",
             lease_token=claimed.lease_token,
         )
+        self._reservation_claims = {id(jobs): claimed}
         self.assertIsNotNone(operation.lease_token_hash)
         with closing(sqlite3.connect(self.database)) as db:
             db.execute(

@@ -532,7 +532,9 @@ class YukiCliTests(unittest.TestCase):
             source = Path(root) / "SKILL.md"
             source.write_text("---\nname: safe-guidance\ndescription: Guidance only\n---\nUntrusted text.\n", encoding="utf-8")
             output = []
-            with patch.dict("os.environ", {"YUKI_HOME": root}):
+            with patch.dict("os.environ", {"YUKI_HOME": root}), patch(
+                "yuki_cli.importlib.util.find_spec", return_value=None
+            ):
                 code = run_cli(["skills", "external", "stage", str(source),
                     "--id", "example.safe-guidance", "--repository", "example/skills",
                     "--source-path", "skills/safe/SKILL.md", "--commit", "a" * 40],
