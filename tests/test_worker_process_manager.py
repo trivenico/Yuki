@@ -369,10 +369,8 @@ class WorkerProcessManagerTests(unittest.TestCase):
         manager.request_stop(worker_id="research-worker")
 
     def test_blocking_stop_event_does_not_hold_manager_lock(self):
-        # Keep this lock-contract test independent of the production shutdown grace.
-        self.manager.join_timeout_seconds = 1.0
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
-        handle, _stop_event = self.manager._handles["research-worker"]
+        original_handle, original_stop_event = self.manager._handles["research-worker"]
         entered = Event()
         release = Event()
 
@@ -382,8 +380,15 @@ class WorkerProcessManagerTests(unittest.TestCase):
                 release.wait(5.0)
                 super().set()
 
+        class ImmediateHandle:
+            def is_alive(self):
+                return False
+
+            def join(self, timeout):
+                return None
+
         stop_event = BlockingStopEvent()
-        self.manager._handles["research-worker"] = (handle, stop_event)
+        self.manager._handles["research-worker"] = (ImmediateHandle(), stop_event)
         stop_done = Event()
         stop_thread = Thread(
             target=lambda: (self.manager.request_stop(worker_id="research-worker"), stop_done.set())
@@ -407,6 +412,9 @@ class WorkerProcessManagerTests(unittest.TestCase):
         finally:
             release.set()
             stop_thread.join(2.0)
+            # The original fake worker is separate from the stop-event stub.
+            original_stop_event.set()
+            original_handle.join(1.0)
         self.assertTrue(stop_done.is_set())
         self.assertFalse(stop_thread.is_alive())
 

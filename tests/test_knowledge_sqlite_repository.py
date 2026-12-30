@@ -68,7 +68,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v2_index)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *_args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_workspace_memberships'"
@@ -90,7 +90,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v3_trigger)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *_args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_activation_insert_publishes_generation'"
@@ -128,7 +128,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_v4_table)
         with self.assertRaisesRegex(KnowledgeSchemaError, "v4_migration_failed"):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *_args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
         self.assertIsNone(db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='knowledge_generation_inputs'"
@@ -204,7 +204,7 @@ class KnowledgeSQLiteSchemaTests(unittest.TestCase):
         db.set_authorizer(deny_index)
         with self.assertRaises(KnowledgeSchemaError):
             initialize_knowledge_schema(db)
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *_args: sqlite3.SQLITE_OK)
         self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
         self.assertEqual(db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'knowledge_%'"

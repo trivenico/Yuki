@@ -1255,7 +1255,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 "FROM inference_reservation_operations WHERE operation_id=?",
                 (operation.operation_id,),
             ).fetchone()
-        self.assertEqual(row[0], "reservation-test-key")
+        self.assertEqual(row[0], "test-aesgcm-v1")
         self.assertNotIn(b"secret-value", row[1])
 
     def test_reservation_operation_idempotency_conflict_is_rejected(self):
@@ -1344,7 +1344,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 "FROM inference_reservation_operations WHERE operation_id=?",
                 (operation.operation_id,),
             ).fetchone()
-        self.assertEqual(row[0], "reservation-test-key")
+        self.assertEqual(row[0], "test-aesgcm-v1")
         self.assertNotIn(b"private completion payload", row[1])
 
     def test_reservation_secret_and_completion_result_cannot_swap_ciphertext_fields(self):
@@ -1398,7 +1398,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 "FROM inference_reservation_operations WHERE operation_id=?",
                 (operation.operation_id,),
             ).fetchone()
-        self.assertEqual(row[0], "reservation-test-key")
+        self.assertEqual(row[0], "test-aesgcm-v1")
         self.assertNotIn(b"provider receipt", row[1])
 
     def test_provider_reservation_outcome_requires_original_job_claim_credential(self):
@@ -1454,7 +1454,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 "FROM inference_reservation_operations WHERE operation_id=?",
                 (operation.operation_id,),
             ).fetchone()
-        self.assertEqual(row[0], "reservation-test-key")
+        self.assertEqual(row[0], "test-aesgcm-v1")
         self.assertNotIn("provider-秘密".encode("utf-8"), row[1])
         with self.assertRaisesRegex(
             ValueError, "abandoned_reservation_operation_cannot_bind_outcome"
