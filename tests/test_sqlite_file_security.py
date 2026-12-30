@@ -157,7 +157,10 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         # Keep a connection open so SQLite retains its WAL/SHM sidecars while
         # their permissions are inspected.
         with auth._connect() as db:
-            db.execute("SELECT COUNT(*) FROM auth_users").fetchone()
+            db.execute(
+                "UPDATE auth_users SET failed_logins=failed_logins WHERE username=?",
+                ("sidecar.user",),
+            )
             for suffix in ("-wal", "-shm"):
                 sidecar = Path(str(path) + suffix)
                 self.assertTrue(sidecar.exists(), f"expected SQLite sidecar: {suffix}")
