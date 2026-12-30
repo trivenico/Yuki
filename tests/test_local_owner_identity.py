@@ -23,6 +23,7 @@ class LocalOwnerIdentityTests(unittest.TestCase):
             self.assertEqual(identity.read_text(encoding="ascii").strip(), identities[0])
             if os.name == "posix":
                 self.assertEqual(identity.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(Path(directory).stat().st_mode & 0o777, 0o700)
 
     def test_existing_identity_is_stable(self):
         with tempfile.TemporaryDirectory() as directory:

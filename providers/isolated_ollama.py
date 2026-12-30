@@ -91,8 +91,38 @@ def _reject_non_finite_json_constant(value: str):
     raise ValueError("non_finite_json_constant")
 
 
+_MAX_JSON_NESTING = 128
+
+
+def _validate_json_nesting(payload: str) -> None:
+    """Bound container depth before handing untrusted IPC text to the decoder."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for character in payload:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+        if character == '"':
+            in_string = True
+        elif character in "[{":
+            depth += 1
+            if depth > _MAX_JSON_NESTING:
+                raise ValueError("json_nesting_limit_exceeded")
+        elif character in "]}":
+            depth -= 1
+
+
 def _strict_json_loads(payload: str):
-    """Decode protocol JSON without duplicate keys or non-finite numbers."""
+    """Decode bounded protocol JSON without duplicate keys or non-finite numbers."""
+    if not isinstance(payload, str):
+        raise TypeError("protocol_json_must_be_text")
+    _validate_json_nesting(payload)
     return json.loads(
         payload,
         object_pairs_hook=_reject_duplicate_json_keys,

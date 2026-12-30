@@ -260,7 +260,7 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
         from providers.isolated_ollama import _strict_json_loads
 
         payload = "[" * 3000 + "]" * 3000
-        with self.assertRaises(RecursionError):
+        with self.assertRaisesRegex(ValueError, "json_nesting_limit_exceeded"):
             _strict_json_loads(payload)
 
     def test_generation_request_is_rejected_before_spawn_when_not_json_safe(self):

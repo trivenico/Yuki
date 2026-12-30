@@ -20,7 +20,21 @@ def load_or_create_local_owner_id(root: str | Path | None = None) -> str:
     from network requests. It only scopes a local CLI process's SQLite records.
     """
     directory = Path(root).expanduser() if root is not None else data_root()
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        try:
+            parent_metadata = directory.lstat()
+        except OSError as exc:
+            raise RuntimeError("Local Yuki owner identity parent is unavailable.") from exc
+        if not stat.S_ISDIR(parent_metadata.st_mode):
+            raise RuntimeError("Local Yuki owner identity parent must be a real directory.")
+        if parent_metadata.st_uid != os.getuid():
+            raise RuntimeError("Local Yuki owner identity parent must be owned by the current user.")
+        if stat.S_IMODE(parent_metadata.st_mode) & 0o077:
+            raise RuntimeError(
+                "Local Yuki owner identity parent must not be group/world writable or readable; "
+                "restrict the workspace directory to its owner."
+            )
     path = directory / _FILENAME
 
     flags = os.O_RDONLY
@@ -55,6 +69,10 @@ def load_or_create_local_owner_id(root: str | Path | None = None) -> str:
         metadata = os.fstat(fd)
         if not stat.S_ISREG(metadata.st_mode):
             raise RuntimeError("Local Yuki owner identity must be a regular file.")
+        if metadata.st_nlink != 1:
+            raise RuntimeError("Local Yuki owner identity must not have hard links.")
+        if metadata.st_size > 256:
+            raise RuntimeError("Local Yuki owner identity file is oversized.")
         if os.name != "nt" and metadata.st_mode & 0o077:
             raise RuntimeError("Local Yuki owner identity permissions are too broad; restrict the file to its owner.")
         with os.fdopen(fd, "r", encoding="ascii") as stream:

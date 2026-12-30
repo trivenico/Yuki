@@ -929,7 +929,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs = InferenceJobService(self.database, self.pairing, cipher=TestCipher())
         with closing(sqlite3.connect(self.database)) as db:
             db.execute(
-                "UPDATE inference_jobs SET input_text='', input_ciphertext=? WHERE job_id=?",
+                "UPDATE inference_jobs SET input_text='', input_key_id=NULL, input_ciphertext=? WHERE job_id=?",
                 (b"incomplete-ciphertext", self.job.job_id),
             )
             db.commit()

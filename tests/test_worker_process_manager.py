@@ -150,6 +150,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
         state = self.manager.start(
             worker_id="research-worker", supervisor=self.supervisor
         )
+        self.addCleanup(self.manager.request_stop, worker_id="research-worker")
         self.assertEqual(state["status"], "running")
         self.assertEqual(len(self.adapter.handles), 1)
         self.assertIs(self.worker.activation_registry, self.registry)

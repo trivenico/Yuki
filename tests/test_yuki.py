@@ -126,7 +126,8 @@ class ProviderManagerTests(unittest.TestCase):
         result = handle_command("/dashboard", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
         self.assertIn("Yuki dashboard", result)
-        self.assertIn("Provider: openai", result)
+        self.assertIn("Provider: none", result)
+        self.assertIn("Yuki native core is ready", result)
 
 
 class ToolTests(unittest.TestCase):
