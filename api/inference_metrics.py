@@ -44,7 +44,8 @@ class AuthenticatedInferenceMetricsAPI:
             query_raw = scope.get("query_string", b"")
             if not isinstance(query_raw, bytes) or len(query_raw) > _MAX_QUERY:
                 return await self._respond(send, 400, {"error": "invalid_query"})
-            query = parse_qs(query_raw.decode("ascii"), keep_blank_values=True, strict_parsing=True)
+            query = (parse_qs(query_raw.decode("ascii"), keep_blank_values=True, strict_parsing=True)
+                     if query_raw else {})
             if set(query) - {"limit"} or any(len(values) != 1 for values in query.values()):
                 return await self._respond(send, 400, {"error": "invalid_query"})
             limit = 1000

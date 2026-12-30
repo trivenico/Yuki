@@ -58,6 +58,7 @@ class AuthenticatedInferenceMetricsAPITests(unittest.TestCase):
     def test_digest_and_query_are_bounded(self):
         self.assertEqual(self.request(digest="not-a-digest")[0], 404)
         self.assertEqual(self.request(query=b"limit=10001")[0], 400)
+        self.assertEqual(self.request(query=b"limit")[0], 400)
         self.assertEqual(self.request(query=b"owner=owner-b")[0], 400)
 
     def test_other_owner_has_no_records(self):

@@ -175,7 +175,7 @@ class AuthenticatedMemoryAPITests(unittest.TestCase):
         namespace = self.root / "owner-memory" / hashlib.sha256(
             self.owner.user_id.encode("utf-8")
         ).hexdigest()
-        namespace.mkdir(parents=True, exist_ok=True)
+        namespace.mkdir(parents=True, exist_ok=True, mode=0o700)
         target = self.root / "outside-memory.json"
         target.write_text("[]", encoding="utf-8")
         memory_file = namespace / "memory.json"

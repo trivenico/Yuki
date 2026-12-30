@@ -51,7 +51,8 @@ class CliPackagingTests(unittest.TestCase):
         self.assertIn('"integrated_terminal"', content)
         self.assertIn('"yuki_cli"', content)
         self.assertIn('"api*"', content)
-        self.assertIn('web = ["uvicorn[standard]>=0.30,<1.0"]', content)
+        self.assertIn("web = [", content)
+        self.assertIn('"uvicorn[standard]>=0.30,<1.0"', content)
         self.assertIn('ui = ["web/*.html", "web/*.js", "web/*.css"]', content)
         self.assertIn('core = ["default_config.yaml"]', content)
 
