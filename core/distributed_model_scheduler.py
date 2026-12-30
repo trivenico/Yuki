@@ -151,7 +151,12 @@ class DistributedModelScheduler:
             # Effective CPU capacity must come from runtime discovery in
             # millicores. Legacy cpu_cores cannot reveal fractional cgroup or
             # container quotas, so legacy-only snapshots are not schedulable.
-            cpu = self._resource(caps.get("cpu_millicores"))
+            cpu_value = caps.get("cpu_millicores")
+            cpu = (
+                cpu_value
+                if type(cpu_value) is int and 0 <= cpu_value <= 4_096_000
+                else None
+            )
             ram = self._resource(caps.get("memory_bytes"))
             if ram is None:
                 ram = self._resource(caps.get("ram_available_bytes"))
