@@ -150,7 +150,12 @@ class MigrationRoleCleanupIntegrationUnitTests(unittest.TestCase):
             (None,),  # safe initialization ledger check
             (None,),  # ledger existence check
         ]
-        cursor.fetchall.return_value = []
+        cursor.fetchall.side_effect = [
+            [("yuki_schema_owner", False)],  # executor has only owner-role membership
+            [],  # no other roles can assume the executor
+            [("yuki_migration_login", False)],  # owner role belongs only to executor
+            [],  # migration ledger has no rows
+        ]
         executed = []
 
         def execute(statement, *args, **kwargs):

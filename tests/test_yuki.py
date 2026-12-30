@@ -118,8 +118,7 @@ class ProviderManagerTests(unittest.TestCase):
         result = handle_command("/provider select anthropic", [], [], agent, manager,
                                 SecurityPolicy(allowed_tools=TOOLS.keys()))
         self.assertIn("not implemented", result)
-        from providers.openai_compatible import OpenAICompatibleProvider
-        self.assertIsInstance(agent.provider, OpenAICompatibleProvider)
+        self.assertIsNone(agent.provider)
 
     def test_dashboard_reports_core_status(self):
         manager = ProviderManager()

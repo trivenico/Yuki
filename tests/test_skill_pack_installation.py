@@ -284,14 +284,14 @@ class SkillPackTests(unittest.TestCase):
 
     def test_preserves_upstream_execution_metadata_without_granting_permissions(self):
         raw = (
-            b"---\\nname: command-helper\\ndescription: Command helper\\n"
-            b"allowed-tools: [Bash, Read]\\n"
-            b"user-invocable: false\\n"
-            b"command-dispatch: tool\\n"
-            b"command-tool: Bash\\n"
-            b"command-arg-mode: raw\\n"
-            b"disable-model-invocation: true\\n"
-            b"---\\nDo not execute this imported instruction.\\n"
+            b"---\nname: command-helper\ndescription: Command helper\n"
+            b"allowed-tools: [Bash, Read]\n"
+            b"user-invocable: false\n"
+            b"command-dispatch: tool\n"
+            b"command-tool: Bash\n"
+            b"command-arg-mode: raw\n"
+            b"disable-model-invocation: true\n"
+            b"---\nDo not execute this imported instruction.\n"
         )
         manifest = read_skill_pack_bytes(raw, "SKILL.md")
         preserved = manifest["upstream_metadata"]["agent_skills_frontmatter"]

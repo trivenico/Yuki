@@ -148,7 +148,8 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="yuki-cli-skill-update-test-") as temporary:
             root = Path(temporary)
             workspace = root / "workspace"
-            workspace.mkdir()
+            workspace.mkdir(mode=0o700)
+            workspace.chmod(0o700)
             with patch.dict(os.environ, {"YUKI_HOME": str(root)}):
                 actor = load_or_create_local_owner_id(workspace)
                 catalog = ExternalSkillCatalog(root / "external_skill_catalog", owner_id=actor)
