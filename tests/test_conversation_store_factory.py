@@ -114,8 +114,8 @@ class ConversationStoreFactoryTests(unittest.TestCase):
             self.assertIsInstance(store, ConversationStore)
             self.assertIsNotNone(store.erasure_fence)
             self.assertEqual(
-                Path(store.erasure_fence.database_path),
-                Path(directory) / "owner-erasure.sqlite3",
+                Path(store.erasure_fence.database_path).resolve(),
+                (Path(directory) / "owner-erasure.sqlite3").resolve(),
             )
 
 

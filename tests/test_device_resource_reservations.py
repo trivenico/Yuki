@@ -9,7 +9,7 @@ from pathlib import Path
 
 from core.auth import BuiltInAuthService
 from core.device_agent import DeviceAgentService
-from core.device_pairing import DevicePairingService
+from core.device_pairing import DevicePairingError, DevicePairingService
 from core.device_resource_reservations import (
     CapacityUnavailable,
     DeviceResourceReservationService,
@@ -106,7 +106,9 @@ class AuthenticatedReservationTests(unittest.TestCase):
     def test_capacity_is_bound_to_device_owner_and_device_id(self):
         other_challenge = self.pairing.create_pairing_challenge(self.other_session.user.user_id)
         other_device = self.pairing.pair_device(other_challenge.code, "Other node")
-        with self.assertRaises(CapacityUnavailable):
+        # The authenticated owner cannot address another owner's paired
+        # device; reject at the ownership fence before checking capacity.
+        with self.assertRaises(DevicePairingError):
             self.service.reserve(
                 self.session.token, other_device.device.device_id, "task",
                 memory_bytes=1, cpu_millicores=1, idempotency_key="other-device",
