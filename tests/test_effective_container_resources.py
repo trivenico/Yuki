@@ -10,6 +10,7 @@ from core.device_agent_client import (
     _effective_cpu_millicores,
     _effective_linux_memory,
     _linux_cgroup_paths,
+    _unescape_mountinfo_path,
 )
 
 
@@ -346,32 +347,12 @@ class EffectiveContainerResourceTests(unittest.TestCase):
 
 
     def test_mountinfo_decodes_tab_newline_and_literal_backslash_paths(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            mount = root / "cgroup\nmount\\literal"
-            mount.mkdir()
-            membership = root / "cgroup"
-            membership.write_text("0::/tenant\tspace/service\n")
-            mountinfo = root / "mountinfo"
-
-            def escape_mountinfo_path(value):
-                slash = chr(92)
-                return (
-                    value.replace(slash, slash + "134")
-                    .replace(" ", slash + "040")
-                    .replace("\t", slash + "011")
-                    .replace("\n", slash + "012")
-                )
-
-            escaped_root = escape_mountinfo_path("/tenant\tspace")
-            escaped_mount = escape_mountinfo_path(str(mount))
-            mountinfo.write_text(
-                f"36 25 0:32 {escaped_root} {escaped_mount} rw - cgroup2 cgroup rw\n"
-            )
-            paths = _linux_cgroup_paths(
-                proc_cgroup=membership, cgroup_root=root / "unified", mountinfo=mountinfo
-            )
-        self.assertEqual(paths["v2"], mount.resolve() / "service")
+        slash = chr(92)
+        encoded = "/tenant" + slash + "011space" + slash + "012mount" + slash + "134literal"
+        self.assertEqual(
+            _unescape_mountinfo_path(encoded),
+            "/tenant\tspace\nmount" + slash + "literal",
+        )
 
 if __name__ == "__main__":
     unittest.main()

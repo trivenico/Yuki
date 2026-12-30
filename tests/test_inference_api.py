@@ -475,6 +475,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
         self.app = AuthenticatedInferenceAPI(
             _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+            allow_unreserved_legacy=True,
         )
         paired = self._pair_device()
         token = paired["device_token"]
@@ -499,6 +500,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
         self.app = AuthenticatedInferenceAPI(
             _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+            allow_unreserved_legacy=True,
         )
         paired = self._pair_device()
         device_id = paired["device"]["device_id"]
@@ -540,6 +542,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
         self.app = AuthenticatedInferenceAPI(
             _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+            allow_unreserved_legacy=True,
         )
         paired = self._pair_device()
         status, history = self.request(
@@ -560,6 +563,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
         self.app = AuthenticatedInferenceAPI(
             _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+            allow_unreserved_legacy=True,
         )
         owner_id = self.owner_one.user.user_id
         with closing(sqlite3.connect(self.database)) as db:
@@ -592,6 +596,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         agent = DeviceAgentService(self.pairing.database_path, self.pairing)
         self.app = AuthenticatedInferenceAPI(
             _Downstream(), self.auth, self.pairing, self.jobs, device_agent=agent,
+            allow_unreserved_legacy=True,
         )
         status, body = self.request("POST", "/v1/devices/heartbeat", {
             "sequence": 1, "status": "idle", "capabilities": {},

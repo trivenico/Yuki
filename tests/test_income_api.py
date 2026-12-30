@@ -93,10 +93,16 @@ class AuthenticatedIncomeOpportunityAPITests(unittest.TestCase):
         self.assertEqual(item["status"], "discovered")
         self.assertEqual(item["estimated_net_minor"], 25000)
 
+        self.assertEqual(
+            self.auth.resolve_session(self.owner_two.token).user_id,
+            self.owner_two.user.user_id,
+        )
+        self.assertEqual(self.store.list(self.owner_two.user.user_id), [])
         status, body = self.request(
             "GET", "/v1/income/opportunities", token=self.owner_two.token
         )
-        self.assertEqual((status, body["opportunities"]), (200, []))
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["opportunities"], [])
         status, body = self.request(
             "GET", f"/v1/income/opportunities/{opportunity_id}", token=self.owner_two.token
         )
