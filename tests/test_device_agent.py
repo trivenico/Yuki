@@ -337,7 +337,19 @@ class DeviceAgentServiceTests(unittest.TestCase):
 
 
     def test_revocation_preserves_unresolved_reservation_intent_for_reconciliation(self):
-        jobs = InferenceJobService(self.database, self.pairing)
+        class TestCipher:
+            def encrypt(self, plaintext, *, associated_data):
+                return "test-key", associated_data + b"\\x00" + plaintext
+
+            def decrypt(self, key_id, ciphertext, *, associated_data):
+                prefix = associated_data + b"\\x00"
+                if key_id != "test-key" or not ciphertext.startswith(prefix):
+                    raise ValueError("associated_data_mismatch")
+                return ciphertext[len(prefix):]
+
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=TestCipher(),
+        )
         job = jobs.create_job(
             "owner-a", model_id="local/model",
             device_id=self.credential.device.device_id, input_text="reserved work",
