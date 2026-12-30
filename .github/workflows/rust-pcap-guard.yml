@@ -60,4 +60,4 @@ jobs:
       - name: Test Rust/Python parser contract
         run: python -m pytest -q tests/test_rust_pcap_guard.py tests/test_classic_pcap_reader.py tests/test_bench_pcap_guard.py
       - name: Measure optional Rust parser performance
-        run: python benchmarks/bench_pcap_guard.py --iterations 100 --packets 256 --packet-size 512
+        run: PYTHONPATH=. python benchmarks/bench_pcap_guard.py --iterations 100 --packets 256 --packet-size 512
