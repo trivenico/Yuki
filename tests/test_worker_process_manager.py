@@ -369,6 +369,8 @@ class WorkerProcessManagerTests(unittest.TestCase):
         manager.request_stop(worker_id="research-worker")
 
     def test_blocking_stop_event_does_not_hold_manager_lock(self):
+        # Keep this lock-contract test independent of the production shutdown grace.
+        self.manager.join_timeout_seconds = 1.0
         self.manager.start(worker_id="research-worker", supervisor=self.supervisor)
         handle, _stop_event = self.manager._handles["research-worker"]
         entered = Event()
@@ -404,7 +406,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
             snapshot_thread.join(1.0)
         finally:
             release.set()
-            stop_thread.join(5.0)
+            stop_thread.join(2.0)
         self.assertTrue(stop_done.is_set())
         self.assertFalse(stop_thread.is_alive())
 

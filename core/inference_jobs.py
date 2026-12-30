@@ -818,7 +818,10 @@ class InferenceJobService:
    ORDER BY created_at,operation_id LIMIT 1""",
    (owner_id,job_id,device_id)).fetchone()
   if unresolved is not None:
-   raise RuntimeError("terminal_transition_blocked_by_unresolved_reservation_operation")
+   reason = ("cancel_blocked_by_unresolved_reservation_operation"
+             if terminal_status == "cancelled"
+             else "terminal_transition_blocked_by_unresolved_reservation_operation")
+   raise RuntimeError(reason)
   source=None
   reservation_id=job_row["reservation_id"] if job_row is not None else None
   fencing_token=job_row["reservation_fencing_token"] if job_row is not None else None
