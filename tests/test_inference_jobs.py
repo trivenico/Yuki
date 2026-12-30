@@ -13,6 +13,17 @@ from core.device_resource_reservations import DeviceResourceReservationService, 
 from core.inference_jobs import InferenceJobService
 
 
+class _ReservationJournalTestCipher:
+    def encrypt(self, plaintext, *, associated_data):
+        return "test-key", associated_data + b"\\x00" + plaintext
+
+    def decrypt(self, key_id, ciphertext, *, associated_data):
+        prefix = associated_data + b"\\x00"
+        if key_id != "test-key" or not ciphertext.startswith(prefix):
+            raise ValueError("associated_data_mismatch")
+        return ciphertext[len(prefix):]
+
+
 class InferenceJobReservationBindingTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -199,6 +210,16 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertEqual(pending[0].reservation_id, reservation.reservation_id)
 
     def test_expired_worker_claim_journals_and_reconciles_reservation_release(self):
+        # Pending reservation operations are encrypted at rest.  This test
+        # exercises that journal contract, so its service must use a cipher.
+        self.jobs = InferenceJobService(
+            self.database, self.pairing, cipher=_ReservationJournalTestCipher(),
+            reservation_service=self.reservations,
+        )
+        self.job = self.jobs.create_job(
+            self.owner_id, model_id="local/model",
+            device_id=self.device.device.device_id, input_text="expired-claim",
+        )
         reservation, _ = self._reserve_and_bind()
         claimed = self.jobs.claim_next(self.device.token)
         with closing(sqlite3.connect(self.database)) as db, db:
