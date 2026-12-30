@@ -197,7 +197,7 @@ class LocalWorkerRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             built = build_local_worker_runtime(directory, FakeProvider())
             self.assertIs(built.supervisor.agent_health_store, built.agent_health_store)
-            self.assertIs(built.runtime.agent_health_store, built.agent_health_store)
+            self.assertFalse(hasattr(built.runtime, "agent_health_store"))
             self.assertTrue((Path(directory) / "agent-health.sqlite3").is_file())
             self.assertTrue((Path(directory) / "provider-health.sqlite3").is_file())
             self.assertIsNotNone(built.provider_health_store)

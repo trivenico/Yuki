@@ -65,13 +65,14 @@ class SkillPackTests(unittest.TestCase):
                 return argument
 
         plugin = DiscoveredPlugin()
-        with patch("skills.registry.load_installed_skill_packs", return_value=([], [])), patch(
-            "skills.registry.PluginLoader"
-        ) as loader:
-            loader.return_value.discover.return_value = {"loaded": [plugin]}
-            registry = SkillRegistry.defaults(self.root, plugin_discovery_enabled=True)
+        with patch("skills.registry.load_installed_skill_packs", return_value=([], [])):
+            with self.assertRaisesRegex(
+                ValueError, "plugin_discovery_requires_persistent_approval_and_isolation",
+            ):
+                SkillRegistry.defaults(self.root, plugin_discovery_enabled=True)
 
-        self.assertIs(registry.get("third_party_extension"), plugin)
+        registry = SkillRegistry.defaults(self.root, plugin_discovery_enabled=False)
+        self.assertIsNone(registry.get("third_party_extension"))
         self.assertNotIn("third_party_extension", registry.trusted_builtin_names)
 
     def test_install_load_and_remove_round_trip(self):

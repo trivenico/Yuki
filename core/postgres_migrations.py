@@ -130,12 +130,16 @@ def _validate_history(applied: dict[int, tuple[str, str]], migrations: Iterable[
 def _validate_executor_role(cursor: Any, owner_role: str) -> None:
     """Require a NOINHERIT LOGIN with only the configured owner-role membership."""
     cursor.execute(
-        "SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole, "
-        "rolreplication, rolbypassrls FROM pg_catalog.pg_roles "
-        "WHERE rolname = session_user"
+        "SELECT session_user, rolcanlogin, rolinherit, rolsuper, rolcreatedb, "
+        "rolcreaterole, rolreplication, rolbypassrls "
+        "FROM pg_catalog.pg_roles WHERE rolname = session_user"
     )
-    attributes = cursor.fetchone()
-    if attributes is None or not attributes[0]:
+    row = cursor.fetchone()
+    if row is None:
+        raise MigrationError("Migration executor must authenticate as a LOGIN role")
+    session_user = row[0]
+    attributes = row[1:]
+    if not attributes[0]:
         raise MigrationError("Migration executor must authenticate as a LOGIN role")
     if attributes[1]:
         raise MigrationError("Migration executor LOGIN role must be NOINHERIT")
@@ -174,7 +178,7 @@ def _validate_executor_role(cursor: Any, owner_role: str) -> None:
         raise MigrationError("Migration executor LOGIN role must not be assumable by other roles")
 
 
-def _validate_owner_role(cursor: Any, owner_role: str) -> None:
+def _validate_owner_role(cursor: Any, owner_role: str, session_user: str) -> None:
     """Require a NOLOGIN, NOINHERIT, non-escalating owner role with no parent memberships."""
     cursor.execute(
         "SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb, rolcreaterole, "
@@ -245,7 +249,7 @@ def migrate(connection: Any, *, apply: bool = False, owner_role: str | None = No
                 from psycopg import sql
             except ImportError as exc:
                 raise MigrationError("Owner-role migrations require psycopg 3") from exc
-            _validate_owner_role(cursor, owner_role)
+            _validate_owner_role(cursor, owner_role, session_user)
             cursor.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(owner_role)))
             role_assumed = True
         cursor.execute("SELECT pg_advisory_lock(%s, %s)", (LOCK_KEY_1, LOCK_KEY_2))
