@@ -150,6 +150,21 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
+    def test_auth_wal_and_shared_memory_files_are_owner_only(self):
+        path = self.root / "auth-sidecars.sqlite3"
+        auth = BuiltInAuthService(str(path), password_iterations=100_000)
+        auth.create_account("sidecar.user", "A sufficiently long password 9!")
+        # Keep a connection open so SQLite retains its WAL/SHM sidecars while
+        # their permissions are inspected.
+        with auth._connect() as db:
+            db.execute("SELECT COUNT(*) FROM auth_users").fetchone()
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(str(path) + suffix)
+                self.assertTrue(sidecar.exists(), f"expected SQLite sidecar: {suffix}")
+                self.assertEqual(stat.S_IMODE(sidecar.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission semantics only")
     def test_device_and_inference_shared_database_is_owner_only(self):
         path = self.root / "devices.sqlite3"
         pairing = DevicePairingService(str(path))
