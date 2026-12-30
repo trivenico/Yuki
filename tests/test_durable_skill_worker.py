@@ -100,6 +100,9 @@ class DurableSkillWorkerTests(unittest.TestCase):
 
     def test_registered_low_risk_skill_runs_and_only_metadata_is_persisted(self):
         task = self.submit("read_demo", "hello")
+        # Imported skills require a fresh one-shot approval independently of
+        # their declared risk level; bind it to this exact invocation.
+        self.approvals.approve("read_demo", "hello")
         result = self.worker.run_once()
         self.assertEqual(result["task_id"], task["id"])
         self.assertEqual(result["state"], "succeeded")
