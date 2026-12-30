@@ -44,12 +44,25 @@ def _unique_pairs(pairs):
 def _read_json(path: Path) -> dict[str, Any]:
     descriptor = None
     try:
+        # O_NOFOLLOW is not available on every supported Windows runtime.
+        # Inspect the directory entry first, reject reparse points, then bind
+        # the opened descriptor to the same file identity to close the swap race.
+        path_info = os.lstat(path)
+        reparse_point = bool(
+            getattr(path_info, "st_file_attributes", 0) & 0x400
+        )
+        if stat.S_ISLNK(path_info.st_mode) or reparse_point:
+            raise ValueError("catalog_record_not_private_regular_file")
         flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
         if os.name == "posix":
             flags |= getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(path, flags)
         info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or (info.st_dev, info.st_ino) != (path_info.st_dev, path_info.st_ino)
+        ):
             raise ValueError("catalog_record_not_private_regular_file")
         if info.st_size > 96 * 1024:
             raise ValueError("catalog_record_unsafe_or_oversized")
