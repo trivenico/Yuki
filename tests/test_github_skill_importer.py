@@ -44,7 +44,7 @@ def response_map(*, mode="100644", commit=COMMIT, truncated=False, blob_sha=BLOB
 class PinnedGitHubSkillImporterTests(unittest.TestCase):
     def test_dependency_blob_verifier_rejects_digest_mismatch(self):
         raw = b"pinned dependency bytes"
-        sha = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\\0" + raw).hexdigest()
+        sha = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
         response = {
             "sha": sha, "encoding": "base64", "size": len(raw),
             "content": base64.b64encode(raw).decode("ascii"),
@@ -64,7 +64,7 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
 
     def test_dependency_blob_verifier_rejects_declared_size_mismatch(self):
         raw = b"pinned dependency bytes"
-        sha = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\\0" + raw).hexdigest()
+        sha = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
         response = {
             "sha": sha, "encoding": "base64", "size": len(raw) + 1,
             "content": base64.b64encode(raw).decode("ascii"),
