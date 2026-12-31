@@ -196,15 +196,17 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         add_specialist_contract(specialists)
         config = {"storage_backend": "sqlite"}
         provider = object()
-        identity = object()
-        sessions = object()
+        from types import SimpleNamespace
+        identity = SimpleNamespace(actor_id="desktop-test-owner", session_id="session-1")
+        sessions = SimpleNamespace(current_identity=lambda: identity)
         memory = object()
         store_factory = lambda _config: None
+        skill_catalog_factory = lambda **kwargs: object()
 
         build_shared_desktop_controller(
             config, provider=provider, identity=identity, sessions=sessions,
             specialist_controller=specialists, memory=memory,
-            store_factory=store_factory,
+            store_factory=store_factory, skill_catalog_factory=skill_catalog_factory,
         )
 
         kwargs = build.call_args.kwargs

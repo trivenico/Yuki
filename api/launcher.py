@@ -194,9 +194,14 @@ def create_app():
         # do not start a polling supervisor until a real owner-scoped task-event
         # producer is wired into this application runtime.
         memory_consent = MemoryConsentStore(profile_root / "memory-consent.json")
+        # Capture the selected store implementation at composition time.
+        # Runtime store creation may happen after test/host patch scopes end;
+        # the composed owner-memory factory must remain stable for its lifetime.
+        memory_store_type = EncryptedMemoryStore
+
         def encrypted_owner_memory_store(path: Path, owner_id: str):
             owner_key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
-            return EncryptedMemoryStore(
+            return memory_store_type(
                 path, keyring_account="owner-" + owner_key,
             )
 

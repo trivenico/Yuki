@@ -82,6 +82,7 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
                 "INSERT INTO oauth_connections VALUES(?,?,?,?,?)",
                 ("owner-a", "p", "a", '["read"]', 100),
             )
+            db.commit()
         finally:
             db.close()
         migrated = SQLiteOAuthConnectionRegistry(legacy_path, clock=lambda: 1234)
