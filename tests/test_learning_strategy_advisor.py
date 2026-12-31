@@ -117,9 +117,11 @@ class StrategyAdvisorTests(unittest.TestCase):
         ))
 
     def test_ratings_are_not_misclassified_as_strategy_execution(self):
+        consent_epoch = self.service.consent_state_for_owner("owner-a")["consent_epoch"]
         for rating in (5, 5, 5):
             self.service.record_user_feedback(
                 "owner-a", task_type="coding", outcome="success", rating=rating,
+                expected_consent_epoch=consent_epoch,
             )
         self.assertIsNone(self.service.strategy_recommendation(
             "owner-a", task_type="coding", min_samples=2,

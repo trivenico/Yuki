@@ -25,8 +25,14 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         stop = threading.Event()
         worker = FakeWorker([
             SimpleNamespace(claimed=True, job_id="job-1", status="succeeded"),
-            SimpleNamespace(claimed=True, job_id="job-2", status="failed"),
-            SimpleNamespace(claimed=True, job_id="job-3", status="lease_lost"),
+            SimpleNamespace(
+                claimed=True, job_id="job-2", status="failed",
+                error_code="provider_failed",
+            ),
+            SimpleNamespace(
+                claimed=True, job_id="job-3", status="lease_lost",
+                error_code="lease_lost",
+            ),
             SimpleNamespace(claimed=True, job_id="job-4", status="cancelled"),
         ])
 
