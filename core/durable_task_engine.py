@@ -159,7 +159,9 @@ class DurableTaskEngine:
                 if old["submission_fingerprint"] is None or old["submission_fingerprint"] != submission_fingerprint:
                     raise TaskConflict("idempotency key reused with different or unverifiable submission options")
                 c.commit()
-                return self._decode(old)
+                decoded=self._decode(old)
+                decoded.pop("lease_generation", None)
+                return decoded
             if goal["state"]!="active": raise TaskConflict("goal is not active")
             for dep in deps:
                 d = c.execute("SELECT goal_id FROM tasks WHERE id=?",(dep,)).fetchone()
@@ -191,7 +193,7 @@ class DurableTaskEngine:
             claimed_row=c.execute("SELECT * FROM tasks WHERE id=?",(row["id"],)).fetchone()
             generation=claimed_row["lease_generation"]
             claim_result=self._decode(claimed_row)
-            self._event(c,row["goal_id"],row["id"],"task.claimed",{"worker_id":worker_id,"attempt":row["attempts"]+1,"lease_until":until,"lease_generation":generation})
+            self._event(c,row["goal_id"],row["id"],"task.claimed",{"worker_id":worker_id,"attempt":row["attempts"]+1,"lease_until":until})
             c.commit()
         return claim_result
 
@@ -217,7 +219,7 @@ class DurableTaskEngine:
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id,lease_generation); until=now+lease_seconds
             c.execute("UPDATE tasks SET lease_until=?,updated_at=? WHERE id=? AND lease_generation=?",(until,now,task_id,lease_generation))
-            self._event(c,r["goal_id"],task_id,"task.heartbeat",{"worker_id":worker_id,"lease_until":until,"lease_generation":lease_generation}); c.commit()
+            self._event(c,r["goal_id"],task_id,"task.heartbeat",{"worker_id":worker_id,"lease_until":until}); c.commit()
         return until
 
     def complete(self,task_id,worker_id,result=None,*,lease_generation):
@@ -226,7 +228,7 @@ class DurableTaskEngine:
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id,lease_generation)
             c.execute("UPDATE tasks SET state='succeeded',result_json=?,lease_owner=NULL,lease_until=NULL,updated_at=? WHERE id=? AND lease_generation=?",(result_json,now,task_id,lease_generation))
-            self._event(c,r["goal_id"],task_id,"task.succeeded",{"attempt":r["attempts"],"lease_generation":lease_generation})
+            self._event(c,r["goal_id"],task_id,"task.succeeded",{"attempt":r["attempts"]})
             self._complete_goal_if_terminal(c,r["goal_id"],now); c.commit()
         return self.get_task(task_id)
 
@@ -242,7 +244,7 @@ class DurableTaskEngine:
             retry=r["attempts"]<r["max_attempts"]; state="queued" if retry else "failed"
             c.execute("UPDATE tasks SET state=?,available_at=?,last_error=?,lease_owner=NULL,lease_until=NULL,updated_at=? WHERE id=?",
                       (state,now+retry_delay_seconds,safe_error,now,task_id))
-            self._event(c,r["goal_id"],task_id,"task.retry_queued" if retry else "task.failed",{"attempt":r["attempts"],"error":safe_error,"lease_generation":lease_generation})
+            self._event(c,r["goal_id"],task_id,"task.retry_queued" if retry else "task.failed",{"attempt":r["attempts"],"error":safe_error})
             if not retry:
                 self._fail_blocked_descendants(c, r["goal_id"], now)
                 self._complete_goal_if_terminal(c,r["goal_id"],now)
@@ -273,7 +275,7 @@ class DurableTaskEngine:
                    lease_until=NULL,updated_at=? WHERE id=?""",
                 (safe_error, now, task_id),
             )
-            self._event(c, r["goal_id"], task_id, "task.rejected", {"reason": reason, "lease_generation": lease_generation})
+            self._event(c, r["goal_id"], task_id, "task.rejected", {"reason": reason})
             self._fail_blocked_descendants(c, r["goal_id"], now)
             self._complete_goal_if_terminal(c, r["goal_id"], now)
             c.commit()
@@ -287,7 +289,7 @@ class DurableTaskEngine:
             for r in rows:
                 retry=r["attempts"]<r["max_attempts"]; state="queued" if retry else "failed"
                 c.execute("UPDATE tasks SET state=?,lease_owner=NULL,lease_until=NULL,last_error='worker lease expired',updated_at=? WHERE id=?",(state,now,r["id"]))
-                self._event(c,r["goal_id"],r["id"],"task.lease_expired",{"attempt":r["attempts"],"retry":retry,"lease_generation":r["lease_generation"]})
+                self._event(c,r["goal_id"],r["id"],"task.lease_expired",{"attempt":r["attempts"],"retry":retry})
                 if not retry:
                     self._fail_blocked_descendants(c, r["goal_id"], now)
                     self._complete_goal_if_terminal(c,r["goal_id"],now)
