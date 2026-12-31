@@ -90,7 +90,10 @@ class LearningConsentCliTests(unittest.TestCase):
                 actor_id="worker",
                 idempotency_key="cli-learning-reconcile",
                 name="cli-learning-reconcile",
-                steps=[{"name": "step", "action": "emit", "argument": "safe"}],
+                steps=[{
+                    "name": "step", "action": "emit", "argument": "safe",
+                    "requires_approval": False,
+                }],
             )
             claimed = store.claim_next(worker_id="worker-a")
             self.assertIsNotNone(claimed)

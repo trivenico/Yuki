@@ -51,6 +51,21 @@ def _reject_constant(_value: str) -> None:
     raise WorkerLaunchDescriptorError("non_finite_json_number")
 
 
+def _validate_json_nesting(value: Any) -> None:
+    """Reject pathological JSON shape without recursive Python traversal."""
+    stack = [(value, 0)]
+    visited = 0
+    while stack:
+        current, depth = stack.pop()
+        visited += 1
+        if depth > 16 or visited > 2_048:
+            raise WorkerLaunchDescriptorError("descriptor_json_invalid")
+        if type(current) is dict:
+            stack.extend((child, depth + 1) for child in current.values())
+        elif type(current) is list:
+            stack.extend((child, depth + 1) for child in current)
+
+
 @dataclass(frozen=True)
 class WorkerLaunchDescriptor:
     """Immutable, bounded description of an approved worker runtime profile.
@@ -142,6 +157,7 @@ class WorkerLaunchDescriptor:
         except (UnicodeDecodeError, ValueError, RecursionError):
             raise WorkerLaunchDescriptorError("descriptor_json_invalid") from None
 
+        _validate_json_nesting(payload)
         if not isinstance(payload, dict) or frozenset(payload) != _FIELDS:
             raise WorkerLaunchDescriptorError("descriptor_fields_invalid")
         specialist_ids = payload["specialist_ids"]
