@@ -1,0 +1,126 @@
+"""Read-only bounded inspection of pinned skill dependency manifests."""
+from __future__ import annotations
+import json
+import re
+from typing import Any, Callable
+
+MAX_FILES = 32
+MAX_FILE_BYTES = 256 * 1024
+MAX_TOTAL_BYTES = 1024 * 1024
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_SPEC = re.compile(r"^(?:(?:==|!=|>=|<=|>|<)\d+(?:\.\d+){0,5})(?:,(?:==|!=|>=|<=|>|<)\d+(?:\.\d+){0,5})*$")
+_RECOGNIZED = {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock", "environment.yml", "environment.yaml", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "Gemfile", "Gemfile.lock", "composer.json", "pom.xml", "build.gradle", "build.gradle.kts", "gradle.properties"}
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate_json_key")
+        result[key] = value
+    return result
+
+
+def _safe_path(path: Any, prefix: str) -> bool:
+    if not isinstance(path, str) or not path or len(path) > 500 or path.startswith("/") or "\\" in path:
+        return False
+    parts = path.split("/")
+    return not any(part in {"", ".", ".."} for part in parts) and path.startswith(prefix) and len(path) > len(prefix)
+
+
+def _parse_requirements(raw: bytes) -> dict[str, Any]:
+    try:
+        lines = raw.decode("utf-8").splitlines()
+    except UnicodeError:
+        return {"status": "unknown", "declarations": [], "detail": "requirements file is not UTF-8"}
+    if len(lines) > 2000:
+        return {"status": "unknown", "declarations": [], "detail": "too many requirement lines"}
+    declarations, unknown = [], False
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(.*)", line)
+        if not match or len(line) > 512 or line.startswith("-") or any(x in line for x in ("@", ";", "#")):
+            unknown = True
+            continue
+        name, spec = match.groups()
+        if not _NAME.fullmatch(name) or (spec and not _SPEC.fullmatch(spec)):
+            unknown = True
+            continue
+        declarations.append({"ecosystem": "python", "name": name, "specifier": spec})
+        if len(declarations) > 256:
+            return {"status": "unknown", "declarations": [], "detail": "too many package declarations"}
+    return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "simple numeric Python constraints only; includes, markers, transitive and native requirements are unresolved"}
+
+
+def _parse_package_json(raw: bytes) -> dict[str, Any]:
+    try:
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        return {"status": "unknown", "declarations": [], "detail": "malformed JSON or duplicate keys"}
+    if not isinstance(value, dict):
+        return {"status": "unknown", "declarations": [], "detail": "package.json root must be an object"}
+    declarations, unknown = [], bool(value.get("scripts")) or bool(value.get("workspaces")) or "engines" in value
+    for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+        packages = value.get(section, {})
+        if not isinstance(packages, dict) or len(packages) > 256:
+            unknown = True
+            continue
+        for name, spec in packages.items():
+            if not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(spec, str) or not spec or len(spec) > 160:
+                unknown = True
+                continue
+            declarations.append({"ecosystem": "npm", "name": name, "specifier": spec})
+    return {"status": "unknown" if unknown or declarations else "partial", "declarations": declarations[:256], "detail": "npm semver, scripts, workspaces, engines and transitive dependencies are unresolved"}
+
+
+def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directory: str, fetch_blob: Callable[[str, int], bytes]) -> dict[str, Any]:
+    """Inspect regular manifest blobs under a pinned skill directory, without execution."""
+    prefix = skill_directory + "/" if skill_directory else ""
+    candidates = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path")
+        if not _safe_path(path, prefix):
+            continue
+        name = path.rsplit("/", 1)[-1]
+        if name in _RECOGNIZED or (name.startswith("requirements-") and name.endswith(".txt")):
+            candidates.append(item)
+    candidates.sort(key=lambda item: item["path"])
+    unresolved, manifests, declarations = [], [], []
+    total = 0
+    if len(candidates) > MAX_FILES:
+        unresolved.append({"reason": "manifest_count_limit", "count": len(candidates)})
+    for item in candidates[:MAX_FILES]:
+        path, name = item["path"], item["path"].rsplit("/", 1)[-1]
+        if item.get("type") != "blob" or item.get("mode") != "100644":
+            unresolved.append({"path": path, "reason": "not_regular_non_executable_blob"})
+            continue
+        sha, size = item.get("sha"), item.get("size")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha) or type(size) is not int or not 1 <= size <= MAX_FILE_BYTES:
+            unresolved.append({"path": path, "reason": "invalid_blob_metadata"})
+            continue
+        if total + size > MAX_TOTAL_BYTES:
+            unresolved.append({"path": path, "reason": "aggregate_size_limit"})
+            break
+        total += size
+        if name not in {"requirements.txt", "package.json"} and not (name.startswith("requirements-") and name.endswith(".txt")):
+            unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_manifest_format"})
+            continue
+        try:
+            raw = fetch_blob(sha, size)
+            if not isinstance(raw, bytes) or len(raw) != size:
+                raise ValueError("blob_size_mismatch")
+        except Exception:
+            unresolved.append({"path": path, "blob_sha": sha, "reason": "blob_fetch_or_verification_failed"})
+            continue
+        parsed = _parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") else _parse_package_json(raw)
+        for declaration in parsed["declarations"]:
+            declarations.append({**declaration, "source_path": path, "blob_sha": sha})
+        manifests.append({"path": path, "blob_sha": sha, "format": name, "status": parsed["status"], "detail": parsed["detail"]})
+        if parsed["status"] == "unknown":
+            unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_or_malformed_contents"})
+    status = "unknown" if unresolved or any(x["status"] == "unknown" for x in manifests) else "partial" if manifests else "not_detected"
+    return {"schema_version": 1, "status": status, "manifests": manifests, "declarations": declarations[:256], "unresolved": unresolved[:MAX_FILES + 1], "bytes_inspected": total, "execution_performed": False, "dependency_installation_performed": False}
