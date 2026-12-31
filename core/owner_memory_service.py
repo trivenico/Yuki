@@ -109,6 +109,17 @@ class OwnerMemoryService:
             raise ValueError("invalid_owner_memory_guard_operation")
         return getattr(self._erasure_fence, f"owner_{operation}_guard")(owner_id=owner_id)
 
+    def _lifecycle_lock_path(self, owner_id: str) -> Path:
+        """Return a stable owner lock outside the lazily-created memory namespace.
+
+        Consent revocation must serialize with enable/read/write operations even
+        when an owner has never created a memory namespace. Keeping the lock
+        beside the consent store avoids creating that namespace just to disable
+        memory, while preserving one cross-process lock identity per owner.
+        """
+        key = hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
+        return self.consent.path.parent / ".owner-memory-lifecycle" / key
+
     def status(self, user: Any) -> dict[str, bool]:
         user_id = self._user_id(user)
         with self._owner_guard(user_id, "read"):
@@ -121,10 +132,9 @@ class OwnerMemoryService:
         # Verify secure storage is available before enabling model-context consent.
         if enabled:
             self._store(user)
-        key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
-        namespace = self.root / key
+        lifecycle_path = self._lifecycle_lock_path(user_id)
         guard = "write" if enabled else "cleanup"
-        with file_lock(namespace / ".lifecycle"):
+        with file_lock(lifecycle_path):
             with self._owner_guard(user_id, guard):
                 self.consent.set_enabled(user_id, enabled)
         return {"enabled": enabled}
@@ -132,7 +142,7 @@ class OwnerMemoryService:
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
         user_id = self._user_id(user)
         store = self._store(user)
-        with file_lock(store.path.parent / ".lifecycle"):
+        with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "write"):
                 if not self.consent.is_enabled(user_id):
                     raise PermissionError("memory_consent_required")
@@ -143,7 +153,7 @@ class OwnerMemoryService:
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("memory_list_limit_invalid")
         store = self._store(user)
-        with file_lock(store.path.parent / ".lifecycle"):
+        with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "read"):
                 if not self.consent.is_enabled(user_id):
                     return []
@@ -157,7 +167,7 @@ class OwnerMemoryService:
 
         user_id = self._user_id(user)
         store = self._store(user)
-        with file_lock(store.path.parent / ".lifecycle"):
+        with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "read"):
                 if not self.consent.is_enabled(user_id):
                     return []
@@ -170,7 +180,7 @@ class OwnerMemoryService:
         # Explicit deletion remains available after consent is withdrawn.
         user_id = self._user_id(user)
         store = self._store(user)
-        with file_lock(store.path.parent / ".lifecycle"):
+        with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "cleanup"):
                 return store.delete(memory_id)
 
@@ -183,7 +193,7 @@ class OwnerMemoryService:
         """
         user_id = self._user_id(user)
         store = self._store(user)
-        with file_lock(store.path.parent / ".lifecycle"):
+        with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "cleanup"):
                 self.consent.set_enabled(user_id, False)
                 deleted = store.clear()
@@ -216,8 +226,7 @@ class OwnerMemoryService:
                 if not service.consent.is_enabled(owner_id):
                     yield False
                     return
-                namespace = service.root / hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
-                with file_lock(namespace / ".lifecycle"):
+                with file_lock(service._lifecycle_lock_path(owner_id)):
                     with service._owner_guard(owner_id, "read"):
                         yield service.consent.is_enabled(owner_id)
 
@@ -230,10 +239,10 @@ class OwnerMemoryService:
                 adapter = MemoryContextAdapter(
                     store,
                     enabled=lambda: service.consent.is_enabled(owner_id),
-                    lifecycle_path=store.path.parent / ".lifecycle",
+                    lifecycle_path=service._lifecycle_lock_path(owner_id),
                     embed=service._embedding_provider,
                 )
-                with file_lock(store.path.parent / ".lifecycle"):
+                with file_lock(self._lifecycle_lock_path(user_id)):
                     with service._owner_guard(owner_id, "read"):
                         if not service.consent.is_enabled(owner_id):
                             return []
@@ -259,7 +268,7 @@ class OwnerMemoryService:
                 identity = type("VerifiedOwner", (), {"user_id": owner_id})()
                 store = service._store(identity)
                 from companion.memory_intelligence import analyze_memories
-                with file_lock(store.path.parent / ".lifecycle"):
+                with file_lock(self._lifecycle_lock_path(user_id)):
                     with service._owner_guard(owner_id, "read"):
                         if not service.consent.is_enabled(owner_id):
                             return []

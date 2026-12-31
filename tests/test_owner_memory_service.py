@@ -55,6 +55,28 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "memory_consent_required"):
             self.service.remember(self.owner, "must not be recreated")
 
+    def test_disabling_memory_for_new_owner_does_not_create_owner_namespace(self):
+        self.assertFalse(self.service.root.exists())
+        self.assertEqual(self.service.set_enabled(self.owner, False), {"enabled": False})
+        self.assertFalse(self.service.root.exists())
+        lock_directory = self.service.consent.path.parent / ".owner-memory-lifecycle"
+        self.assertTrue(lock_directory.is_dir())
+        self.assertTrue(any(lock_directory.iterdir()))
+
+    def test_owner_lifecycle_lock_path_is_stable_across_service_instances(self):
+        other_service = OwnerMemoryService(
+            self.service.root,
+            MemoryConsentStore(self.service.consent.path),
+        )
+        self.assertEqual(
+            self.service._lifecycle_lock_path(self.owner.user_id),
+            other_service._lifecycle_lock_path(self.owner.user_id),
+        )
+        self.assertNotEqual(
+            self.service._lifecycle_lock_path(self.owner.user_id),
+            self.service._lifecycle_lock_path(self.other.user_id),
+        )
+
     def test_lazy_context_exposes_live_consent_state_to_conversations(self):
         adapter = self.service.context_for_owner(self.owner.user_id)
         self.assertFalse(adapter.context_enabled)
