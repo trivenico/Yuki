@@ -5081,3 +5081,18 @@ Decision: issue #566's core API implementation is present, but keep the issue op
 ### Exact-head CI snapshot
 
 For main `76cf06c`, the quality-gate matrix was still queued (25 jobs); the desktop packaging workflow had one Windows job in progress and Ubuntu queued. No full-suite pass is claimed. The next docs-only reconciliation commit will trigger a new exact-head workflow snapshot.
+
+
+## Mainline reconciliation update — 2026-12-31 (device credential custody)
+
+Main HEAD after the device-vault implementation: `e6b380d5ad4342345ae9a717d0a6e5872fae1c37`.
+
+The earlier issue #566 note identified environment-variable token custody as a remaining gap. That gap has now been addressed in main:
+
+- `core/device_credential_store.py` explicitly constructs the current OS's Windows Credential Manager, macOS Keychain or Linux Secret Service backend; it does not use keyring automatic backend selection.
+- Tokens are keyed by a SHA-256 digest of the local owner namespace plus paired device ID. The local owner ID is a namespace, **not authentication proof**; the OS account and native credential manager are the local trust boundary.
+- `yuki device-credentials store/remove` imports through a hidden prompt, requires confirmation for replacement/deletion, verifies persistence/deletion, and does not print tokens.
+- `yuki device-agent --device-id DEVICE_ID` retrieves the token from the native vault. The old `YUKI_DEVICE_TOKEN` environment-token path is removed.
+- The `device-agent` optional dependency group provides keyring without adding it to the minimal core installation.
+
+Release gates still outstanding: exact-head CI, real native backend acceptance on Windows/macOS/Linux, Linux Secret Service session availability, recovery and revocation operations, and public TLS/reverse-proxy deployment evidence. Unit fakes do not establish native OS integration. No production certification is implied.

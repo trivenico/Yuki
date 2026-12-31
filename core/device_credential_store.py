@@ -55,7 +55,11 @@ def _native_backend():
 
 
 class DeviceCredentialStore:
-    """Store a device bearer token under a hashed local-owner/device key."""
+    """Store a device bearer token under a hashed local-owner/device key.
+
+    The local owner ID is a namespace only, not proof of authentication. The
+    OS account and its native credential manager remain the local trust boundary.
+    """
 
     def __init__(self, owner_id: str, *, backend: PasswordBackend | None = None):
         if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 256:
