@@ -33,8 +33,13 @@ class OwnerMemoryService:
         requested = Path(root).expanduser()
         if requested.is_symlink():
             raise ValueError("owner_memory_root_must_not_be_symlink")
-        self.root = ensure_private_directory(requested)
-        self._assert_private_directory(self.root, "owner_memory_root_unsafe")
+        # Keep construction side-effect free. In particular, a disabled
+        # memory context must not create its storage directory or require a
+        # keyring. The directory is created only when an enabled operation
+        # actually opens an owner store.
+        self.root = requested
+        if self.root.exists():
+            self._assert_private_directory(self.root, "owner_memory_root_unsafe")
         if store_factory is not None and not callable(store_factory):
             raise TypeError("store_factory must be callable")
         if embedding_provider is not None and not callable(embedding_provider):
@@ -69,6 +74,11 @@ class OwnerMemoryService:
 
     def _store(self, user: Any) -> MemoryStore:
         user_id = self._user_id(user)
+        # Lazy root creation preserves the no-storage-side-effects contract
+        # while retaining the same private-directory checks before any data
+        # is read or written.
+        self.root = ensure_private_directory(self.root)
+        self._assert_private_directory(self.root, "owner_memory_root_unsafe")
         key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
         namespace = self.root / key
         if namespace.is_symlink():
