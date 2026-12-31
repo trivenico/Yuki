@@ -98,6 +98,8 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         extras = [
             {"path": "skills/research/requirements.txt", "type": "blob", "mode": "100644", "sha": "c" * 40, "size": 12},
             {"path": "skills/research/scripts/run.sh", "type": "blob", "mode": "100755", "sha": "d" * 40, "size": 12},
+            {"path": "skills/research/vendor/requirements-dev.txt", "type": "blob", "mode": "100644", "sha": "f" * 40, "size": 12},
+            {"path": "skills/research/vendor/bin/tool", "type": "blob", "mode": "120000", "sha": "a" * 40, "size": 12},
             {"path": "skills/other/pyproject.toml", "type": "blob", "mode": "100644", "sha": "e" * 40, "size": 12},
         ]
         values = response_map(extra_entries=extras)
@@ -107,8 +109,9 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         )
         inventory = result["dependency_manifest_inventory"]
         self.assertEqual(inventory["status"], "unknown")
-        self.assertEqual(inventory["paths"], ["skills/research/requirements.txt"])
+        self.assertEqual(inventory["paths"], ["skills/research/requirements.txt", "skills/research/vendor/requirements-dev.txt"])
         self.assertIn("skills/research/scripts/run.sh", result["unsupported_tree_entries"])
+        self.assertIn("skills/research/vendor/bin/tool", result["unsupported_tree_entries"])
         self.assertNotIn("skills/other/pyproject.toml", inventory["paths"])
         self.assertEqual(len(values), 3, "manifest and executable blobs must not be fetched")
 

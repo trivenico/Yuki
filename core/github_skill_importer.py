@@ -114,7 +114,7 @@ def fetch_pinned_skill(
         path for item in entries if isinstance(item, dict)
         for path in [item.get("path")]
         if isinstance(path, str) and path.startswith(prefix)
-        and path[len(prefix):].count("/") == 0
+        and path[len(prefix):] != ""
         and (path.rsplit("/", 1)[-1] in manifest_names
              or (path.rsplit("/", 1)[-1].startswith("requirements-")
                  and path.rsplit("/", 1)[-1].endswith(".txt")))
