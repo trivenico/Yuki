@@ -555,7 +555,7 @@ class YukiCliTests(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as root:
             original = Path(root) / "original.md"
-            original.write_text("---\\nname: safe-guidance\\ndescription: Guidance only\\n---\\nOriginal.\\n", encoding="utf-8")
+            original.write_text("---\nname: safe-guidance\ndescription: Guidance only\n---\nOriginal.\n", encoding="utf-8")
             owner = load_or_create_local_owner_id(root)
             with patch.dict("os.environ", {"YUKI_HOME": root}):
                 catalog = ExternalSkillCatalog(owner_id=owner)
@@ -568,7 +568,7 @@ class YukiCliTests(unittest.TestCase):
                 "dependency_manifest_inventory": {"status": "unknown", "paths": ["skills/safe/requirements.txt"]},
                 "unsupported_tree_entries": ["skills/safe/run.sh"],
             }
-            raw = b"---\\nname: safe-guidance\\ndescription: Guidance only\\n---\\nUpdated.\\n"
+            raw = b"---\nname: safe-guidance\ndescription: Guidance only\n---\nUpdated.\n"
             output = []
             with patch.dict("os.environ", {"YUKI_HOME": root}), patch(
                 "yuki_cli.importlib.util.find_spec", return_value=None
