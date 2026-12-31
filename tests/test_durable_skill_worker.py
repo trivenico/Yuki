@@ -299,14 +299,21 @@ class DurableSkillWorkerTests(unittest.TestCase):
 
         task = self.submit("read_demo", "must-not-run", key="missing-generation")
         self.approvals.approve("read_demo", "must-not-run")
+        class NoInvokeRuntime:
+            invoked = False
+            def invoke(self, _skill_name, _argument):
+                self.invoked = True
+                raise AssertionError("missing claim generation must prevent invocation")
+
+        runtime = NoInvokeRuntime()
         worker = DurableSkillWorker(
-            MissingGenerationEngine(), self.runtime, worker_id="missing-generation-worker"
+            MissingGenerationEngine(), runtime, worker_id="missing-generation-worker"
         )
         worker.engine.engine = self.engine
         result = worker.run_once()
         self.assertEqual(result["status"], "missing_lease_generation")
         self.assertEqual(self.engine.get_task(task["id"])["state"], "running")
-        self.assertEqual(self.low_risk.execute("sentinel"), {"ok": True, "message": "done:sentinel", "secret_output": "do-not-persist"})
+        self.assertFalse(runtime.invoked)
 
     def test_worker_never_claims_unregistered_skill_as_success(self):
         task = self.submit("not_registered", key="missing-skill")
