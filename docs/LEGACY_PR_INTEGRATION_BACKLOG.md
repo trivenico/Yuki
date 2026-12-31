@@ -5220,3 +5220,20 @@ No PR was created, merged or closed. No tests are claimed as run.
 - The PR's own contract says external exports/logs/backups/replicas, OAuth provider transports, trusted process-fence recovery, restore-time tombstone replay and independent receipt verification remain incomplete. Its supervisor is a finite-cycle scheduler unit, not a deployment-integrated daemon. The PR explicitly says account-wide erasure is not production-ready.
 - Decision: keep consequential account-erasure intake disabled. Do not copy the 1,065-line coordinator or its broad cross-store changes without a current-main dependency map, authenticated lifecycle composition, per-store crash/fault tests, restore and backup proof, and exact-head cross-platform CI. The current learning deletion endpoint remains learning-only, not account-wide erasure.
 - Current main's 17 push workflows triggered by this commit were all queued at the check; the previously observed quality-gate run still exposed 25 queued jobs. No new CI pass or production readiness is claimed. No PR was created, merged or closed; no branch was deleted.
+
+
+## 31 December 2026 — current-main PR recheck
+
+The following historical proposals were rechecked against current main after the sandbox worker review:
+
+- PR #1598: open/draft, mergeable=false, branch=undefined, head=undefined, base=undefined. Metadata mergeability is not an integration decision.
+- PR #1606: open/draft, mergeable=true, branch=undefined, head=undefined, base=undefined. Metadata mergeability is not an integration decision.
+- PR #1614: open/ready, mergeable=true, branch=undefined, head=undefined, base=undefined. Metadata mergeability is not an integration decision.
+
+- **#1598 account erasure:** keep open and do not merge. Current main has the durable request ledger, signed single-use stage receipts and owner tombstone fence, but those are primitives, not a fully composed authenticated erasure lifecycle. The PR is non-mergeable and still spans a broad integration stack. External provider revocation, all data-store participation, backup/replica restore tombstone replay and independently verified completion receipts remain acceptance requirements.
+- **#1606 erasure-fence conversation integration:** do not merge wholesale despite mergeable metadata. Its 200-plus-file change set crosses API/runtime, auth, device reservations, learning, OAuth, backup/restore, workers, knowledge, and erasure. Main already contains the shared owner erasure fence and a memory/conversation vertical slice; the PR's broad changes require a per-store authorization, transaction and restore-path audit. The candidate's inference reservation saga still conflicts with main's encrypted operation journal and pre-claim admission contract; keep inference admission fail-closed.
+- **#1614 OpenAI SDK dependency update:** do not merge while its base is stale and CI/compatibility evidence is absent. Validate supported Python versions, provider adapters, streaming/tool-call behavior, and lock/constraints before changing the dependency floor.
+
+Issue #576 remains blocked on a trusted pre-claim reservation saga with encrypted intent/outcome persistence, stable provider idempotency, exact reservation-generation binding, and cross-store crash/race recovery. Do not weaken the existing worker claim fence or remove the production 503 admission guard.
+
+No PRs were created, merged, or closed. This is a current-main reconciliation note, not a claim that the underlying product blockers are resolved.
