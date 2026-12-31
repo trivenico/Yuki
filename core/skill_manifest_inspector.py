@@ -54,10 +54,17 @@ def _parse_requirements(raw: bytes) -> dict[str, Any]:
     return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "simple numeric Python constraints only; includes, markers, transitive and native requirements are unresolved"}
 
 
+def _reject_json_constant(value: str) -> None:
+    raise ValueError("non_standard_json_constant")
+
+
 def _parse_package_json(raw: bytes) -> dict[str, Any]:
     try:
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
-    except (UnicodeError, json.JSONDecodeError, ValueError):
+        value = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_json_constant,
+        )
+    except (UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
         return {"status": "unknown", "declarations": [], "detail": "malformed JSON or duplicate keys"}
     if not isinstance(value, dict):
         return {"status": "unknown", "declarations": [], "detail": "package.json root must be an object"}
