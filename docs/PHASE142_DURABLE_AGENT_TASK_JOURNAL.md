@@ -24,3 +24,12 @@ Construct the journal after a worker claims the task, then pass it as the execut
 ## Validation
 
 Regression tests cover checkpoint persistence, sensitive-field exclusion, stale versions, worker identity, lease expiry, event allowlisting, and authorization failures. CI on the exact pull request head is required before merge.
+
+
+## Claim-generation fencing (current main)
+
+Each successful `DurableTaskEngine.claim()` increments a persisted monotonic `lease_generation` and returns that generation only in the claimant's claim response. Public task reads and task listings omit it. Every worker heartbeat, completion, failure, and rejection must present the exact generation returned by its own claim. Worker ID alone is not a lease credential: if the same worker ID is reused after expiry/recovery, an old process cannot renew or publish against the newer claim.
+
+The migration is additive for existing SQLite databases (legacy rows start at generation 0; first new claim becomes generation 1). This fence protects journal state transitions, not external side effects: the executor must still stop or reconcile an old process before retrying side-effecting work. The durable task journal remains distinct from the production skill worker and does not itself certify sandbox isolation.
+
+Acceptance tests cover same-worker-ID reclaim, old-generation heartbeat/complete/fail/reject rejection, claim-only generation visibility, and legacy-schema migration. Exact-head CI is required before production use.

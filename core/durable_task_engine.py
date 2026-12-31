@@ -49,7 +49,8 @@ class DurableTaskEngine:
               task_type TEXT NOT NULL, payload_json TEXT NOT NULL, result_json TEXT,
               state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','failed','cancelled')),
               idempotency_key TEXT NOT NULL, submission_fingerprint TEXT, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL,
-              available_at REAL NOT NULL, lease_owner TEXT, lease_until REAL, last_error TEXT,
+              available_at REAL NOT NULL, lease_owner TEXT, lease_until REAL,
+              lease_generation INTEGER NOT NULL DEFAULT 0, last_error TEXT,
               created_at REAL NOT NULL, updated_at REAL NOT NULL, UNIQUE(goal_id,idempotency_key));
             CREATE INDEX IF NOT EXISTS tasks_claim_idx ON tasks(state,available_at,created_at);
             CREATE INDEX IF NOT EXISTS tasks_goal_idx ON tasks(goal_id,created_at);
@@ -66,6 +67,8 @@ class DurableTaskEngine:
             task_columns = {row["name"] for row in c.execute("PRAGMA table_info(tasks)")}
             if "submission_fingerprint" not in task_columns:
                 c.execute("ALTER TABLE tasks ADD COLUMN submission_fingerprint TEXT")
+            if "lease_generation" not in task_columns:
+                c.execute("ALTER TABLE tasks ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0")
 
     def close(self):
         """Release engine-owned resources. Safe to call more than once."""
@@ -182,57 +185,70 @@ class DurableTaskEngine:
               ORDER BY t.available_at,t.created_at,t.id LIMIT 1""",(now,)).fetchone()
             if row is None: c.commit(); return None
             until=now+lease_seconds
-            changed=c.execute("UPDATE tasks SET state='running',lease_owner=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE id=? AND state='queued'",
+            changed=c.execute("UPDATE tasks SET state='running',lease_owner=?,lease_until=?,lease_generation=lease_generation+1,attempts=attempts+1,updated_at=? WHERE id=? AND state='queued'",
                               (worker_id,until,now,row["id"])).rowcount
             if changed!=1: c.rollback(); return None
-            self._event(c,row["goal_id"],row["id"],"task.claimed",{"worker_id":worker_id,"attempt":row["attempts"]+1,"lease_until":until})
+            current=c.execute("SELECT lease_generation FROM tasks WHERE id=?",(row["id"],)).fetchone()
+            generation=current["lease_generation"]
+            self._event(c,row["goal_id"],row["id"],"task.claimed",{"worker_id":worker_id,"attempt":row["attempts"]+1,"lease_until":until,"lease_generation":generation})
             c.commit()
-        return self.get_task(row["id"])
+        return self._get_task(row["id"], include_lease_generation=True)
 
-    def _owned(self,c,task_id,worker_id):
+    @staticmethod
+    def _validate_lease_generation(lease_generation):
+        if (not isinstance(lease_generation, int) or isinstance(lease_generation, bool)
+                or lease_generation < 1):
+            raise ValueError("lease_generation must be a positive integer")
+
+    def _owned(self,c,task_id,worker_id,lease_generation):
         r=c.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
         if r is None: raise TaskNotFound("task not found")
-        if r["state"]!="running" or r["lease_owner"]!=worker_id or r["lease_until"] is None or r["lease_until"]<=self.clock():
-            raise TaskConflict("worker does not hold a live lease")
+        if (r["state"]!="running" or r["lease_owner"]!=worker_id
+                or r["lease_generation"]!=lease_generation
+                or r["lease_until"] is None or r["lease_until"]<=self.clock()):
+            raise TaskConflict("worker does not hold the current live lease generation")
         return r
 
-    def heartbeat(self,task_id,worker_id,*,lease_seconds=60):
+    def heartbeat(self,task_id,worker_id,*,lease_generation,lease_seconds=60):
+        self._validate_lease_generation(lease_generation)
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 1<=lease_seconds<=3600: raise ValueError("lease_seconds must be an integer in 1..3600")
         now=self.clock()
         with closing(self._connect()) as c:
-            c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id); until=now+lease_seconds
-            c.execute("UPDATE tasks SET lease_until=?,updated_at=? WHERE id=?",(until,now,task_id))
-            self._event(c,r["goal_id"],task_id,"task.heartbeat",{"worker_id":worker_id,"lease_until":until}); c.commit()
+            c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id,lease_generation); until=now+lease_seconds
+            c.execute("UPDATE tasks SET lease_until=?,updated_at=? WHERE id=? AND lease_generation=?",(until,now,task_id,lease_generation))
+            self._event(c,r["goal_id"],task_id,"task.heartbeat",{"worker_id":worker_id,"lease_until":until,"lease_generation":lease_generation}); c.commit()
         return until
 
-    def complete(self,task_id,worker_id,result=None):
+    def complete(self,task_id,worker_id,result=None,*,lease_generation):
+        self._validate_lease_generation(lease_generation)
         result_json,now=self._json(result),self.clock()
         with closing(self._connect()) as c:
-            c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id)
-            c.execute("UPDATE tasks SET state='succeeded',result_json=?,lease_owner=NULL,lease_until=NULL,updated_at=? WHERE id=?",(result_json,now,task_id))
-            self._event(c,r["goal_id"],task_id,"task.succeeded",{"attempt":r["attempts"]})
+            c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id,lease_generation)
+            c.execute("UPDATE tasks SET state='succeeded',result_json=?,lease_owner=NULL,lease_until=NULL,updated_at=? WHERE id=? AND lease_generation=?",(result_json,now,task_id,lease_generation))
+            self._event(c,r["goal_id"],task_id,"task.succeeded",{"attempt":r["attempts"],"lease_generation":lease_generation})
             self._complete_goal_if_terminal(c,r["goal_id"],now); c.commit()
         return self.get_task(task_id)
 
-    def fail(self,task_id,worker_id,error,*,retry_delay_seconds=0):
+    def fail(self,task_id,worker_id,error,*,lease_generation,retry_delay_seconds=0):
         if not isinstance(error,str) or not error.strip(): raise ValueError("error must be non-empty")
         if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)) or not 0<=retry_delay_seconds<=86400 or not math.isfinite(retry_delay_seconds): raise ValueError("retry delay must be finite and 0..86400")
         # Worker exception text can contain credentials, prompts, or customer data.
         # Persist a stable safe marker rather than raw exception text.
+        self._validate_lease_generation(lease_generation)
         now,safe_error=self.clock(),"worker reported an error (details redacted)"
         with closing(self._connect()) as c:
-            c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id)
+            c.execute("BEGIN IMMEDIATE"); r=self._owned(c,task_id,worker_id,lease_generation)
             retry=r["attempts"]<r["max_attempts"]; state="queued" if retry else "failed"
             c.execute("UPDATE tasks SET state=?,available_at=?,last_error=?,lease_owner=NULL,lease_until=NULL,updated_at=? WHERE id=?",
                       (state,now+retry_delay_seconds,safe_error,now,task_id))
-            self._event(c,r["goal_id"],task_id,"task.retry_queued" if retry else "task.failed",{"attempt":r["attempts"],"error":safe_error})
+            self._event(c,r["goal_id"],task_id,"task.retry_queued" if retry else "task.failed",{"attempt":r["attempts"],"error":safe_error,"lease_generation":lease_generation})
             if not retry:
                 self._fail_blocked_descendants(c, r["goal_id"], now)
                 self._complete_goal_if_terminal(c,r["goal_id"],now)
             c.commit()
         return self.get_task(task_id)
 
-    def reject(self, task_id, worker_id, reason):
+    def reject(self, task_id, worker_id, reason, *, lease_generation):
         """Terminally reject a claimed task without consuming retry attempts.
 
         Only stable reason codes are accepted; caller-controlled detail is
@@ -245,17 +261,18 @@ class DurableTaskEngine:
         }
         if not isinstance(reason, str) or reason not in messages:
             raise ValueError("invalid task rejection reason")
+        self._validate_lease_generation(lease_generation)
         now = self.clock()
         safe_error = messages[reason]
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE")
-            r = self._owned(c, task_id, worker_id)
+            r = self._owned(c, task_id, worker_id, lease_generation)
             c.execute(
                 """UPDATE tasks SET state='failed',last_error=?,lease_owner=NULL,
                    lease_until=NULL,updated_at=? WHERE id=?""",
                 (safe_error, now, task_id),
             )
-            self._event(c, r["goal_id"], task_id, "task.rejected", {"reason": reason})
+            self._event(c, r["goal_id"], task_id, "task.rejected", {"reason": reason, "lease_generation": lease_generation})
             self._fail_blocked_descendants(c, r["goal_id"], now)
             self._complete_goal_if_terminal(c, r["goal_id"], now)
             c.commit()
@@ -269,7 +286,7 @@ class DurableTaskEngine:
             for r in rows:
                 retry=r["attempts"]<r["max_attempts"]; state="queued" if retry else "failed"
                 c.execute("UPDATE tasks SET state=?,lease_owner=NULL,lease_until=NULL,last_error='worker lease expired',updated_at=? WHERE id=?",(state,now,r["id"]))
-                self._event(c,r["goal_id"],r["id"],"task.lease_expired",{"attempt":r["attempts"],"retry":retry})
+                self._event(c,r["goal_id"],r["id"],"task.lease_expired",{"attempt":r["attempts"],"retry":retry,"lease_generation":r["lease_generation"]})
                 if not retry:
                     self._fail_blocked_descendants(c, r["goal_id"], now)
                     self._complete_goal_if_terminal(c,r["goal_id"],now)
@@ -282,7 +299,11 @@ class DurableTaskEngine:
         with closing(self._connect()) as c:
             c.execute("BEGIN IMMEDIATE"); r=c.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
             if r is None: raise TaskNotFound("task not found")
-            if r["state"] in TERMINAL: c.commit(); return self._decode(r)
+            if r["state"] in TERMINAL:
+                c.commit()
+                decoded=self._decode(r)
+                decoded.pop("lease_generation", None)
+                return decoded
             if r["state"] == "running":
                 raise TaskConflict(
                     "running task cannot be cancelled safely; wait for the worker to finish"
@@ -356,10 +377,18 @@ class DurableTaskEngine:
         if any_task and pending is None:
             c.execute("UPDATE goals SET state='completed',updated_at=? WHERE id=?",(now,goal_id)); self._event(c,goal_id,None,"goal.completed",{})
 
-    def get_task(self,task_id):
-        with closing(self._connect()) as c: r=c.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
+    def _get_task(self, task_id, *, include_lease_generation=False):
+        with closing(self._connect()) as c:
+            r=c.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
         if r is None: raise TaskNotFound("task not found")
-        return self._decode(r)
+        decoded=self._decode(r)
+        if not include_lease_generation:
+            decoded.pop("lease_generation", None)
+        return decoded
+
+    def get_task(self,task_id):
+        """Return task state without disclosing the claimant-only lease fence."""
+        return self._get_task(task_id)
 
     def get_goal(self,goal_id):
         with closing(self._connect()) as c: r=c.execute("SELECT * FROM goals WHERE id=?",(goal_id,)).fetchone()
@@ -368,7 +397,10 @@ class DurableTaskEngine:
 
     def list_tasks(self,goal_id):
         with closing(self._connect()) as c: rows=c.execute("SELECT * FROM tasks WHERE goal_id=? ORDER BY created_at,id",(goal_id,)).fetchall()
-        return [self._decode(r) for r in rows]
+        decoded=[self._decode(r) for r in rows]
+        for task in decoded:
+            task.pop("lease_generation", None)
+        return decoded
 
     def list_events(self,goal_id,*,after_id=0,limit=100):
         if not 1<=limit<=500: raise ValueError("limit must be 1..500")
