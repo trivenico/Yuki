@@ -337,6 +337,8 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             _write_json(report, output_fn)
             return 0
         if args.external_command == "update":
+            update_dependency_inventory = None
+            update_unsupported_tree_entries = None
             confirm = input_fn(f"Replace the current source for {args.skill_id} and reset review to quarantine? [y/N] ")
             if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
                 return 2
@@ -359,6 +361,8 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                 provenance, raw = fetch_pinned_skill(
                     repository_parts[0], repository_parts[1], args.commit, args.source_path,
                 )
+                update_dependency_inventory = provenance["dependency_manifest_inventory"]
+                update_unsupported_tree_entries = provenance["unsupported_tree_entries"]
                 with tempfile.TemporaryDirectory(prefix="yuki-skill-update-") as temporary:
                     source = Path(temporary) / "SKILL.md"
                     source.write_bytes(raw)
@@ -390,8 +394,12 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
             if not isinstance(confirm, str) or confirm.strip().lower() not in {"y", "yes"}:
                 return 2
             record = getattr(catalog, args.external_command)(args.skill_id, actor=owner, confirm=True)
-        _write_json({"skill_id": record["skill_id"], "trust_state": record["trust_state"],
-            "execution_enabled": False}, output_fn)
+        response = {"skill_id": record["skill_id"], "trust_state": record["trust_state"],
+            "execution_enabled": False}
+        if args.external_command == "update" and update_dependency_inventory is not None:
+            response["dependency_manifest_inventory"] = update_dependency_inventory
+            response["unsupported_tree_entries"] = update_unsupported_tree_entries
+        _write_json(response, output_fn)
         return 0
     except Exception as exc:
         output_fn(f"Yuki external skill operation failed ({type(exc).__name__}).")

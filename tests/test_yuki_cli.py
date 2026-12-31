@@ -549,6 +549,41 @@ class YukiCliTests(unittest.TestCase):
                 self.assertEqual(catalog.get("example.safe-guidance")["trust_state"], "quarantined")
 
 
+    def test_external_skill_cli_github_update_reports_dependency_inventory(self):
+        from core.external_skill_catalog import ExternalSkillCatalog
+        from core.local_owner_identity import load_or_create_local_owner_id
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as root:
+            original = Path(root) / "original.md"
+            original.write_text("---\\nname: safe-guidance\\ndescription: Guidance only\\n---\\nOriginal.\\n", encoding="utf-8")
+            owner = load_or_create_local_owner_id(root)
+            with patch.dict("os.environ", {"YUKI_HOME": root}):
+                catalog = ExternalSkillCatalog(owner_id=owner)
+                catalog.stage(original, skill_id="example.safe-guidance",
+                    repository="example/skills", source_path="skills/safe/SKILL.md",
+                    commit="a" * 40, actor=owner)
+            provenance = {
+                "repository": "example/skills", "path": "skills/safe/SKILL.md",
+                "commit": "b" * 40, "pack": {"license": "MIT"},
+                "dependency_manifest_inventory": {"status": "unknown", "paths": ["skills/safe/requirements.txt"]},
+                "unsupported_tree_entries": ["skills/safe/run.sh"],
+            }
+            raw = b"---\\nname: safe-guidance\\ndescription: Guidance only\\n---\\nUpdated.\\n"
+            output = []
+            with patch.dict("os.environ", {"YUKI_HOME": root}), patch(
+                "yuki_cli.importlib.util.find_spec", return_value=None
+            ), patch("core.github_skill_importer.fetch_pinned_skill", return_value=(provenance, raw)):
+                code = run_cli(["skills", "external", "update", "--id", "example.safe-guidance",
+                    "--repository", "example/skills", "--source-path", "skills/safe/SKILL.md",
+                    "--commit", "b" * 40], config_loader=lambda: {"workspace": root},
+                    input_fn=lambda _prompt: "y", output_fn=output.append)
+            self.assertEqual(code, 0)
+            payload = json.loads(output[0])
+            self.assertEqual(payload["dependency_manifest_inventory"]["status"], "unknown")
+            self.assertEqual(payload["unsupported_tree_entries"], ["skills/safe/run.sh"])
+            self.assertFalse(payload["execution_enabled"])
+
+
     def test_external_skill_cli_exposes_complete_metadata_lifecycle(self):
         from yuki_cli import build_parser
         parser = build_parser()
