@@ -157,11 +157,14 @@ not guessed. A positive report is not approval to execute the skill.
 The pinned GitHub importer performs read-only inspection of selected regular
 manifest blobs inside the skill directory. Each fetched blob is checked against
 the immutable Git tree entry, declared size and Git object SHA-1. Inspection is
-bounded to 32 files, 256 KiB per file and 1 MiB total. The initial parser
-supports simple numeric Python requirement clauses and a conservative
-package.json dependency-name inventory. Duplicate JSON keys are rejected.
-Includes, direct URLs, VCS references, environment markers, npm semver,
-workspace aliases, lifecycle scripts, lockfiles, TOML, native ABI/GPU needs,
-transitive dependencies and dynamic metadata remain unresolved/unknown. No
+bounded to 32 files, 256 KiB per file and 1 MiB total. The parser supports simple numeric Python requirement clauses, a conservative
+package.json dependency-name inventory, and bounded PEP 621 dependency-string
+inventory from `pyproject.toml`. Python 3.10 uses the declared conditional
+`tomli` fallback; Python 3.11+ uses `tomllib`. TOML dependency strings are
+inventoried, not resolved or declared compatible. Duplicate JSON keys and
+malformed TOML are rejected. Includes, direct URLs, VCS references, environment
+markers, npm semver, workspace aliases, lifecycle scripts, lockfiles, native
+ABI/GPU needs, transitive dependencies and dynamic metadata remain
+unresolved/unknown. No
 package is installed and no script or skill code is executed. Partial
 inspection is not a compatibility or execution-safety approval.

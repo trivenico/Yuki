@@ -132,7 +132,7 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
                 "group": group,
             })
     return {
-        "status": "unknown",
+        "status": "unknown" if unknown else "partial",
         "declarations": declarations[:256],
         "detail": "PEP 508 markers, direct URLs, extras, dynamic metadata, build requirements and dependency resolution are not evaluated",
     }
