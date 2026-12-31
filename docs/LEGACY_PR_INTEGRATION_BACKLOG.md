@@ -5146,3 +5146,29 @@ Specific incompatibilities found in the candidate:
 Decision: do not merge or cherry-pick #1606 wholesale. Preserve the production 503 guard on `POST /v1/inference/jobs`. A safe port still requires encrypted immutable pre-claim intent/outcome, trusted resource requirements, stable provider idempotency and secret custody, authoritative ambiguous-outcome resolution, exact reservation-generation binding, and durable cancellation/revocation compensation. Keep the worker claim-token fence unchanged.
 
 The audit was recorded on issue #576 (comment `8247108207`) and PR #1606 (comment `8247108810`). No PR was created, merged or closed, and no test execution is claimed.
+
+
+## Mainline reconciliation update — 2026-12-31 (durable sandbox execution and Phase 137)
+
+**Verified main HEAD before this note:** `1658b7eadb9d576659a7d9c4ce7b006b4263f774`.
+
+### Issue #345 / PR #1585 — isolated execution boundary
+
+Current mainline source review confirms:
+- `core/durable_task_engine.py` provides durable task persistence, idempotency, dependencies, leases and event records; it does not execute arbitrary task payloads.
+- `core/durable_skill_worker.py` only accepts the fixed `skill.invoke` type and enforces single-attempt execution, but its `_invoke_with_lease_heartbeat()` still calls `ApprovedSkillRuntime.invoke()` in-process.
+- `core/gate_first_sandbox_executor.py` is a separate opt-in execution path requiring Linux host preflight, trusted execution evidence, an execution-gate session, Docker lifecycle management and bounded post-execution monitoring. It is not integrated into the durable skill worker.
+
+Therefore arbitrary imported/untrusted skill execution remains blocked. The current safe state is a coordination worker with restricted in-process approved skill dispatch plus a distinct opt-in gate-first sandbox executor; it is not an integrated isolated execution service.
+
+PR #1585 (`integration/approval-bound-sandbox-execution-foundation`) was reviewed for its exact-task fingerprint, authenticated one-shot approval, owner-scoped submission, dedicated `sandbox.execution.v1` worker, audit lifecycle and process supervisor. Against current main its branch is 1,636 commits ahead / 2,411 behind; GitHub's compare response is capped at 300 changed files. Its own description still lists missing host-side runtime attestation, independent isolation validation, per-user quotas, real rootless UID/GID acceptance and multi-host coordination. Do not merge or cherry-pick wholesale. Recover narrow modules only after rebasing the contracts conceptually onto current main and adding focused integration/fault tests.
+
+Issue #345, issue #331 and PR #1585 received follow-up review comments (IDs `8247172512`, `8247173153`, and `8247173659`). No PR was created, merged or closed.
+
+### Issue #331 — Phase 137 rootless Podman
+
+The current recursive main tree does not contain `.github/workflows/phase137-rootless-podman.yml`, `automation/isolated_upgrade_worker.py`, or `automation/self_upgrade_coordinator.py`. The issue's required dedicated runner, protected environment, digest-pinned image provenance, actual workflow dispatch and independent isolation review remain unverified. Keep autonomous self-upgrade and promotion disabled. A PR-triggered CI run is not a substitute for the dedicated host acceptance workflow.
+
+### Exact-head CI
+
+The 17 push workflows for `1658b7eadb9d576659a7d9c4ce7b006b4263f774` were queued at the last check. The Yuki quality-gate matrix contained 25 queued jobs. No full-suite pass is claimed.
