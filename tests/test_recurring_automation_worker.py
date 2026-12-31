@@ -51,7 +51,8 @@ class RecurringAutomationWorkerTests(unittest.TestCase):
         )
 
     def test_explicit_run_materializes_and_enqueues_approval_gated_work(self):
-        worker = self.worker()
+        # Keep this historical fixture deterministic as wall-clock time advances.
+        worker = self.worker(max_catch_up_per_schedule=1)
         result = worker.run_once(["alice", "alice"])
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].owner_id, "alice")
