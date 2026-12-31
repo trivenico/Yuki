@@ -5226,9 +5226,9 @@ No PR was created, merged or closed. No tests are claimed as run.
 
 The following historical proposals were rechecked against current main after the sandbox worker review:
 
-- PR #1598: open/draft, mergeable=false, branch=undefined, head=undefined, base=undefined. Metadata mergeability is not an integration decision.
-- PR #1606: open/draft, mergeable=true, branch=undefined, head=undefined, base=undefined. Metadata mergeability is not an integration decision.
-- PR #1614: open/ready, mergeable=true, branch=undefined, head=undefined, base=undefined. Metadata mergeability is not an integration decision.
+- PR #1598: open/draft, non-mergeable; head `6afab8689ee3921137011f244afb6074b86f3209` on `privacy/account-erasure-contract-clean`, targeting historical base `integration/approval-bound-sandbox-execution-foundation` at `b34965f8f4acdcff1b9d292038da12ef7762be4c`.
+- PR #1606: open/draft; head `96eacbaa6c8d3a213689472cc05d0b3edcfd6700` on `integration/conversation-erasure-knowledge-dec19`, targeting historical base `fix/knowledge-runtime-protocol-contracts-dec19` at `b2a7f2b338e183df958b94c6220bd112483c2d79`. GitHub reports mergeable, but that base is not main.
+- PR #1614: open/ready; head `1b74824766def34c2278e0f2ead2881d60bf6692` on `dependabot/pip/openai-gte-3.76.0-and-lt-4.0`, targeting `main` at stale base `6cd0c46ec0eba60b8f450fb9299929bdaea2e817`. GitHub's current mergeability field is unknown (`null`); compatibility CI must decide.
 
 - **#1598 account erasure:** keep open and do not merge. Current main has the durable request ledger, signed single-use stage receipts and owner tombstone fence, but those are primitives, not a fully composed authenticated erasure lifecycle. The PR is non-mergeable and still spans a broad integration stack. External provider revocation, all data-store participation, backup/replica restore tombstone replay and independently verified completion receipts remain acceptance requirements.
 - **#1606 erasure-fence conversation integration:** do not merge wholesale despite mergeable metadata. Its 200-plus-file change set crosses API/runtime, auth, device reservations, learning, OAuth, backup/restore, workers, knowledge, and erasure. Main already contains the shared owner erasure fence and a memory/conversation vertical slice; the PR's broad changes require a per-store authorization, transaction and restore-path audit. The candidate's inference reservation saga still conflicts with main's encrypted operation journal and pre-claim admission contract; keep inference admission fail-closed.
