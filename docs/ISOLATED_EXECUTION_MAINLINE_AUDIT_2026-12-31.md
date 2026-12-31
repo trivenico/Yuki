@@ -81,3 +81,10 @@ One additional persistence detail: `DurableTaskEngine` records `lease_owner` and
 The existing `DockerGateContainerClient.remove_container()` does verify daemon-side absence for the exact full container ID; the monitor and executor already call it for cancellation/timeout/final cleanup. The missing link remains a durable worker that owns the task lease, observes lease loss/cancel/revoke, drives this exact-container kill, and commits only under the same claim generation. Keep the general in-process skill worker and autonomous side-effect execution disabled pending that integration.
 
 No branch code was merged. Branch comparisons are targeted reviews, not an exhaustive review of every repository branch.
+
+
+## Follow-up implementation — durable worker claim-fence propagation
+
+Mainline commits `c0fc807` and `3497041` / `cc52774` propagate the durable task's exact claim generation through the skill worker's heartbeat and every terminal transition. The worker refuses execution if the claim omits a valid generation. Tests cover the successful claim-bound completion path, fail-closed missing-generation path, successful lease renewal, heartbeat failure, and lost completion response.
+
+This fixes the journal API integration regression, not the sandbox-supervision gap. The skill still runs synchronously in-process. Lease heartbeat failure is detected after the skill returns; it does not terminate a running side effect. General autonomous skill execution must remain disabled pending supervised gate-first execution, exact-container termination, and lease-generation-fenced result publication.

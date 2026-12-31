@@ -33,3 +33,10 @@ Each successful `DurableTaskEngine.claim()` increments a persisted monotonic `le
 The migration is additive for existing SQLite databases (legacy rows start at generation 0; first new claim becomes generation 1). This fence protects journal state transitions, not external side effects: the executor must still stop or reconcile an old process before retrying side-effecting work. The durable task journal remains distinct from the production skill worker and does not itself certify sandbox isolation.
 
 Acceptance tests cover same-worker-ID reclaim, old-generation heartbeat/complete/fail/reject rejection, claim-only generation visibility, and legacy-schema migration. Exact-head CI is required before production use.
+
+
+## Worker integration update — claim-generation propagation
+
+The durable skill worker now carries the exact `lease_generation` returned by `claim()` through every subsequent operation: heartbeat renewal, task rejection, completion, failure and exception handling. It refuses to invoke a skill if a claim response omits or malforms the generation. Regression coverage exercises successful generation-bound transitions, missing-generation fail-closed behavior, heartbeat renewal and commit-response recovery.
+
+This closes the caller/API mismatch for the durable journal. It does **not** stop a running in-process skill after lease loss and does not integrate the gate-first Docker supervisor. The worker remains an in-process bridge and is not approved as a production isolation boundary.

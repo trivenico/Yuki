@@ -1,9 +1,10 @@
-"""Safe bridge from durable tasks to the registered-skill approval runtime.
+"""Lease-fenced bridge from durable tasks to the approved-skill runtime.
 
-Only the fixed skill.invoke task type is supported. This worker never
-interprets task payloads as code or shell commands. Tasks are single-attempt:
-after an uncertain execution outcome they must be reviewed and resubmitted,
-not automatically replayed.
+This worker validates the fixed skill.invoke task contract and fences every
+journal mutation with its exact claim generation. It still invokes the skill
+in-process: lease fencing is not process isolation or side-effect cancellation.
+Keep general autonomous/untrusted skill execution disabled until the separately
+supervised gate-first sandbox lifecycle is integrated.
 """
 from __future__ import annotations
 
