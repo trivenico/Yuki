@@ -86,7 +86,7 @@ class WebLauncherTests(unittest.TestCase):
             }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
                 run_web, "create_provider", return_value=provider
             ), patch.object(run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs), patch.object(
-                run_web, "EncryptedMemoryStore", side_effect=encrypted_store,
+                run_web, "EncryptedMemoryStore", new=encrypted_store,
             ), patch.object(
                 run_web.DeviceResourceReservationService,
                 "expire_stale_reservations",

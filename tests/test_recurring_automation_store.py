@@ -143,7 +143,11 @@ class RecurringAutomationStoreTests(unittest.TestCase):
 
     def test_validated_workflow_definition_survives_store_reopen(self):
         definition = [
-            {"name": "review", "action": "note", "argument": "Review the weekly summary"}
+            {
+                "name": "review", "action": "note",
+                "argument": "Review the weekly summary",
+                "requires_approval": True,
+            }
         ]
         schedule = self.store.create(
             owner_id="alice", name="Workflow schedule", rule=self.rule,

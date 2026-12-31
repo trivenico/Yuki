@@ -68,7 +68,8 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
     def test_migrates_existing_registry_schema_with_generation_one(self):
         import sqlite3
         legacy_path = str(Path(self.temp.name) / "legacy-registry.sqlite3")
-        with sqlite3.connect(legacy_path) as db:
+        db = sqlite3.connect(legacy_path)
+        try:
             db.execute("""
                 CREATE TABLE oauth_connections (
                     owner_id TEXT NOT NULL, provider_id TEXT NOT NULL,
@@ -81,6 +82,8 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
                 "INSERT INTO oauth_connections VALUES(?,?,?,?,?)",
                 ("owner-a", "p", "a", '["read"]', 100),
             )
+        finally:
+            db.close()
         migrated = SQLiteOAuthConnectionRegistry(legacy_path, clock=lambda: 1234)
         self.assertEqual(migrated.get(
             owner_id="owner-a", provider_id="p", account_id="a"
