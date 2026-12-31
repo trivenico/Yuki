@@ -224,8 +224,10 @@ class DurableSkillWorkerTests(unittest.TestCase):
         self.approvals.approve("read_demo", "commit-then-error")
         original_complete = self.engine.complete
 
-        def commit_then_raise(task_id, worker_id, result=None):
-            original_complete(task_id, worker_id, result)
+        def commit_then_raise(task_id, worker_id, result=None, *, lease_generation):
+            original_complete(
+                task_id, worker_id, result, lease_generation=lease_generation
+            )
             raise RuntimeError("simulated lost response")
 
         self.engine.complete = commit_then_raise
@@ -233,6 +235,78 @@ class DurableSkillWorkerTests(unittest.TestCase):
         self.assertEqual(result["task_id"], task["id"])
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(self.engine.get_task(task["id"])["state"], "succeeded")
+
+
+    def test_worker_passes_claim_generation_to_all_terminal_transitions(self):
+        class RecordingEngine:
+            def __init__(self, engine):
+                self.engine = engine
+                self.seen = []
+
+            def claim(self, worker_id, *, lease_seconds):
+                claim = self.engine.claim(worker_id, lease_seconds=lease_seconds)
+                self.generation = claim["lease_generation"]
+                return claim
+
+            def reject(self, task_id, worker_id, reason, *, lease_generation):
+                self.seen.append(("reject", lease_generation))
+                return self.engine.reject(
+                    task_id, worker_id, reason, lease_generation=lease_generation
+                )
+
+            def heartbeat(self, task_id, worker_id, *, lease_generation, lease_seconds):
+                self.seen.append(("heartbeat", lease_generation))
+                return self.engine.heartbeat(
+                    task_id, worker_id, lease_generation=lease_generation,
+                    lease_seconds=lease_seconds,
+                )
+
+            def complete(self, task_id, worker_id, result=None, *, lease_generation):
+                self.seen.append(("complete", lease_generation))
+                return self.engine.complete(
+                    task_id, worker_id, result, lease_generation=lease_generation
+                )
+
+            def fail(self, task_id, worker_id, error, *, lease_generation, retry_delay_seconds=0):
+                self.seen.append(("fail", lease_generation))
+                return self.engine.fail(
+                    task_id, worker_id, error, lease_generation=lease_generation,
+                    retry_delay_seconds=retry_delay_seconds,
+                )
+
+            def get_task(self, task_id):
+                return self.engine.get_task(task_id)
+
+        task = self.submit("read_demo", "fenced-worker", key="worker-generation")
+        self.approvals.approve("read_demo", "fenced-worker")
+        recording = RecordingEngine(self.engine)
+        worker = DurableSkillWorker(
+            recording, self.runtime, worker_id="recording-worker",
+            lease_seconds=2, heartbeat_interval_seconds=0.05,
+        )
+        result = worker.run_once()
+        self.assertEqual(result["state"], "succeeded")
+        self.assertIn(("complete", recording.generation), recording.seen)
+        self.assertTrue(all(generation == recording.generation
+                            for _, generation in recording.seen))
+
+    def test_worker_fails_closed_when_claim_has_no_generation(self):
+        class MissingGenerationEngine:
+            def claim(self, worker_id, *, lease_seconds):
+                task = self.engine.claim(worker_id, lease_seconds=lease_seconds)
+                task.pop("lease_generation", None)
+                return task
+
+        task = self.submit("read_demo", "must-not-run", key="missing-generation")
+        self.approvals.approve("read_demo", "must-not-run")
+        worker = DurableSkillWorker(
+            MissingGenerationEngine(), self.runtime, worker_id="missing-generation-worker"
+        )
+        worker.engine.engine = self.engine
+        result = worker.run_once()
+        self.assertEqual(result["status"], "missing_lease_generation")
+        self.assertEqual(self.engine.get_task(task["id"])["state"], "running")
+        self.assertEqual(self.low_risk.execute("sentinel"), {"ok": True, "message": "done:sentinel", "secret_output": "do-not-persist"})
 
     def test_worker_never_claims_unregistered_skill_as_success(self):
         task = self.submit("not_registered", key="missing-skill")
@@ -269,7 +343,7 @@ class DurableSkillWorkerTests(unittest.TestCase):
         )
         original_heartbeat = self.engine.heartbeat
 
-        def lose_heartbeat(task_id, worker_id, *, lease_seconds=60):
+        def lose_heartbeat(task_id, worker_id, *, lease_generation, lease_seconds=60):
             raise RuntimeError("simulated lease renewal failure")
 
         self.engine.heartbeat = lose_heartbeat
