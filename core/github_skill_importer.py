@@ -99,6 +99,42 @@ def fetch_pinned_skill(
     entries = tree_data.get("tree") if isinstance(tree_data, dict) else None
     if not isinstance(entries, list) or tree_data.get("truncated") is True:
         raise ValueError("github_tree_missing_or_truncated")
+    skill_directory = source_path.rsplit("/", 1)[0] if "/" in source_path else ""
+    prefix = skill_directory + "/" if skill_directory else ""
+    manifest_names = {
+        "pyproject.toml", "requirements.txt", "setup.cfg", "setup.py",
+        "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock",
+        "environment.yml", "environment.yaml", "package.json",
+        "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+        "Cargo.toml", "Cargo.lock", "go.mod", "go.sum",
+        "Gemfile", "Gemfile.lock", "composer.json", "pom.xml",
+        "build.gradle", "build.gradle.kts", "gradle.properties",
+    }
+    dependency_manifests = sorted({
+        path for item in entries if isinstance(item, dict)
+        for path in [item.get("path")]
+        if isinstance(path, str) and path.startswith(prefix)
+        and path[len(prefix):].count("/") == 0
+        and (path.rsplit("/", 1)[-1] in manifest_names
+             or (path.rsplit("/", 1)[-1].startswith("requirements-")
+                 and path.rsplit("/", 1)[-1].endswith(".txt")))
+    })
+    dependency_manifest_inventory = {
+        "status": "unknown" if dependency_manifests else "not_detected",
+        "paths": dependency_manifests[:64],
+        "truncated": len(dependency_manifests) > 64,
+        "detail": (
+            "Potential dependency manifests were found but their contents and transitive requirements were not assessed."
+            if dependency_manifests else
+            "No recognized top-level dependency manifest was found; undeclared or embedded requirements may still exist."
+        ),
+    }
+    unsupported_tree_entries = sorted({
+        item.get("path") for item in entries
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+        and item["path"].startswith(prefix)
+        and (item.get("mode") == "100755" or item.get("mode") == "120000")
+    })
     matches = [entry for entry in entries if isinstance(entry, dict) and entry.get("path") == source_path]
     if len(matches) != 1:
         raise ValueError("github_skill_path_not_unique")
@@ -137,5 +173,8 @@ def fetch_pinned_skill(
         "blob_sha": blob_sha,
         "content_sha256": hashlib.sha256(raw).hexdigest(),
         "verification": "github_api_pinned_git_object",
+        "dependency_manifest_inventory": dependency_manifest_inventory,
+        "unsupported_tree_entries": unsupported_tree_entries[:64],
+        "unsupported_tree_entries_truncated": len(unsupported_tree_entries) > 64,
     }
     return provenance | {"pack": pack}, raw

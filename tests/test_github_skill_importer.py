@@ -24,15 +24,15 @@ RAW = (
 BLOB = hashlib.sha1(b"blob " + str(len(RAW)).encode() + b"\0" + RAW).hexdigest()
 
 
-def response_map(*, mode="100644", commit=COMMIT, truncated=False, blob_sha=BLOB):
+def response_map(*, mode="100644", commit=COMMIT, truncated=False, blob_sha=BLOB, extra_entries=None):
     return {
         f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/commits/{COMMIT}": {
             "sha": commit, "commit": {"tree": {"sha": TREE}},
         },
         f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/git/trees/{TREE}?recursive=1": {
             "truncated": truncated,
-            "tree": [{"path": PATH, "type": "blob", "mode": mode,
-                      "sha": blob_sha, "size": len(RAW)}],
+            "tree": ([{"path": PATH, "type": "blob", "mode": mode,
+                      "sha": blob_sha, "size": len(RAW)}] + list(extra_entries or [])),
         },
         f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/git/blobs/{BLOB}": {
             "sha": BLOB, "encoding": "base64", "size": len(RAW),
@@ -93,6 +93,24 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         self.assertEqual(result["commit"], COMMIT)
         self.assertEqual(result["blob_sha"], BLOB)
         self.assertEqual(result["verification"], "github_api_pinned_git_object")
+
+    def test_inventories_skill_dependency_manifests_and_executable_entries_without_fetching(self):
+        extras = [
+            {"path": "skills/research/requirements.txt", "type": "blob", "mode": "100644", "sha": "c" * 40, "size": 12},
+            {"path": "skills/research/scripts/run.sh", "type": "blob", "mode": "100755", "sha": "d" * 40, "size": 12},
+            {"path": "skills/other/pyproject.toml", "type": "blob", "mode": "100644", "sha": "e" * 40, "size": 12},
+        ]
+        values = response_map(extra_entries=extras)
+        result, _raw = fetch_pinned_skill(
+            OWNER, REPOSITORY, COMMIT, PATH,
+            fetch_json=self.fetcher(values),
+        )
+        inventory = result["dependency_manifest_inventory"]
+        self.assertEqual(inventory["status"], "unknown")
+        self.assertEqual(inventory["paths"], ["skills/research/requirements.txt"])
+        self.assertIn("skills/research/scripts/run.sh", result["unsupported_tree_entries"])
+        self.assertNotIn("skills/other/pyproject.toml", inventory["paths"])
+        self.assertEqual(len(values), 3, "manifest and executable blobs must not be fetched")
 
     def test_rejects_branch_names_and_noncanonical_paths_before_network(self):
         fetch = lambda _url: self.fail("network must not be called")

@@ -307,6 +307,8 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                 "upstream_verification": provenance["verification"],
                 "verified_commit": provenance["commit"],
                 "verified_blob": provenance["blob_sha"],
+                "dependency_manifest_inventory": provenance["dependency_manifest_inventory"],
+                "unsupported_tree_entries": provenance["unsupported_tree_entries"],
                 "execution_enabled": False,
                 "next_step": "Review security and license before enabling; enablement does not execute the skill.",
             }, output_fn)
