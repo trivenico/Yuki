@@ -7,12 +7,14 @@ import re
 import secrets
 import stat
 from pathlib import Path
+from threading import RLock
 
 from core.portable_paths import data_root
 
 _OWNER_ID = re.compile(r"^local-[A-Za-z0-9_-]{24,64}$")
 _FILENAME = "local-owner-id"
 _LOCK_FILENAME = ".local-owner-id.lock"
+_THREAD_LOCK = RLock()
 
 
 @contextmanager
@@ -138,5 +140,8 @@ def load_or_create_local_owner_id(root: str | Path | None = None) -> str:
                 "Local Yuki owner identity parent must not be group/world writable or readable; "
                 "restrict the workspace directory to its owner."
             )
-    with _exclusive_identity_lock(directory):
-        return _load_or_create_locked(directory)
+    # Windows byte-range locks are process-scoped; this lock also serializes
+    # concurrent threads in the same process on every supported platform.
+    with _THREAD_LOCK:
+        with _exclusive_identity_lock(directory):
+            return _load_or_create_locked(directory)
