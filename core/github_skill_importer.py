@@ -16,6 +16,7 @@ import urllib.request
 from typing import Any, Callable
 
 from core.skill_packs import MAX_PACK_BYTES, read_skill_pack_bytes
+from core.skill_manifest_inspector import inspect_dependency_manifests
 
 _OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
@@ -59,6 +60,31 @@ def _fetch_json(url: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("github_api_invalid_response")
     return value
+
+
+
+def _fetch_verified_blob(fetch: Callable[[str], dict[str, Any]], root: str, blob_sha: str, size: int, *, max_bytes: int) -> bytes:
+    """Fetch one immutable Git blob and verify its identity, size and digest."""
+    if not isinstance(blob_sha, str) or not _SHA_RE.fullmatch(blob_sha):
+        raise ValueError("github_dependency_blob_identity_invalid")
+    if type(size) is not int or size < 1 or size > max_bytes:
+        raise ValueError("github_dependency_blob_size_invalid")
+    blob = fetch(f"{root}/git/blobs/{blob_sha}")
+    if not isinstance(blob, dict) or blob.get("sha") != blob_sha or blob.get("encoding") != "base64" or blob.get("size") != size:
+        raise ValueError("github_dependency_blob_metadata_mismatch")
+    encoded = blob.get("content")
+    if not isinstance(encoded, str) or len(encoded) > ((max_bytes + 2) // 3) * 4 + 16:
+        raise ValueError("github_dependency_blob_content_invalid")
+    try:
+        raw = base64.b64decode("".join(encoded.split()), validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("github_dependency_blob_base64_invalid") from exc
+    if len(raw) != size:
+        raise ValueError("github_dependency_blob_size_mismatch")
+    digest = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
+    if digest != blob_sha:
+        raise ValueError("github_dependency_blob_digest_mismatch")
+    return raw
 
 
 def fetch_pinned_skill(
@@ -120,15 +146,23 @@ def fetch_pinned_skill(
              or (path.rsplit("/", 1)[-1].startswith("requirements-")
                  and path.rsplit("/", 1)[-1].endswith(".txt")))
     })
+    manifest_assessment = inspect_dependency_manifests(
+        entries,
+        skill_directory=skill_directory,
+        fetch_blob=lambda sha, size: _fetch_verified_blob(
+            fetch, root, sha, size, max_bytes=256 * 1024,
+        ),
+    )
     dependency_manifest_inventory = {
-        "status": "unknown" if dependency_manifests else "not_detected",
+        "status": manifest_assessment["status"],
         "paths": dependency_manifests[:64],
         "truncated": len(dependency_manifests) > 64,
         "detail": (
-            "Potential dependency manifests were found but their contents and transitive requirements were not assessed."
+            "Potential dependency manifests were found; the bounded inspection is partial or unresolved."
             if dependency_manifests else
             "No recognized top-level dependency manifest was found; undeclared or embedded requirements may still exist."
         ),
+        "assessment": manifest_assessment,
     }
     unsupported_tree_entries = sorted({
         item.get("path") for item in entries
