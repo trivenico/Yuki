@@ -5012,3 +5012,34 @@ Current-main source recheck:
 Decision: do not merge or cherry-pick any of these branches as a unit. Prioritize a host-issued, revocable local principal and durable worker handoff; then close memory snapshot-generation fencing. Keep side-effecting execution fail-closed until exact-current-main race, replay, cancellation and recovery tests pass. No autonomous code promotion, merge or deployment.
 
 This was a repository comparison and source-contract review only; no application source was changed and no tests were executed in this pass. No PR was created, merged, closed or retargeted; no branch was rewritten or deleted.
+
+
+## Mainline reconciliation update — 2026-12-31 (sandbox and SQLite security)
+
+**Verified canonical main HEAD at review:** `870d40a07845874f603c90593c2ce46a713f74e9`.
+
+### Durable skill execution / PR #1585 / issue #345
+
+- Current main's `core/durable_skill_worker.py` still calls `ApprovedSkillRuntime.invoke()` in-process after claiming a durable `skill.invoke` task. The worker enforces one attempt and lease heartbeats, but a heartbeat failure cannot terminate an already-running in-process skill call.
+- Main separately contains an opt-in `GateFirstDockerSandboxExecutor` with exact task/spec/worker binding, operator-owned Linux host preflight, gate-only Docker lifecycle and bounded post-exec monitor.
+- The durable worker does not yet dispatch through that gate-first executor. These are separate code paths; the existence of the gate-first implementation is not evidence that durable skill invocations are sandboxed.
+- PR #1585 is an open draft with 1,019 commits and 299 changed files, based on `integration/digest-bound-sandbox-evidence`, not main. It reports mergeable=true against that historical base, but includes legacy sandbox API/automation paths absent from canonical main and describes its own execution path as disabled by default / not production-ready.
+- **Decision:** no wholesale merge. Keep arbitrary imported/untrusted skill execution disabled. Integrate only after a durable launch-intent protocol binds owner, task, worker claim, lease generation, execution-spec/image/argv digests, workspace and one-shot approval; persist exact container identity; reconcile cancellation, revocation, lease loss and restart; and verify artifact provenance, bounded output, fault/race tests, exact-head CI and independent security review.
+- PR #1585 and issue #345 were updated with this review. No PR was created, merged, closed or retargeted.
+
+### SQLite storage security / issue #269
+
+- Canonical `core/sqlite_file_security.py` now opens a validated POSIX parent directory and creates/opens the database relative to that directory descriptor, rejecting unsafe parent ownership/modes, symlinks, non-regular files and hard links; POSIX DB files are tightened to 0600.
+- This improves the earlier parent-path race boundary, but the descriptor is closed after the preparation helper returns and before the caller's SQLite connection opens by pathname. It therefore does not pin the final SQLite open to the same directory/file identity.
+- Windows ACL enforcement remains explicitly delegated to profile/installer policy; this repository code does not establish or verify a protected DACL on the database and parent directory. Existing POSIX tests do not prove Windows ACL behavior.
+- **Decision:** issue #269 remains open. Do not claim cross-platform private-storage guarantees until a Windows ACL implementation and installer integration are independently tested, and the POSIX SQLite open-time identity race is closed or explicitly mitigated.
+
+### Branch sampling
+
+Targeted branch searches for `security` and `sandbox` returned numerous historical candidates, including `security/sqlite-pinned-parent-dir-20261123`, `security/windows-sqlite-acl-design`, `feat/sandbox-execution-runtime-composition`, `feat/supervised-sandbox-worker-process`, `integration/approval-bound-sandbox-execution-foundation`, and `integration/digest-bound-sandbox-evidence`. These searches are targeted inventories, not a full audit of every branch or commit. None was merged in this update.
+
+### CI snapshot
+
+The full quality-gate run `52913053676` was still queued when last inspected (25 jobs queued). A separate workflow-engine safety run completed successfully. This is not a full-suite pass, nor a production sign-off. No local test run is claimed.
+
+**Next gate:** complete durable-worker-to-gate-first orchestration with persistent launch/recovery semantics; finish Windows SQLite DACL enforcement and POSIX open-time identity protection; then re-run exact-head cross-platform quality gates. Keep `main.py` a lightweight dispatcher and keep security/business logic modular.
