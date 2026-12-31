@@ -5172,3 +5172,23 @@ The current recursive main tree does not contain `.github/workflows/phase137-roo
 ### Exact-head CI
 
 The 17 push workflows for `1658b7eadb9d576659a7d9c4ce7b006b4263f774` were queued at the last check. The Yuki quality-gate matrix contained 25 queued jobs. No full-suite pass is claimed.
+
+
+## Mainline reconciliation update — 2026-12-31 (account-erasure runtime integration)
+
+**Verified main HEAD before this note:** `5227baf4519ec488da8496bc058dd13af0fca5b3`.
+
+### PR #1598 — account erasure lifecycle
+
+Current main contains:
+- `core/account_erasure_ledger.py`: durable owner-bound request/stage ledger, stage ordering, leases, recovery-token digest lookup, owner tombstones and evidence-verifier contract.
+- `core/account_erasure_receipts.py`: durable HMAC-signed, single-use stage receipts; signing keys are supplied by trusted host composition.
+- `core/owner_erasure_fence.py`: shared owner-work fencing used by selected runtime writers.
+
+These are foundations, not an account-erasure product flow. The ledger module explicitly performs metadata orchestration only; it does not delete data, revoke remote credentials, purge backups or claim completion. The current `api/runtime.py` and `api/launcher.py` do not compose an authenticated account-erasure API, coordinator, worker or supervisor. The current authenticated `DELETE /v1/learning` endpoint is learning-data deletion only and must not be represented as account-wide erasure.
+
+PR #1598 (`privacy/account-erasure-contract-clean`) proposes the missing intake/status API, coordinator, worker/supervisor and cross-store adapters. It is based on `integration/approval-bound-sandbox-execution-foundation`, not main; exact-head comparison reports 1,871 commits ahead / 2,412 behind, with the compare API capped at 300 changed files. It touches 64 files across auth, conversation, OAuth, knowledge, desktop backup, device pairing, learning and runtime composition. It is not safe to merge or cherry-pick wholesale.
+
+A follow-up review was recorded on PR #1598 (comment `8247236619`). Port only narrow components after current-main contract reconciliation and tests. Required gates before enabling an endpoint: authenticated owner intake and recovery; immediate owner work fencing and session revocation; every writer bound to the same fence; independently verified stage receipts; idempotent per-store deletion; encryption-key destruction only after dependent artifacts are purged; exports/logs/backups/replicas; crash/retry and partial-failure recovery; permanent restore tombstone; and exact-head CI plus independent security review. Never report account erasure complete until every required stage has independently verifiable completion evidence.
+
+No PR was created, merged or closed. No tests are claimed as run.
