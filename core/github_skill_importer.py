@@ -115,6 +115,7 @@ def fetch_pinned_skill(
         for path in [item.get("path")]
         if isinstance(path, str) and path.startswith(prefix)
         and path[len(prefix):] != ""
+        and item.get("type") == "blob" and item.get("mode") == "100644"
         and (path.rsplit("/", 1)[-1] in manifest_names
              or (path.rsplit("/", 1)[-1].startswith("requirements-")
                  and path.rsplit("/", 1)[-1].endswith(".txt")))

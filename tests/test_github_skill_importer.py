@@ -115,6 +115,27 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         self.assertNotIn("skills/other/pyproject.toml", inventory["paths"])
         self.assertEqual(len(values), 3, "manifest and executable blobs must not be fetched")
 
+    def test_dependency_inventory_ignores_tree_entries_and_executable_manifest_names(self):
+        extras = [
+            {"path": "skills/research/vendor/requirements.txt", "type": "tree", "mode": "040000"},
+            {"path": "skills/research/scripts/requirements-dev.txt", "type": "blob", "mode": "100755", "sha": "d" * 40, "size": 12},
+            {"path": "skills/research/pyproject.toml", "type": "blob", "mode": "100644", "sha": "e" * 40, "size": 12},
+        ]
+        values = response_map(extra_entries=extras)
+        result, _raw = fetch_pinned_skill(
+            OWNER, REPOSITORY, COMMIT, PATH,
+            fetch_json=self.fetcher(values),
+        )
+        self.assertEqual(
+            result["dependency_manifest_inventory"]["paths"],
+            ["skills/research/pyproject.toml"],
+        )
+        self.assertIn(
+            "skills/research/scripts/requirements-dev.txt",
+            result["unsupported_tree_entries"],
+        )
+        self.assertEqual(len(values), 3, "only the pinned SKILL.md blob is fetched")
+
     def test_rejects_branch_names_and_noncanonical_paths_before_network(self):
         fetch = lambda _url: self.fail("network must not be called")
         for commit in ("main", "a" * 39, "A" * 40):
