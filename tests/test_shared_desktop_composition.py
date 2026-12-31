@@ -201,7 +201,14 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         sessions = SimpleNamespace(current_identity=lambda: identity)
         memory = object()
         store_factory = lambda _config: None
-        skill_catalog_factory = lambda **kwargs: None
+        skill_catalog = SimpleNamespace(**{
+            name: (lambda *args, **kwargs: None)
+            for name in (
+                "stage", "stage_pinned", "list", "get", "inspect", "compatibility",
+                "review", "update", "remove", "enable", "disable", "revoke",
+            )
+        })
+        skill_catalog_factory = lambda **kwargs: skill_catalog
 
         build_shared_desktop_controller(
             config, provider=provider, identity=identity, sessions=sessions,

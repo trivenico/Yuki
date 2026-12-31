@@ -6,6 +6,7 @@ read-only health/audit inspection and one explicit, audited cooperative stop.
 from __future__ import annotations
 
 import asyncio
+import logging
 from core.http_auth import bearer_token_from_scope
 import json
 from urllib.parse import parse_qs
@@ -16,6 +17,7 @@ from automation.worker_fleet_observability import (
     stop_worker_fleet_with_report, worker_fleet_health_report,
 )
 
+_LOGGER = logging.getLogger(__name__)
 _PREFIX = "/v1/worker-fleet"
 _MAX_BODY = 1_000
 
@@ -108,7 +110,15 @@ class AuthenticatedWorkerFleetAPI:
             }:
                 return await self._respond(send, 405, {"error": "method_not_allowed"})
             return await self._respond(send, 404, {"error": "not_found"})
-        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            # Log only bounded machine-style reason codes; never echo query/body data.
+            reason = str(exc)
+            if not (1 <= len(reason) <= 64 and all(
+                character.islower() or character.isdigit() or character == "_"
+                for character in reason
+            )):
+                reason = type(exc).__name__
+            _LOGGER.info("worker_fleet_request_rejected reason=%s", reason)
             return await self._respond(send, 400, {"error": "invalid_request"})
         except Exception:
             return await self._respond(send, 500, {"error": "internal_error"})

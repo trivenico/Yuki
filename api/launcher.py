@@ -265,13 +265,8 @@ def create_app():
 
 
 def main():
-    try:
-        import uvicorn
-    except ImportError as exc:
-        raise SystemExit(
-            "Install the optional web extra: python -m pip install -e '.[web]'."
-        ) from exc
-
+    # Enforce the deployment boundary before importing optional server packages:
+    # even a minimal install must reject public binding deterministically.
     host = os.environ.get("YUKI_WEB_HOST", "127.0.0.1").strip()
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise SystemExit(
@@ -285,6 +280,12 @@ def main():
         raise SystemExit("YUKI_WEB_PORT must be an integer.") from exc
     if not 1 <= port <= 65535:
         raise SystemExit("YUKI_WEB_PORT must be between 1 and 65535.")
+    try:
+        import uvicorn
+    except ImportError as exc:
+        raise SystemExit(
+            "Install the optional web extra: python -m pip install -e '.[web]'."
+        ) from exc
     runtime = create_app()
     try:
         uvicorn.run(runtime, host=host, port=port, lifespan="on")
