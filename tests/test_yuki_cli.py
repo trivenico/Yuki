@@ -593,24 +593,68 @@ class YukiCliTests(unittest.TestCase):
     def test_device_agent_parser_exposes_safe_heartbeat_options(self):
         args = build_parser().parse_args([
             "device-agent", "--endpoint", "https://yuki.example.test",
-            "--interval", "45", "--once",
+            "--device-id", "device-123", "--interval", "45", "--once",
         ])
         self.assertEqual(args.command, "device-agent")
         self.assertEqual(args.endpoint, "https://yuki.example.test")
+        self.assertEqual(args.device_id, "device-123")
         self.assertEqual(args.interval, 45)
         self.assertTrue(args.once)
 
-    def test_device_agent_requires_out_of_band_token_without_loading_provider(self):
+    def test_device_agent_requires_device_id_without_loading_provider(self):
         output = []
         with patch.dict("os.environ", {}, clear=True):
             code = run_cli(
                 ["device-agent", "--endpoint", "https://yuki.example.test"],
                 output_fn=output.append,
-                config_loader=lambda: self.fail("device agent must not load provider config"),
+                config_loader=lambda: self.fail("device agent must validate arguments before loading config"),
                 provider_factory=lambda config: self.fail("device agent must not initialize provider"),
             )
         self.assertEqual(code, 2)
-        self.assertTrue(any("YUKI_DEVICE_TOKEN" in line for line in output))
+        self.assertTrue(any("--device-id" in line for line in output))
+        self.assertFalse(any("YUKI_DEVICE_TOKEN" in line for line in output))
+
+    def test_device_credential_store_parser_is_explicit_and_secret_free(self):
+        args = build_parser().parse_args([
+            "device-credentials", "store", "--device-id", "device-123",
+        ])
+        self.assertEqual(args.command, "device-credentials")
+        self.assertEqual(args.device_credentials_command, "store")
+        self.assertEqual(args.device_id, "device-123")
+        self.assertFalse(args.replace)
+
+    def test_device_credential_import_uses_hidden_prompt_and_never_echoes_token(self):
+        output = []
+        token = "x" * 32
+        with patch("core.device_credential_store.DeviceCredentialStore") as store_type, \\
+             patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-owner"):
+            code = run_cli(
+                ["device-credentials", "store", "--device-id", "device-123"],
+                config_loader=lambda: {"workspace": None},
+                password_input=lambda _prompt: token,
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0, output)
+        store_type.assert_called_once_with("local-owner")
+        store_type.return_value.store_token.assert_called_once_with(
+            "device-123", token, replace=False,
+        )
+        self.assertNotIn(token, output[0])
+
+    def test_device_credential_removal_requires_interactive_confirmation(self):
+        output = []
+        with patch("core.device_credential_store.DeviceCredentialStore") as store_type, \\
+             patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-owner"):
+            code = run_cli(
+                ["device-credentials", "remove", "--device-id", "device-123"],
+                config_loader=lambda: {"workspace": None},
+                input_fn=lambda _prompt: "DELETE",
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0, output)
+        store_type.return_value.delete_token.assert_called_once_with(
+            "device-123", confirmed=True,
+        )
 
 
     def test_operational_awareness_reads_redacted_local_task_summaries(self):
