@@ -13,6 +13,10 @@ import math
 import threading
 
 
+class _LeaseHeartbeatError(RuntimeError):
+    """Lease renewal failed; execution outcome must remain operator-reconciled."""
+
+
 class DurableSkillWorker:
     def __init__(
         self,
@@ -71,7 +75,7 @@ class DurableSkillWorker:
             stop.set()
             heartbeat_thread.join(timeout=max(1.0, self.heartbeat_interval_seconds + 0.5))
         if heartbeat_errors:
-            raise RuntimeError("task lease heartbeat failed") from heartbeat_errors[0]
+            raise _LeaseHeartbeatError("task lease heartbeat failed") from heartbeat_errors[0]
         return result
 
     def run_once(self) -> dict[str, Any]:
@@ -167,7 +171,19 @@ class DurableSkillWorker:
                 "status": result.status,
                 "message": result.message,
             }
-        except Exception:
+        except Exception as error:
+            # A failed heartbeat means this worker can no longer prove it owns
+            # the live lease. The skill invocation is in-process and may have
+            # continued after lease loss, so do not mutate task state using a
+            # potentially stale claim or label the outcome as an ordinary
+            # failure. Leave reconciliation to the lease supervisor/operator.
+            if isinstance(error, _LeaseHeartbeatError):
+                return {
+                    "task_id": task_id,
+                    "state": "unknown",
+                    "status": "lease_lost_outcome_unknown",
+                    "message": "Lease renewal failed during an in-process invocation; execution may have continued. Do not replay until reconciled.",
+                }
             # If a provider/skill or persistence operation fails after a side
             # effect may have occurred, cancel only if the durable task is still
             # running. If commit succeeded but its response failed, report the

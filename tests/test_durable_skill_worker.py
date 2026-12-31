@@ -373,9 +373,11 @@ class DurableSkillWorkerTests(unittest.TestCase):
 
         self.assertFalse(thread.is_alive())
         self.assertEqual(invoked, [True])
-        self.assertEqual(outcomes[0]["status"], "worker_error")
-        self.assertNotEqual(outcomes[0]["state"], "succeeded")
-        self.assertEqual(self.engine.get_task(task["id"])["state"], "failed")
+        self.assertEqual(outcomes[0]["status"], "lease_lost_outcome_unknown")
+        self.assertEqual(outcomes[0]["state"], "unknown")
+        # The stale worker must not terminally mutate a task after it loses
+        # proof of the current lease. The lease supervisor/operator reconciles it.
+        self.assertEqual(self.engine.get_task(task["id"])["state"], "running")
 
 
 if __name__ == "__main__":
