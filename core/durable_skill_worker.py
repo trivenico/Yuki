@@ -74,6 +74,11 @@ class DurableSkillWorker:
         finally:
             stop.set()
             heartbeat_thread.join(timeout=max(1.0, self.heartbeat_interval_seconds + 0.5))
+        if heartbeat_thread.is_alive():
+            # A heartbeat call that cannot be joined leaves lease ownership
+            # uncertain even if no exception has arrived yet. Never publish a
+            # successful invocation while the renewal outcome is unresolved.
+            raise _LeaseHeartbeatError("task lease heartbeat did not stop cleanly")
         if heartbeat_errors:
             raise _LeaseHeartbeatError("task lease heartbeat failed") from heartbeat_errors[0]
         return result

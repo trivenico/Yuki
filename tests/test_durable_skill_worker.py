@@ -322,6 +322,50 @@ class DurableSkillWorkerTests(unittest.TestCase):
         self.assertEqual(self.engine.get_task(task["id"])["state"], "failed")
 
 
+
+    def test_unjoined_heartbeat_thread_keeps_invocation_outcome_unknown(self):
+        import threading
+
+        heartbeat_started = threading.Event()
+        release_heartbeat = threading.Event()
+
+        class FastRuntime:
+            def invoke(self, _skill_name, _argument):
+                return type("Result", (), {
+                    "ok": True, "status": "completed", "message": "done"
+                })()
+
+        task = self.submit("read_demo", "heartbeat-stuck", key="heartbeat-stuck")
+        worker = DurableSkillWorker(
+            self.engine, FastRuntime(), worker_id="stuck-heartbeat-worker",
+            lease_seconds=2, heartbeat_interval_seconds=0.05,
+        )
+        original_heartbeat = self.engine.heartbeat
+
+        def blocked_heartbeat(task_id, worker_id, *, lease_generation, lease_seconds=60):
+            heartbeat_started.set()
+            release_heartbeat.wait(timeout=5)
+            return original_heartbeat(
+                task_id, worker_id, lease_generation=lease_generation,
+                lease_seconds=lease_seconds,
+            )
+
+        self.engine.heartbeat = blocked_heartbeat
+        outcomes = []
+        thread = threading.Thread(target=lambda: outcomes.append(worker.run_once()))
+        thread.start()
+        try:
+            self.assertTrue(heartbeat_started.wait(timeout=2))
+            thread.join(timeout=3)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(outcomes[0]["status"], "lease_lost_outcome_unknown")
+            self.assertEqual(outcomes[0]["state"], "unknown")
+            self.assertEqual(self.engine.get_task(task["id"])["state"], "running")
+        finally:
+            release_heartbeat.set()
+            thread.join(timeout=2)
+            self.engine.heartbeat = original_heartbeat
+
     def test_heartbeat_loss_never_reports_side_effecting_invocation_as_success(self):
         import threading
         import time
