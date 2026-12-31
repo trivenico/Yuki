@@ -55,12 +55,17 @@ class LearningReconciliationWorker:
         def check_continuation() -> None:
             if should_continue is None:
                 return
+            check_failed = False
             try:
                 keep_running = should_continue()
             except Exception:
+                # Raise after leaving the except block so __context__ does not
+                # retain a supervisor exception that may contain secrets.
+                check_failed = True
+            if check_failed:
                 raise LearningReconciliationWorkerError(
                     "reconciliation_cancellation_check_failed",
-                ) from None
+                )
             if keep_running is not True:
                 raise LearningReconciliationWorkerError("reconciliation_cancelled")
         totals = {"owners": 0, "scanned": 0, "recorded": 0, "skipped": 0}

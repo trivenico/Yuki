@@ -297,7 +297,7 @@ class WebLauncherTests(unittest.TestCase):
                 run_web, "build_inference_job_service",
                 side_effect=_build_test_inference_jobs,
             ), patch.object(
-                run_web, "EncryptedMemoryStore", side_effect=encrypted_store,
+                run_web, "EncryptedMemoryStore", new=encrypted_store,
             ), patch.object(
                 run_web.DeviceResourceReservationService,
                 "expire_stale_reservations",

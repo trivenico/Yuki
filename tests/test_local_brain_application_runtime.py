@@ -36,6 +36,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         provider_runtime.closed = False
         workers = self._workers()
         planner = Mock()
+        specialist_planner = Mock()
         hosted = SimpleNamespace(
             activation_registry=object(), health_store=object(),
             provider_health_store=object(),
@@ -51,6 +52,9 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             return_value=workers,
         ) as build_workers, patch(
             "core.local_brain_application_runtime.Planner", return_value=planner,
+        ), patch(
+            "core.local_brain_application_runtime.SpecialistIntentPlanner",
+            return_value=specialist_planner,
         ):
             runtime = build_local_brain_application_runtime(
                 {"workspace": directory, "max_agent_steps": 4},
@@ -59,7 +63,7 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
         self.assertIsInstance(runtime, LocalBrainApplicationRuntime)
         self.assertIs(runtime.provider, manager.current_provider.return_value)
         self.assertIs(runtime.workers, workers)
-        self.assertIs(runtime.brain._planner, planner)
+        self.assertIs(runtime.brain._planner, specialist_planner)
         build_provider.assert_called_once()
         self.assertEqual(build_provider.call_args.kwargs["state_path"].name,
                          "provider-selection.json")

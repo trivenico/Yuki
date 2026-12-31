@@ -74,6 +74,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
             def stage(self, *args, **kwargs): return {}
             def stage_pinned(self, *args, **kwargs): return {}
             def inspect(self, *args, **kwargs): return {}
+            def compatibility(self, *args, **kwargs): return {}
             def list(self, *args, **kwargs): return []
             def get(self, *args, **kwargs): return {}
             def review(self, *args, **kwargs): return {}
