@@ -241,5 +241,61 @@ class DurableSkillWorkerTests(unittest.TestCase):
         self.assertEqual(self.engine.get_task(task["id"])["state"], "failed")
 
 
+    def test_heartbeat_loss_never_reports_side_effecting_invocation_as_success(self):
+        import threading
+        import time
+
+        started = threading.Event()
+        release = threading.Event()
+        invoked = []
+
+        class SlowRuntime:
+            def invoke(self, _skill_name, _argument):
+                invoked.append(True)
+                started.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test invocation timed out")
+                return type("Result", (), {
+                    "ok": True, "status": "completed", "message": "done"
+                })()
+
+        task = self.submit("read_demo", "lease-lost", key="heartbeat-lost")
+        worker = DurableSkillWorker(
+            self.engine,
+            SlowRuntime(),
+            worker_id="heartbeat-loss-worker",
+            lease_seconds=2,
+            heartbeat_interval_seconds=0.05,
+        )
+        original_heartbeat = self.engine.heartbeat
+
+        def lose_heartbeat(task_id, worker_id, *, lease_seconds=60):
+            raise RuntimeError("simulated lease renewal failure")
+
+        self.engine.heartbeat = lose_heartbeat
+        outcomes = []
+        thread = threading.Thread(target=lambda: outcomes.append(worker.run_once()))
+        thread.start()
+        self.assertTrue(started.wait(timeout=2))
+        try:
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and thread.is_alive():
+                # The invocation remains in progress, but the worker must
+                # observe the lost lease before it can commit success.
+                time.sleep(0.02)
+                if self.engine.get_task(task["id"])["state"] != "running":
+                    break
+        finally:
+            release.set()
+        thread.join(timeout=5)
+        self.engine.heartbeat = original_heartbeat
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(invoked, [True])
+        self.assertEqual(outcomes[0]["status"], "worker_error")
+        self.assertNotEqual(outcomes[0]["state"], "succeeded")
+        self.assertEqual(self.engine.get_task(task["id"])["state"], "failed")
+
+
 if __name__ == "__main__":
     unittest.main()
