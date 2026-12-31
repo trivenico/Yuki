@@ -209,6 +209,13 @@ class OwnerMemoryService:
                 consent may finish, while revocation/erasure waits; subsequent
                 turns observe the disabled state before dispatch.
                 """
+                # A disabled context has no memory state to protect. Avoid
+                # creating the namespace merely to acquire its lifecycle lock.
+                # Enabled consent is established only after _store() has
+                # prepared the private namespace, so it can use the normal lock.
+                if not service.consent.is_enabled(owner_id):
+                    yield False
+                    return
                 namespace = service.root / hashlib.sha256(owner_id.encode("utf-8")).hexdigest()
                 with file_lock(namespace / ".lifecycle"):
                     with service._owner_guard(owner_id, "read"):

@@ -65,6 +65,8 @@ class OwnerMemoryEncryptedStorageTests(unittest.TestCase):
             )
             adapter = service.context_for_owner("owner-disabled")
             self.assertEqual(adapter.context_entries(query="anything"), [])
+            with adapter.context_guard() as enabled:
+                self.assertFalse(enabled)
             self.assertFalse((root / "memory").exists())
 
 
