@@ -166,6 +166,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Private persistent sequence file (or set YUKI_DEVICE_SEQUENCE_FILE)",
     )
 
+    device_agent.add_argument("--device-id", default=None, help="Paired device ID stored in the native OS vault")
+
+    device_credentials = sub.add_parser(
+        "device-credentials", help="Manage paired-device credentials in the native OS vault"
+    )
+    device_credential_commands = device_credentials.add_subparsers(
+        dest="device_credentials_command", required=True,
+    )
+    device_credential_store = device_credential_commands.add_parser("store")
+    device_credential_store.add_argument("--device-id", required=True)
+    device_credential_store.add_argument("--replace", action="store_true")
+    device_credential_remove = device_credential_commands.add_parser("remove")
+    device_credential_remove.add_argument("--device-id", required=True)
+
     auth = sub.add_parser("auth", help="Manage the local Yuki owner account and shared desktop session")
     auth_commands = auth.add_subparsers(dest="auth_command", required=True)
     auth_commands.add_parser("bootstrap-admin", help="Create the first local administrator account")
@@ -756,16 +770,57 @@ def run_cli(
             output_fn(f"Yuki web server failed ({type(exc).__name__}).")
             return 1
 
+    if args.command == "device-credentials":
+        try:
+            from core.device_credential_store import DeviceCredentialStore
+            from core.local_owner_identity import load_or_create_local_owner_id
+            config = config_loader()
+            owner_id = load_or_create_local_owner_id(config.get("workspace"))
+            credentials = DeviceCredentialStore(owner_id)
+            if args.device_credentials_command == "store":
+                read_secret = password_input or getpass
+                token = read_secret("Yuki paired-device token (input hidden): ")
+                if args.replace:
+                    confirmation = input_fn("Replace the existing credential? Type REPLACE: ")
+                    if confirmation.strip() != "REPLACE":
+                        output_fn("Yuki: Device credential was not changed.")
+                        return 1
+                credentials.store_token(args.device_id, token, replace=args.replace)
+                _write_json({
+                    "stored": True, "device_id": args.device_id,
+                    "credential_store": "native_os", "secret_exposed": False,
+                }, output_fn)
+                return 0
+            if args.device_credentials_command == "remove":
+                confirmation = input_fn("Delete this credential from the OS vault? Type DELETE: ")
+                if confirmation.strip() != "DELETE":
+                    output_fn("Yuki: Device credential was not deleted.")
+                    return 1
+                deleted = credentials.delete_token(args.device_id, confirmed=True)
+                _write_json({"deleted": deleted, "device_id": args.device_id}, output_fn)
+                return 0
+            return 2
+        except Exception as exc:
+            output_fn(f"Yuki device credential operation failed ({type(exc).__name__}).")
+            return 3
+
     if args.command == "device-agent":
         import os
         from core.device_agent_client import DeviceAgentClient
+        from core.device_credential_store import DeviceCredentialStore
+        from core.local_owner_identity import load_or_create_local_owner_id
         endpoint = args.endpoint or os.environ.get("YUKI_DEVICE_ENDPOINT")
-        token = os.environ.get("YUKI_DEVICE_TOKEN")
         sequence_file = args.sequence_file or os.environ.get("YUKI_DEVICE_SEQUENCE_FILE")
-        if not endpoint or not token:
-            output_fn("Set YUKI_DEVICE_ENDPOINT and YUKI_DEVICE_TOKEN before starting the paired device client.")
+        if not endpoint or not args.device_id:
+            output_fn(
+                "Set YUKI_DEVICE_ENDPOINT and pass --device-id; import the token with "
+                "yuki device-credentials store --device-id DEVICE_ID."
+            )
             return 2
         try:
+            config = config_loader()
+            owner_id = load_or_create_local_owner_id(config.get("workspace"))
+            token = DeviceCredentialStore(owner_id).get_token(args.device_id)
             client = DeviceAgentClient(
                 endpoint, token,
                 sequence_path=sequence_file or (Path.home() / ".yuki" / "device-sequence"),
@@ -774,7 +829,7 @@ def run_cli(
             return 0
         except KeyboardInterrupt:
             return 0
-        except (ValueError, RuntimeError) as exc:
+        except Exception as exc:
             output_fn(f"Yuki device agent failed ({type(exc).__name__}).")
             return 1
 
