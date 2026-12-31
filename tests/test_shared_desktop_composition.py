@@ -201,7 +201,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         sessions = SimpleNamespace(current_identity=lambda: identity)
         memory = object()
         store_factory = lambda _config: None
-        skill_catalog_factory = lambda **kwargs: object()
+        skill_catalog_factory = lambda **kwargs: None
 
         build_shared_desktop_controller(
             config, provider=provider, identity=identity, sessions=sessions,
