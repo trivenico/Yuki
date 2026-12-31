@@ -529,3 +529,44 @@ Canonical main at review: `784f71402b7f2bd3ef5410373a7178a0d75ce25c`.
 - Exact-SHA push workflow lookup for `784f71402b7f2bd3ef5410373a7178a0d75ce25c` returned 17 runs (12 queued, 5 pending in the latest snapshot); no completed conclusion was available.
 - No local checkout or test runner was available in this connector session. No local tests or CI pass are claimed.
 - This checkpoint records source inspection and a design/branch audit only. It does not change runtime behavior or certify production readiness. No PR was created, merged, closed or retargeted, and no branch was rewritten or deleted.
+
+
+
+## Engineering checkpoint — 31 December 2026 (durable worker, skill inventory, and release status)
+
+Canonical main at review: `4c4ce3d9ea7b1522735ab23f5cd3953fdc906845`.
+
+### Verified changes since the previous checkpoint
+
+- Durable skill-worker lease handling now treats heartbeat failure as an `unknown` execution outcome rather than mutating task state through a potentially stale lease. A heartbeat thread that cannot be joined after invocation also blocks success publication. This is a fail-closed coordination improvement, not process isolation: the in-process skill may still be running and cannot be forcibly terminated by this worker.
+- The pinned GitHub Agent Skills importer now recursively inventories recognized dependency-manifest filenames and executable/symlink paths inside the selected skill directory. Both initial import and remote update expose the inventory. Manifest contents and transitive dependencies are not yet parsed; discovered manifests remain `unknown`, and absence of a recognized filename is not proof that no dependencies exist.
+- The selected skill importer continues to fetch only the pinned `SKILL.md` blob. It does not fetch sibling manifest blobs, install packages, or execute scripts.
+- PR #1521 was closed unmerged as superseded after its lifecycle behavior was reconciled against stronger current-main functionality. This was not a merge.
+
+### Current exact-head CI snapshot
+
+The push-triggered workflow lookup for `4c4ce3d9ea7b1522735ab23f5cd3953fdc906845` returned 17 workflow runs, all queued at inspection. No passing result is claimed. No local test suite was run in this connector session.
+
+### Active production blockers confirmed in this review
+
+1. **Durable worker isolation (#345):** the worker still invokes skills in-process. Lease-loss signaling is not connected to exact sandbox-container termination, and durable result/audit publication is not yet coupled to a verified same-generation sandbox lifecycle. Keep general autonomous skill execution restricted.
+2. **Agent Skills compatibility (#368):** parse supported manifest contents under strict size/count/time limits, retain pinned-blob provenance, report parsed requirements and unsupported constructs as `unknown`, and complete Windows/Linux malformed-input, duplicate-key, path, update, uninstall and pinning tests. Do not install or execute dependencies.
+3. **Account-wide erasure (#1598):** durable ledger and owner-fence primitives exist, but authenticated API/coordinator/worker composition, all-store deletion, provider confirmation, backup/restore tombstone replay and independent receipt verification are not established on main. Do not claim account-wide erasure is production-ready.
+4. **Inference reservation admission (#576):** reservation-bound worker claims and release reconciliation exist, but the crash-safe owner-authorized reserve/bind coordinator across the separate stores is incomplete. Preserve the production admission fail-closed response.
+5. **Windows local-data protection (#269):** Windows DACL, parent-directory and handle-lifetime guarantees remain incomplete.
+6. **Desktop release (#367):** current Windows/Linux CI bundles are unsigned developer artifacts; installer, portable distribution, Linux package and end-user upgrade acceptance remain open.
+7. **Production acceptance:** the release-gate inventory still marks all twelve evidence categories `not_verified`. Exact-release CI, independent security review, auth, deletion/backup/restore, key lifecycle, workspace trust, skill governance, worker supervision, sandbox isolation, operations, supply chain and clean install/upgrade/rollback evidence are still required.
+
+### Historical PR and branch review
+
+- PR #1614 remains open and non-mergeable. Its branch is 1 commit ahead / 45 behind main and changes only optional image/vision OpenAI SDK constraints. A review comment requests a current-base refresh and exact-head install/import plus adapter compatibility evidence. No dependency change was merged.
+- PR #1585 and related sandbox branches remain highly divergent integration stacks; no wholesale merge was justified.
+- Open-PR and branch searches are paginated/limited. This checkpoint is a targeted review, not a claim that every historical PR, issue, or branch diff has been audited.
+
+### Overall progress and readiness
+
+The last published workstream estimate remains the 20 November 2026 engineering estimate of approximately 40% of the intended personal-assistant MVP. It is stale and has not been recalculated from a reproducible current scoring exercise; do not treat it as today's measured completion percentage. The README continues to classify Yuki as a restricted developer preview, not production-ready.
+
+AGI/ASI remain intended product capability targets (learning, memory, reasoning, processing, decision quality, problem solving, creativity and human benefit), measured independently. No AGI/ASI achievement is claimed. Everyday learning remains consent-based preference/retrieval/verified-outcome adaptation, not silent online foundation-model weight training. Native acceleration languages remain subject to profiling and correctness/security parity.
+
+No PR was created or merged in this checkpoint. No production release certification is claimed.
