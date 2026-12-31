@@ -36,7 +36,7 @@ class OwnerErasureFenceTests(unittest.TestCase):
 
     def test_read_guard_rejects_tombstoned_owner(self):
         self.fence.create_tombstone(owner_id="owner-a", request_id="request-a")
-        with self.assertRaisesRegex(OwnerErasureTombstoned, "blocks read"):
+        with self.assertRaisesRegex(OwnerErasureTombstoned, "owner_erasure_tombstone_blocks_read"):
             with self.fence.owner_read_guard(owner_id="owner-a"):
                 self.fail("tombstoned owner must not be read")
 

@@ -63,7 +63,7 @@ class ProactiveAlertsAPITests(unittest.TestCase):
 
     def test_authentication_required_and_owner_scoped_lifecycle(self):
         observed = self.store.observe(
-            owner_id=self.owner.user_id, category="task.failed",
+            owner_id=self.owner.user.user_id, category="task.failed",
             subject="private-task", message="Private failure.",
             notifications_enabled=False,
         )
@@ -88,7 +88,7 @@ class ProactiveAlertsAPITests(unittest.TestCase):
 
     def test_other_owner_cannot_read_or_transition_alert(self):
         observed = self.store.observe(
-            owner_id=self.owner.user_id, category="task.failed",
+            owner_id=self.owner.user.user_id, category="task.failed",
             subject="owner-private", message="Private.",
             notifications_enabled=False,
         )
@@ -105,14 +105,14 @@ class ProactiveAlertsAPITests(unittest.TestCase):
 
     def test_forged_owner_and_stale_version_are_rejected(self):
         observed = self.store.observe(
-            owner_id=self.owner.user_id, category="task.failed",
+            owner_id=self.owner.user.user_id, category="task.failed",
             subject="stale-task", message="Stale.",
             notifications_enabled=False,
         )
         alert_id = observed["fingerprint"]
         status, data = self.request(
             "POST", f"/v1/proactive/alerts/{alert_id}/acknowledge",
-            {"expected_version": 1, "owner_id": self.owner.user_id}, self.owner.token,
+            {"expected_version": 1, "owner_id": self.owner.user.user_id}, self.owner.token,
         )
         self.assertEqual(status, 400)
         status, data = self.request(
@@ -127,11 +127,11 @@ class ProactiveAlertsAPITests(unittest.TestCase):
         )
         class FakeTaskRuntime:
             def list_task_summaries(inner, *, actor_id, limit):
-                if actor_id != self.owner.user_id:
+                if actor_id != self.owner.user.user_id:
                     raise AssertionError("unexpected owner")
                 return [SimpleNamespace(task_id="task-scan-1")]
             def recent_events(inner, *, actor_id, task_id, limit):
-                if actor_id != self.owner.user_id or task_id != "task-scan-1":
+                if actor_id != self.owner.user.user_id or task_id != "task-scan-1":
                     raise AssertionError("unexpected task scope")
                 return [SimpleNamespace(kind="task.failed", sequence=7)]
         self.app = AuthenticatedProactiveAlertsAPI(
@@ -146,7 +146,7 @@ class ProactiveAlertsAPITests(unittest.TestCase):
         self.assertEqual(data["scan"]["scanned_tasks"], 1)
         self.assertEqual(data["scan"]["alerts_created"], 1)
         self.assertEqual(data["scan"]["notification_events_queued"], 0)
-        rows = self.store.recent(owner_id=self.owner.user_id)
+        rows = self.store.recent(owner_id=self.owner.user.user_id)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["subject"], "task-scan-1:7")
 

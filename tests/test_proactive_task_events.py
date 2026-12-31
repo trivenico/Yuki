@@ -30,6 +30,14 @@ class FakeTaskRuntime:
         self.calls.append(("list", actor_id, limit))
         return self.summaries[:limit]
 
+
+class OverReportingTaskRuntime(FakeTaskRuntime):
+    """Simulate a faulty source that ignores the caller's requested page bound."""
+
+    def list_task_summaries(self, *, actor_id, limit):
+        self.calls.append(("list", actor_id, limit))
+        return list(self.summaries)
+
     def recent_events(self, *, actor_id, task_id, limit):
         self.calls.append(("events", actor_id, task_id, limit))
         return self.event_map.get(task_id, [])[-limit:]
