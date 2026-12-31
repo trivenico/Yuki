@@ -5043,3 +5043,17 @@ Targeted branch searches for `security` and `sandbox` returned numerous historic
 The full quality-gate run `52913053676` was still queued when last inspected (25 jobs queued). A separate workflow-engine safety run completed successfully. This is not a full-suite pass, nor a production sign-off. No local test run is claimed.
 
 **Next gate:** complete durable-worker-to-gate-first orchestration with persistent launch/recovery semantics; finish Windows SQLite DACL enforcement and POSIX open-time identity protection; then re-run exact-head cross-platform quality gates. Keep `main.py` a lightweight dispatcher and keep security/business logic modular.
+
+
+## Mainline reconciliation update — 2026-12-31 (inference, erasure, dependency PR)
+
+**Verified main HEAD:** `f5d802d2ecf0e7363954a73f252275024aa376c7`.
+
+- Issue #576 rechecked: reservation-bound worker claims, exact reservation/fencing checks, lease coupling, encrypted operation journal, cancellation release intents and revocation fencing are present. Owner-authorized pre-claim reserve/bind orchestration and crash-boundary recovery are not complete. Production admission remains fail-closed with `503 reservation_bound_admission_unavailable`; no changes weaken claim-token fencing or replay uncertain provider mutations.
+- PR #1088 remains a stacked draft based on `feat/inference-job-reservation-binding-20261121`, not main. No wholesale merge.
+- PR #1598 remains a stacked draft based on `integration/approval-bound-sandbox-execution-foundation`. Main's new authenticated learning erasure route is not account erasure. Complete account erasure still requires coordinated fencing/deletion across conversations, memory, learning, devices, OAuth, exports, logs, backups and replicas, with independently verified receipts. PR #1598 was updated with this reconciliation; no merge.
+- PR #1614 is the only reviewed item in this batch based directly on main, but its base SHA is stale (`215dd7ec58e186c50d2489eb32d4e6083240ae7d`) and its optional image/vision requirements make a major OpenAI SDK range change to `>=3.76.0,<4.0`. Its previous exact-head CI had failures. A Dependabot rebase was requested; do not merge until refreshed exact-head dependency and adapter compatibility checks pass.
+- Exact-head workflow snapshot for `f5d802d`: workflow-engine safety tests passed; Windows authentication tests passed; Ubuntu authentication tests, 25-job quality gate, desktop packaging and most other jobs were still queued. No full-suite pass is claimed.
+- Targeted historical branch searches were made for security, sandbox and inference. These inventories surface candidates but do not establish that every branch was reviewed. No branch was merged or deleted.
+
+No new PR was created and no PR was merged. Keep `main.py` as the lightweight lazy dispatcher. Continue to prioritize durable sandbox integration, the reservation admission saga and full account-erasure recovery before enabling the corresponding production capabilities.
