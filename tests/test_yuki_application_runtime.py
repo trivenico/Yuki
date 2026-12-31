@@ -220,7 +220,8 @@ class YukiApplicationRuntimeTests(unittest.TestCase):
                 memory_service_factory=lambda config, owner_id: memory,
             )
             try:
-                self.assertEqual(observed, {})
+                self.assertEqual(set(observed), {"owner_actor_id"})
+                self.assertEqual(observed["owner_actor_id"], runtime.owner_id)
             finally:
                 runtime.close()
 

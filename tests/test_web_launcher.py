@@ -40,10 +40,11 @@ class _MemoryKeyProvider:
         return self.key
 
 
-def _build_test_inference_jobs(database_path, pairing):
+def _build_test_inference_jobs(database_path, pairing, *, reservation_service=None):
     from core.inference_runtime import build_inference_job_service
     return build_inference_job_service(
-        str(database_path), pairing, key_provider=_MemoryKeyProvider()
+        str(database_path), pairing, key_provider=_MemoryKeyProvider(),
+        reservation_service=reservation_service,
     )
 
 

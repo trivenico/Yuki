@@ -84,8 +84,11 @@ class SharedDesktopCompositionTests(unittest.TestCase):
             received.update(kwargs)
             return FakeSkillCatalog()
 
+        provider = SimpleNamespace(generate_chat=lambda **kwargs: {
+            "text": "", "tool_calls": {"tool_calls": []},
+        })
         build_shared_desktop_controller(
-            {}, provider=object(), identity=identity, sessions=sessions,
+            {}, provider=provider, identity=identity, sessions=sessions,
             specialist_controller=specialists,
             skill_catalog_factory=factory,
         )

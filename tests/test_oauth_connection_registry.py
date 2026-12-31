@@ -169,7 +169,8 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
         with self.assertRaises(OwnerErasureTombstoned):
             registry.register(owner_id="owner-a", provider_id="p", account_id="a", scopes=())
-        self.assertEqual(registry.list_for_owner(owner_id="owner-a"), [])
+        with self.assertRaises(OwnerErasureTombstoned):
+            registry.list_for_owner(owner_id="owner-a")
         registry.register(owner_id="owner-b", provider_id="p", account_id="a", scopes=())
         self.assertEqual(len(registry.list_for_owner(owner_id="owner-b")), 1)
 

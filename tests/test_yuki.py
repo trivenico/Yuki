@@ -304,15 +304,15 @@ class LearningTests(unittest.TestCase):
         agent = YukiAgent(provider=manager.create_selected_adapter())
         with tempfile.TemporaryDirectory() as folder:
             approval_db = Path(folder) / ".yuki" / "skill_approvals.sqlite3"
-            with patch("yuki._SKILL_APPROVAL_DB", approval_db):
-                with patch("yuki.SkillRegistry.defaults") as defaults:
-                    registry = defaults.return_value
-                    registry.describe.return_value = [
-                        {"name": "first", "risk": "low", "description": "first skill"},
-                        {"name": "second", "risk": "low", "description": "second skill"},
-                    ]
-                    result = handle_command("/skill list", [], [], agent, manager,
-                                            SecurityPolicy(allowed_tools=TOOLS.keys()))
+            from unittest.mock import Mock
+            registry = Mock()
+            registry.describe.return_value = [
+                {"name": "first", "risk": "low", "description": "first skill"},
+                {"name": "second", "risk": "low", "description": "second skill"},
+            ]
+            with patch("yuki._build_approved_skill_runtime", return_value=(registry, object())):
+                result = handle_command("/skill list", [], [], agent, manager,
+                                        SecurityPolicy(allowed_tools=TOOLS.keys()))
         self.assertIn("\nsecond [low]", result)
         self.assertNotIn("\\nsecond [low]", result)
 

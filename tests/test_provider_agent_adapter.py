@@ -216,7 +216,7 @@ class ProviderAgentAdapterTests(unittest.TestCase):
         self.assertEqual(events[0]["type"], "response")
         self.assertEqual(events[0]["response"]["text"], "deferred answer")
         lazy.close()
-        self.assertEqual(provider.closed, 0)  # FakeChatProvider has no close method.
+        self.assertFalse(lazy.initialized)  # The lazy wrapper released its provider reference.
 
     def test_closing_agent_stream_releases_lazy_provider_lifecycle_lease(self):
         from ui.desktop.lazy_provider import LazyDesktopProvider

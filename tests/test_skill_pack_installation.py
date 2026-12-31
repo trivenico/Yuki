@@ -207,6 +207,7 @@ class SkillPackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "private regular"):
             read_skill_pack(alias)
 
+    @unittest.skipIf(os.name == "nt", "Windows does not allow unlinking an open source descriptor.")
     def test_rejects_path_replacement_after_descriptor_open(self):
         from unittest.mock import patch
         import core.skill_packs as skill_packs
