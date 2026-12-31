@@ -204,6 +204,11 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(engine.recover_expired_leases(), 1)
         new_claim = engine.claim("reused-worker", lease_seconds=30)
         self.assertEqual(new_claim["lease_generation"], 2)
+        self.assertNotIn("lease_generation", engine.submit(
+            goal, "work", {}, idempotency_key="same-worker-generation", max_attempts=2
+        ))
+        engine.heartbeat(task["id"], "reused-worker",
+                         lease_generation=new_claim["lease_generation"], lease_seconds=30)
         for operation in (
             lambda: engine.heartbeat(task["id"], "reused-worker", lease_generation=old_claim["lease_generation"]),
             lambda: engine.complete(task["id"], "reused-worker", {"stale": True}, lease_generation=old_claim["lease_generation"]),
@@ -215,6 +220,16 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(engine.get_task(task["id"])["state"], "running")
         self.assertEqual(engine.complete(task["id"], "reused-worker", {"current": True},
                                          lease_generation=new_claim["lease_generation"])["state"], "succeeded")
+
+    def test_reject_requires_the_current_claim_generation(self):
+        task = self.engine.submit(self.goal, "work", {}, idempotency_key="reject-fence")
+        claim = self._claim(self.engine, "reject-worker")
+        rejected = self.engine.reject(
+            task["id"], "reject-worker", "invalid_payload",
+            lease_generation=claim["lease_generation"],
+        )
+        self.assertEqual(rejected["state"], "failed")
+        self.assertEqual(rejected["last_error"], "skill invocation payload is invalid")
 
     def test_concurrent_workers_claim_distinct_tasks(self):
         first = self.engine.submit(self.goal, "work", {"n": 1}, idempotency_key="concurrent-1")
