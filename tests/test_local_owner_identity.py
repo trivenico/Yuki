@@ -1,5 +1,5 @@
 """Concurrency and filesystem security tests for local owner identity."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import os
 from pathlib import Path
 import tempfile
@@ -7,6 +7,10 @@ import unittest
 from unittest.mock import patch
 
 from core.local_owner_identity import load_or_create_local_owner_id
+
+
+def _load_owner_identity_in_child(root):
+    return load_or_create_local_owner_id(root)
 
 
 class LocalOwnerIdentityTests(unittest.TestCase):
@@ -23,7 +27,19 @@ class LocalOwnerIdentityTests(unittest.TestCase):
             self.assertEqual(identity.read_text(encoding="ascii").strip(), identities[0])
             if os.name == "posix":
                 self.assertEqual(identity.stat().st_mode & 0o777, 0o600)
+                self.assertEqual((Path(directory) / ".local-owner-id.lock").stat().st_mode & 0o777, 0o600)
             self.assertEqual(Path(directory).stat().st_mode & 0o777, 0o700)
+
+    def test_concurrent_process_first_run_publishes_one_complete_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with ProcessPoolExecutor(max_workers=4) as pool:
+                identities = list(pool.map(_load_owner_identity_in_child, [directory] * 12))
+            self.assertEqual(len(set(identities)), 1)
+            self.assertRegex(identities[0], r"^local-[A-Za-z0-9_-]{24,64}$")
+            self.assertEqual(
+                (Path(directory) / "local-owner-id").read_text(encoding="ascii").strip(),
+                identities[0],
+            )
 
     def test_existing_identity_is_stable(self):
         with tempfile.TemporaryDirectory() as directory:
