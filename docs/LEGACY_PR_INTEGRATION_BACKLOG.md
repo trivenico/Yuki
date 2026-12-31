@@ -5057,3 +5057,27 @@ The full quality-gate run `52913053676` was still queued when last inspected (25
 - Targeted historical branch searches were made for security, sandbox and inference. These inventories surface candidates but do not establish that every branch was reviewed. No branch was merged or deleted.
 
 No new PR was created and no PR was merged. Keep `main.py` as the lightweight lazy dispatcher. Continue to prioritize durable sandbox integration, the reservation admission saga and full account-erasure recovery before enabling the corresponding production capabilities.
+
+
+## Mainline reconciliation update — 2026-12-31 (device enrollment)
+
+**Verified main HEAD before this note:** `76cf06c3190188f3f21cfba835c47da74fd18670`.
+
+### Issue #566 — owner-authenticated device pairing API
+
+The originally missing enrollment HTTP flow is now present in canonical main:
+
+- `POST /v1/devices/pairing-challenges` requires the authenticated browser session and derives the owner from that session; request body must be empty.
+- `POST /v1/devices/pair` consumes the single-use challenge and returns the device bearer credential once.
+- Pairing challenges and source attempts use persistent bounded rate limits in `DevicePairingService`; direct ASGI peer address is used rather than trusting forwarded headers.
+- Responses include `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+- Owner device listing and revocation are scoped to the authenticated owner; worker endpoints use a separate device bearer credential.
+- Existing `tests/test_inference_api.py` covers unauthenticated challenge rejection, one-time pairing, per-owner challenge limits, per-source invalid-pairing limits, owner isolation, worker/browser credential separation, and reservation fail-closed admission.
+
+**Remaining release work:** device-agent token custody is still environment-variable based (`YUKI_DEVICE_TOKEN`) rather than an injected OS credential-store provider. Do not add plaintext token files or silently fall back to environment/config storage. Implement and test a credential-provider protocol plus supported Windows Credential Manager, macOS Keychain and Linux Secret Service adapters before describing native vault custody as supported. Public deployment additionally requires trusted TLS/reverse-proxy controls and operational monitoring; the launcher remains loopback-only by default.
+
+Decision: issue #566's core API implementation is present, but keep the issue open until credential custody, exact-head cross-platform CI, and deployment-side acceptance are verified. This is a source/test reconciliation, not a claim that a production enrollment deployment has been certified.
+
+### Exact-head CI snapshot
+
+For main `76cf06c`, the quality-gate matrix was still queued (25 jobs); the desktop packaging workflow had one Windows job in progress and Ubuntu queued. No full-suite pass is claimed. The next docs-only reconciliation commit will trigger a new exact-head workflow snapshot.
