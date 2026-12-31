@@ -73,11 +73,14 @@ passing the exact bytes through the existing safe Agent Skills parser and
 owner-scoped quarantine catalog. It currently imports only that one document;
 it does not fetch sibling resources or produce a complete multi-file preview.
 The pinned tree scan additionally inventories recognized dependency-manifest
-filenames recursively within the selected skill directory and reports executable
-or symlink entries as unsupported tree paths. This is filename-level discovery
-only: manifest contents and transitive requirements are not parsed, so a detected
-manifest remains an unresolved compatibility signal. Absence of a recognized
-filename is not proof that a skill has no dependencies.
+filenames recursively within the selected skill directory, but only when the
+entry is a regular non-executable Git blob (`type=blob`, `mode=100644`).
+Directory entries whose names resemble manifests and executable manifest-named
+files are not treated as declarations; executable and symlink entries remain
+separately reported as unsupported tree paths. This is filename-level discovery
+only: manifest contents and transitive requirements are not parsed, so a
+detected manifest remains an unresolved compatibility signal. Absence of a
+recognized filename is not proof that a skill has no dependencies.
 Local-directory resource handling and remote GitHub resource acquisition are
 separate capabilities and must not be conflated. The commit SHA must be the full 40-character
 immutable object ID; branch names and tags are not accepted. Redirects are
