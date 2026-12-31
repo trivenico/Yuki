@@ -626,7 +626,7 @@ class YukiCliTests(unittest.TestCase):
     def test_device_credential_import_uses_hidden_prompt_and_never_echoes_token(self):
         output = []
         token = "x" * 32
-        with patch("core.device_credential_store.DeviceCredentialStore") as store_type, \\
+        with patch("core.device_credential_store.DeviceCredentialStore") as store_type, \
              patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-owner"):
             code = run_cli(
                 ["device-credentials", "store", "--device-id", "device-123"],
@@ -643,7 +643,7 @@ class YukiCliTests(unittest.TestCase):
 
     def test_device_credential_removal_requires_interactive_confirmation(self):
         output = []
-        with patch("core.device_credential_store.DeviceCredentialStore") as store_type, \\
+        with patch("core.device_credential_store.DeviceCredentialStore") as store_type, \
              patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-owner"):
             code = run_cli(
                 ["device-credentials", "remove", "--device-id", "device-123"],
