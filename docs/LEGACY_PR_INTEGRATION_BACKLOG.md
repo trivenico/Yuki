@@ -5201,3 +5201,11 @@ No PR was created, merged or closed. No tests are claimed as run.
 - The PR diff deletes `tests/test_execution_receipt_store.py`, which protects owner scope and append-only receipt integrity. That deletion must not be ported.
 - Mainline recurrence remains authoritative. Any residual scheduler capability must be reconciled file-by-file against the current store, approval, owner-authentication, idempotency, and shutdown contracts. No wholesale merge or cherry-pick; PR remains open.
 - A reconciliation comment was posted to PR #1429 (comment ID 8247642286). No local tests were run in this pass.
+
+
+## Recheck of account-erasure, sandbox and inference integration drafts — 31 December 2026
+
+- PR #1606 exact head `96eacbaa6c8d3a213689472cc05d0b3edcfd6700` compares against current main `047d02801b06fec6e88b83409579e33ce64dc80e` as 2,756 commits ahead / 2,415 behind. Its mergeable flag is not an acceptance signal. The branch spans account erasure, auth, conversations, inference reservations, device revocation, learning, storage and worker orchestration. Do not merge/cherry-pick wholesale.
+- PR #1585 sandbox branch compares as 1,636 commits ahead / 2,415 behind. Main still has a separate gate-first sandbox executor and an in-process durable skill worker. Required acceptance includes exact-task approval, task lease fencing, worker supervision, host attestation, independent isolation validation, rootless UID/GID acceptance, quotas, audit attribution and unknown-outcome handling. Do not mark issue #345 complete.
+- PR #1606's inference reservation candidate remains blocked by encrypted intent custody, authenticated owner-session reservation, server-derived resource requirements, authoritative ambiguous-outcome recovery, and exact active reservation binding before a successful HTTP response. Preserve main's fail-closed 503 admission until saga recovery and fault/concurrency tests pass.
+- Recheck comments were posted to PR #1606 (8247713559) and PR #1585 (8247714257). No PR was created or merged. The latest Yuki quality-gate workflow on main was still queued at the time of review; no full-suite pass is claimed.
