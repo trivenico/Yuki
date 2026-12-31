@@ -225,7 +225,7 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
         lifecycle.close()
         self.assertEqual(events, ["closable"])
 
-    def test_session_revocation_runs_before_resources_and_failure_does_not_skip_cleanup(self):
+    def test_session_revocation_failure_retains_resources_until_retry(self):
         events = []
         resource = Resource("resource", events)
         lifecycle = DesktopServiceLifecycle((resource,))
@@ -237,7 +237,7 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
         with self.assertRaises(DesktopShutdownError):
             lifecycle.close(before_close=revoke)
 
-        self.assertEqual(events, ["revoke", "resource"])
+        self.assertEqual(events, ["revoke"])
         self.assertFalse(lifecycle.closed)
 
         attempts = 0
@@ -247,7 +247,7 @@ class DesktopServiceLifecycleTests(unittest.TestCase):
             events.append("revoke-retry")
 
         lifecycle.close(before_close=revoke_on_retry)
-        self.assertEqual(events, ["revoke", "resource", "revoke-retry"])
+        self.assertEqual(events, ["revoke", "revoke-retry", "resource"])
         self.assertEqual(attempts, 1)
         self.assertTrue(lifecycle.closed)
 
