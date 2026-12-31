@@ -65,6 +65,8 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
     async def test_learning_routes_require_authentication_and_other_routes_pass_through(self):
         status, body = await self.request("/v1/learning/consent")
         self.assertEqual((status, body["error"]), (401, "authentication_required"))
+        status, body = await self.request("/v1/learning", method="DELETE")
+        self.assertEqual((status, body["error"]), (401, "authentication_required"))
         status, body = await self.request("/v1/conversations", token=self.one.token)
         self.assertEqual(status, 200)
         self.assertTrue(body["downstream"])
@@ -411,6 +413,47 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
             method="POST", payload={"confirm": True}, token=self.two.token,
         )
         self.assertEqual((status, body), (404, {"error": "proposal_not_found"}))
+
+    async def test_authenticated_learning_erasure_requires_confirmation_and_is_owner_scoped(self):
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": True, "confirm": True},
+            token=self.one.token,
+        )
+        for index in range(3):
+            self.learning.record_task_outcome(
+                self.one.user, "success", source_event_id=f"erase-owner-one-{index}",
+            )
+        self.learning.record_task_outcome(
+            self.two.user, "success", source_event_id="erase-owner-two",
+        )
+        status, body = await self.request(
+            "/v1/learning", method="DELETE", payload={}, token=self.one.token,
+        )
+        self.assertEqual((status, body["error"]), (
+            400, "explicit_learning_erasure_confirmation_required",
+        ))
+        status, body = await self.request(
+            "/v1/learning", method="DELETE",
+            payload={"confirm": True, "owner_id": "owner-two"}, token=self.one.token,
+        )
+        self.assertEqual((status, body["error"]), (
+            400, "explicit_learning_erasure_confirmation_required",
+        ))
+        status, body = await self.request(
+            "/v1/learning", method="DELETE",
+            payload={"confirm": True}, token=self.one.token,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {
+            "erased": True, "scope": "owner_learning_signals", "account_erasure": False,
+        })
+        self.assertEqual(self.learning.summary(self.one.user)["total"], 0)
+        self.assertEqual(self.learning.preference_summary(self.one.user)["total_comparisons"], 0)
+        self.assertEqual(self.learning.get_consent(self.one.user), {
+            "local_learning": False, "model_training": False,
+        })
+        self.assertEqual(self.learning.summary(self.two.user)["total"], 1)
 
     async def test_proposal_dismissal_requires_explicit_confirmation(self):
         await self.request(

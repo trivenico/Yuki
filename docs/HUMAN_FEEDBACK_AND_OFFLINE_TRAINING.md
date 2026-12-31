@@ -13,6 +13,7 @@ Yuki has an owner-scoped learning foundation:
   - `GET/POST /v1/learning/preferences` for aggregate preference summaries and explicitly confirmed pairwise feedback.
   - `GET /v1/learning/insights` for owner-scoped insights.
   - `GET /v1/learning/proposals` and `POST /v1/learning/proposals/generate` for recommendation-only improvement proposals.
+  - `DELETE /v1/learning` with the exact body `{"confirm": true}` to erase only the authenticated account owner learning signals and revoke learning consent. The response explicitly reports `account_erasure: false`.
 
 Preference feedback is data for evaluation and adaptation of strategy selection; it does not itself train a model or change model weights. Proposal generation is recommendation-only and does not apply changes automatically.
 
@@ -24,13 +25,13 @@ A future offline training pipeline must separately implement authenticated expor
 
 ## Known lifecycle gaps
 
-The authenticated learning API currently has no dedicated learning-erasure endpoint. The service exposes owner-scoped erasure primitives, but a complete user-facing revocation/deletion workflow and its failure recovery must be verified before claiming end-to-end erasure.
+The authenticated learning-erasure endpoint coordinates with the service owner-scoped cleanup and consent revocation. Its response covers only learning signals; it is not a complete account-erasure workflow. Crash recovery and durable audit across the wider account lifecycle still require acceptance testing.
 
-Account deletion, conversation/memory/credential erasure coordination, retention expiry, backup deletion propagation, and restore-time deletion enforcement are not established by these endpoints. Do not describe learning-data deletion as complete account-wide erasure.
+Account deletion, conversation/memory/credential erasure coordination, retention expiry, backup deletion propagation, and restore-time deletion enforcement are not established by this endpoint. Do not describe learning-data deletion as complete account-wide erasure.
 
 ## Production acceptance
 
-1. Add a user-confirmed, authenticated learning-data deletion operation coordinated with the owner-erasure fence and durable audit.
+1. Verify the authenticated learning-data deletion operation under the owner-erasure fence, with durable audit and crash-recovery tests.
 2. Prove consent revocation and deletion remain safe across crashes and concurrent feedback writes.
 3. Add retention expiry and deletion propagation to backups and restored copies.
 4. Keep model export and training disabled until separate authorization, provenance, privacy review, reproducible offline evaluation, human approval, and rollback are implemented.

@@ -48,13 +48,29 @@ class AuthenticatedLearningAPI:
             raise RuntimeError("AuthenticatedLearningAPI supports HTTP ASGI scopes only")
         path = scope.get("path", "/")
         method = scope.get("method", "GET").upper()
-        if not path.startswith("/v1/learning/"):
+        if path != "/v1/learning" and not path.startswith("/v1/learning/"):
             await self.app(scope, receive, send)
             return
         try:
             user = await self._principal(scope)
             if user is None:
                 return await self._respond(send, 401, {"error": "authentication_required"})
+
+            if path == "/v1/learning" and method == "DELETE":
+                payload = await self._body(receive)
+                if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+                    return await self._respond(
+                        send, 400, {"error": "explicit_learning_erasure_confirmation_required"},
+                    )
+                try:
+                    await asyncio.to_thread(self.learning.delete_owner, user)
+                except Exception:
+                    return await self._respond(send, 503, {"error": "learning_erasure_unavailable"})
+                return await self._respond(send, 200, {
+                    "erased": True,
+                    "scope": "owner_learning_signals",
+                    "account_erasure": False,
+                })
 
             if path == "/v1/learning/consent" and method == "GET":
                 try:
@@ -292,12 +308,12 @@ class AuthenticatedLearningAPI:
                 return await self._respond(send, 200, {"recommendation": recommendation})
 
             return await self._respond(send, 405 if path in {
-                "/v1/learning/consent", "/v1/learning/feedback",
+                "/v1/learning", "/v1/learning/consent", "/v1/learning/feedback",
                 "/v1/learning/preferences", "/v1/learning/insights",
                 "/v1/learning/proposals", "/v1/learning/proposals/generate",
             } or re.fullmatch(r"/v1/learning/proposals/insight-[0-9a-f]{20}/dismiss", path) else 404,
                 {"error": "method_not_allowed" if path in {
-                    "/v1/learning/consent", "/v1/learning/feedback",
+                    "/v1/learning", "/v1/learning/consent", "/v1/learning/feedback",
                     "/v1/learning/preferences", "/v1/learning/insights",
                     "/v1/learning/proposals", "/v1/learning/proposals/generate",
                 } or re.fullmatch(r"/v1/learning/proposals/insight-[0-9a-f]{20}/dismiss", path)
