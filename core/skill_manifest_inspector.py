@@ -2,6 +2,14 @@
 from __future__ import annotations
 import json
 import re
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:  # Fail closed if packaging is incomplete.
+        tomllib = None
 from typing import Any, Callable
 
 MAX_FILES = 32
@@ -82,6 +90,53 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
     return {"status": "unknown" if unknown or declarations else "partial", "declarations": declarations[:256], "detail": "npm semver, scripts, workspaces, engines and transitive dependencies are unresolved"}
 
 
+
+def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
+    """Inventory PEP 621 dependency strings without pretending to resolve them."""
+    if tomllib is None:
+        return {"status": "unknown", "declarations": [], "detail": "TOML parser is unavailable on this supported Python runtime"}
+    try:
+        value = tomllib.loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError, RecursionError):
+        return {"status": "unknown", "declarations": [], "detail": "malformed TOML or duplicate keys"}
+    if not isinstance(value, dict):
+        return {"status": "unknown", "declarations": [], "detail": "TOML root must be a table"}
+    project = value.get("project", {})
+    if not isinstance(project, dict):
+        return {"status": "unknown", "declarations": [], "detail": "project metadata must be a table"}
+    declarations = []
+    unknown = False
+    groups = [("dependencies", project.get("dependencies", []))]
+    optional = project.get("optional-dependencies", {})
+    if not isinstance(optional, dict):
+        unknown = True
+    else:
+        for group, values in optional.items():
+            if not isinstance(group, str) or len(group) > 128:
+                unknown = True
+                continue
+            groups.append((group, values))
+    for group, values in groups:
+        if not isinstance(values, list) or len(values) > 256:
+            unknown = True
+            continue
+        for raw_requirement in values:
+            if not isinstance(raw_requirement, str) or not raw_requirement or len(raw_requirement) > 512:
+                unknown = True
+                continue
+            match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", raw_requirement)
+            declarations.append({
+                "ecosystem": "python-pep508",
+                "name": match.group(1) if match else None,
+                "specifier": raw_requirement,
+                "group": group,
+            })
+    return {
+        "status": "unknown",
+        "declarations": declarations[:256],
+        "detail": "PEP 508 markers, direct URLs, extras, dynamic metadata, build requirements and dependency resolution are not evaluated",
+    }
+
 def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directory: str, fetch_blob: Callable[[str, int], bytes]) -> dict[str, Any]:
     """Inspect regular manifest blobs under a pinned skill directory, without execution."""
     prefix = skill_directory + "/" if skill_directory else ""
@@ -113,7 +168,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
             unresolved.append({"path": path, "reason": "aggregate_size_limit"})
             break
         total += size
-        if name not in {"requirements.txt", "package.json"} and not (name.startswith("requirements-") and name.endswith(".txt")):
+        if name not in {"requirements.txt", "package.json", "pyproject.toml"} and not (name.startswith("requirements-") and name.endswith(".txt")):
             unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_manifest_format"})
             continue
         try:
@@ -123,7 +178,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
         except Exception:
             unresolved.append({"path": path, "blob_sha": sha, "reason": "blob_fetch_or_verification_failed"})
             continue
-        parsed = _parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") else _parse_package_json(raw)
+        parsed = (_parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") and name.endswith(".txt") else _parse_package_json(raw) if name == "package.json" else _parse_pyproject_toml(raw))
         for declaration in parsed["declarations"]:
             declarations.append({**declaration, "source_path": path, "blob_sha": sha})
         manifests.append({"path": path, "blob_sha": sha, "format": name, "status": parsed["status"], "detail": parsed["detail"]})
