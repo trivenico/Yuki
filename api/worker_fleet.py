@@ -89,6 +89,8 @@ class AuthenticatedWorkerFleetAPI:
             if path == _PREFIX + "/stop" and method == "POST":
                 if not self._has(user, "workers:manage"):
                     return await self._respond(send, 403, {"error": "forbidden"})
+                if not self._has_json_content_type(scope):
+                    return await self._respond(send, 415, {"error": "application_json_required"})
                 body = await self._body(receive)
                 if set(body) != {"confirm"} or body["confirm"] is not True:
                     return await self._respond(send, 400, {
@@ -147,6 +149,33 @@ class AuthenticatedWorkerFleetAPI:
         if not minimum <= result <= maximum:
             raise ValueError(name + "_out_of_range")
         return result
+
+    @staticmethod
+    def _has_json_content_type(scope):
+        """Require exactly one UTF-8 JSON content type before reading stop bodies."""
+        headers = scope.get("headers", ())
+        if not isinstance(headers, (list, tuple)):
+            return False
+        values = [
+            value for name, value in headers
+            if isinstance(name, bytes) and name.lower() == b"content-type"
+        ]
+        if len(values) != 1 or not isinstance(values[0], bytes):
+            return False
+        try:
+            raw = values[0].decode("ascii").strip()
+        except UnicodeDecodeError:
+            return False
+        parts = [part.strip() for part in raw.split(";")]
+        if not parts or parts[0].lower() != "application/json":
+            return False
+        if len(parts) == 1:
+            return True
+        if len(parts) != 2:
+            return False
+        key, separator, value = parts[1].partition("=")
+        return bool(separator and key.strip().lower() == "charset"
+                    and value.strip().strip('"').lower() == "utf-8")
 
     @staticmethod
     async def _body(receive):

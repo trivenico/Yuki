@@ -233,6 +233,7 @@ def create_app():
             proactive_preferences=proactive_preferences,
             proactive_alerts=proactive_alerts,
             recurring_store=recurring_store,
+            owner_erasure_fence=owner_erasure_fence,
             task_runtime=task_runtime,
             specialist_tool_audit_store=specialist_tool_audit_store,
             agent_coordinator=specialist_control_plane.coordinator,

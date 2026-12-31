@@ -96,8 +96,9 @@ class RecurringTaskDispatcherTests(unittest.TestCase):
         self._schedule(self.definition)
         self._materialize()
         self.fence.create_tombstone(owner_id="alice", request_id="erase-recurring")
-        results = RecurringTaskDispatcher(self.recurring, self.workflows).run_once(owner_id="alice")
-        self.assertEqual(results[0].state, "retryable_failure")
+        from core.owner_erasure_fence import OwnerErasureTombstoned
+        with self.assertRaises(OwnerErasureTombstoned):
+            RecurringTaskDispatcher(self.recurring, self.workflows).run_once(owner_id="alice")
         self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
 
     def test_tombstone_racing_after_schedule_read_blocks_workflow_creation(self):

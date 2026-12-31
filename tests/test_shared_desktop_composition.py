@@ -72,6 +72,7 @@ class SharedDesktopCompositionTests(unittest.TestCase):
 
         class FakeSkillCatalog:
             def stage(self, *args, **kwargs): return {}
+            def stage_pinned(self, *args, **kwargs): return {}
             def list(self, *args, **kwargs): return []
             def get(self, *args, **kwargs): return {}
             def review(self, *args, **kwargs): return {}
