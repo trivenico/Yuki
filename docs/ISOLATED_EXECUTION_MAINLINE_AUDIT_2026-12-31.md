@@ -39,3 +39,14 @@ A second pass over `core/durable_skill_worker.py` confirms a more specific conse
 **Required integration invariant:** the durable worker must not call `ApprovedSkillRuntime.invoke()` for tasks that require isolation. It must dispatch an immutable, approval-bound execution request to a separately supervised process through the current gate-first executor. Lease loss, owner revocation and cancellation must trigger exact-container termination; the supervisor must verify termination and persist an unknown outcome whenever it cannot prove whether the side effect completed. The worker must fence result publication against the same task lease generation. There must be no in-process fallback.
 
 Do not attempt to fix this by merely checking the lease immediately before or after `invoke()`, or by changing heartbeat timing. Those checks cannot stop an already-running side effect. Keep general autonomous skill execution disabled until this invariant is implemented and tested under lease-loss, kill, crash, cancellation, revocation and restart races.
+
+
+## Historical PR #1585 implementation-level recheck
+
+Re-read the exact PR head `96eacbaa6c8d3a213689472cc05d0b3edcfd6700` and its dedicated execution files against current main:
+
+- The candidate's dedicated `DurableSandboxExecutionWorker` does enforce task-type filtering, one-attempt execution, durable approval verification/consumption and unknown-outcome handling after uncertain completion. These are useful contracts.
+- However, the candidate executes through `hackback.sandbox.DockerSandbox.run()`, not the current mainline `GateFirstDockerSandboxExecutor` / per-execution authorization-session / trusted evidence path. Its runner uses Docker command construction and task labels, but it does not bind the live gate identity and supervisor-collected evidence to the current mainline execution-gate protocol.
+- Candidate `scripts.run_sandbox_worker` cleans orphan containers before lease recovery and holds a singleton worker lock, but this is not proof that an in-flight process is stopped at the moment a task lease is lost. The candidate's separate `WorkerSupervisor` documentation explicitly states that an in-flight provider call is not forcibly interrupted and the heartbeat remains active until the handler returns.
+- Therefore the candidate is not a drop-in fix for the current `DurableSkillWorker` lease-loss hazard. Its one-shot approval, dedicated task-type and durable unknown-outcome patterns may be ported only after replacing its legacy Docker execution adapter with current gate-first execution and adding a trusted cancellation/lease monitor that proves exact-container termination before ownership recovery.
+- No code from PR #1585 was merged in this pass. It remains a highly divergent 1,636-ahead / 2,418-behind draft. The existing mainline general skill worker remains an in-process execution path; do not describe the candidate as already integrated.
