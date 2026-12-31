@@ -71,3 +71,79 @@ Every report should record exact model/runtime and benchmark versions, dataset p
 - `python main.py intelligence benchmarks`: unscored capability dimensions and evidence requirements.
 
 These commands do not claim AGI or ASI and do not certify production readiness.
+
+
+## Polyglot implementation and accelerator boundaries
+
+Python remains Yuki's canonical application and policy layer. Additional languages are
+optional implementation tools, not independent authorities. They must preserve the
+same owner identity, authorization, audit, approval, task-state and recovery contracts.
+
+| Technology | Intended responsibility | Required adoption evidence |
+|---|---|---|
+| Python | Application orchestration, APIs, provider adapters, planning, memory policy, evaluation and ML integration | Default implementation; typed interfaces, tests and portable fallback |
+| TypeScript | Web/product interfaces, operator views and typed client SDKs | API schema compatibility and authorization-parity tests |
+| Rust | Secure parsers, device/worker services and high-concurrency native components | Stable IPC/FFI contract, fuzzing, cross-platform builds and memory-safety review |
+| C++ | Upstream native inference integrations and specialized low-level libraries | A real upstream or profiled need; narrow unsafe surface and supported fallback |
+| CUDA C++ | NVIDIA GPU kernels and custom operators | Representative profile shows a bottleneck; numerical parity, supported-hardware tests and CPU fallback |
+| Triton | Fused tensor operations and specialized GPU kernels | Reproducible comparison with maintained framework kernels across shapes/devices |
+| JAX | Isolated research, differentiable algorithms and offline model experiments | Pinned environment, dataset provenance, reproducibility and bounded compute budget |
+| Mojo / MAX | Experimental accelerated inference and kernels | Toolchain maturity, compatibility, operational support and a maintained fallback |
+
+Cross-language boundaries use versioned JSON/HTTP or protobuf contracts, bounded payloads,
+deadlines, cancellation, backpressure, structured errors and trace IDs. Pass artifact
+identifiers and content digests rather than mutable paths or secrets. Native code must
+never independently grant permissions, access owner credentials, or bypass Python's
+trusted policy layer. Do not make accelerator toolchains mandatory for portable installs.
+
+## Everyday learning without mandatory foundation-model retraining
+
+Yuki can become more personalized and effective without training a foundation model
+from scratch or silently changing production weights:
+
+1. Retrieve only owner-authorized context, approved memories and provenance-bearing
+   knowledge sources that satisfy the current privacy and freshness policy.
+2. Record explicit corrections, pairwise strategy preferences and verified task
+   outcomes only under the corresponding owner consent and retention policy.
+3. Keep preference signals, episodic memory, task history, retrieval indexes and any
+   future training dataset in separate stores with independent access and erasure rules.
+4. Adapt retrieval ranking, task templates, context assembly and strategy recommendations
+   through bounded, inspectable and reversible changes.
+5. Compare each proposed adaptation with a no-feedback baseline on versioned held-out
+   evaluations; measure transfer and regressions, not just training-set fit.
+6. Keep learned preferences advisory. They never override current user instructions,
+   security policy, privacy classification, or an explicit user choice.
+7. Provide inspection, correction, expiry, export and deletion paths, including the
+   relevant indexes, derived datasets and backup-retention lifecycle.
+
+This is not automatic acquisition of general knowledge by a frozen model, online RLHF,
+or continuous weight training. New general model capabilities come from evaluated model
+or provider upgrades, authorized tools and retrieval, or a separately reviewed offline
+model-development process.
+
+Any future fine-tuning or preference-optimization pipeline must be isolated from chat
+and task execution. It requires explicit model-training consent, minimized approved
+datasets, provenance and license review, secret/PII screening, train/validation/test
+separation, reproducible experiments, independent safety and quality evaluation,
+model documentation, an authenticated human promotion decision and rollback. Revoking
+consent must propagate through eligible source data and derived artifacts. No conversation,
+agent, benchmark score or generated patch may deploy a model by itself.
+
+## Operational sequence for advanced capabilities
+
+- **Portable assistant:** finish the Python control plane, authenticated desktop/CLI/web
+  parity, owner-scoped storage, device lifecycle, task recovery and installation/update flow.
+- **Production operations:** prove database migrations and roles, TLS/secrets, monitoring,
+  backups and restore drills, release provenance, incident response and recovery.
+- **Measured intelligence:** ship reproducible benchmark runners, provenance-bearing
+  evaluation sets, memory/retrieval quality metrics, latency/resource profiles and
+  model-regression gates.
+- **Optional acceleration:** profile representative workloads first; introduce Rust,
+  C++/CUDA, Triton, JAX or Mojo/MAX only with a demonstrated benefit and tested fallback.
+- **Long-horizon research:** isolate interpretability, robustness, oversight and
+  scalable-evaluation work from production permissions and private user data.
+
+A release is production-ready only when the packaged application passes its exact-release
+acceptance suite on supported targets and its operational controls have been exercised.
+A roadmap, configured provider, green unit-test workflow or large agent catalog alone is
+not production-readiness evidence.
