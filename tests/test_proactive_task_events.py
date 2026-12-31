@@ -30,6 +30,10 @@ class FakeTaskRuntime:
         self.calls.append(("list", actor_id, limit))
         return self.summaries[:limit]
 
+    def recent_events(self, *, actor_id, task_id, limit):
+        self.calls.append(("events", actor_id, task_id, limit))
+        return self.event_map.get(task_id, [])[-limit:]
+
 
 class OverReportingTaskRuntime(FakeTaskRuntime):
     """Simulate a faulty source that ignores the caller's requested page bound."""
@@ -128,10 +132,13 @@ class ProactiveTaskEventMonitorTests(unittest.TestCase):
             monitor.run_once(actor_id="")
         with self.assertRaisesRegex(ValueError, "boolean"):
             monitor.run_once(actor_id="owner-a")
-        monitor = ProactiveTaskEventMonitor(
-            runtime, self.store, notifications_enabled_for=lambda _: False, task_limit=1,
+        over_reporting_runtime = OverReportingTaskRuntime(
+            [Summary("task-5"), Summary("task-6")], {},
         )
-        runtime.summaries = [Summary("task-5"), Summary("task-6")]
+        monitor = ProactiveTaskEventMonitor(
+            over_reporting_runtime, self.store,
+            notifications_enabled_for=lambda _: False, task_limit=1,
+        )
         with self.assertRaisesRegex(ValueError, "bound"):
             monitor.run_once(actor_id="owner-a")
 
