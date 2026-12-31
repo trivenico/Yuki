@@ -76,7 +76,9 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         self.assertEqual(args.license_id, "MIT")
 
     def fetcher(self, values):
+        self.fetch_calls = []
         def fetch(url):
+            self.fetch_calls.append(url)
             if url not in values:
                 raise AssertionError(f"unexpected URL: {url}")
             return values[url]
@@ -94,26 +96,40 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         self.assertEqual(result["blob_sha"], BLOB)
         self.assertEqual(result["verification"], "github_api_pinned_git_object")
 
-    def test_inventories_skill_dependency_manifests_and_executable_entries_without_fetching(self):
+    def test_inspects_pinned_dependency_manifests_and_executable_entries(self):
+        requirements = b"requests==2.0"
+        nested = b"PyYAML>=6.0"
+        req_sha = hashlib.sha1(b"blob " + str(len(requirements)).encode() + b"\0" + requirements).hexdigest()
+        nested_sha = hashlib.sha1(b"blob " + str(len(nested)).encode() + b"\0" + nested).hexdigest()
         extras = [
-            {"path": "skills/research/requirements.txt", "type": "blob", "mode": "100644", "sha": "c" * 40, "size": 12},
+            {"path": "skills/research/requirements.txt", "type": "blob", "mode": "100644", "sha": req_sha, "size": len(requirements)},
             {"path": "skills/research/scripts/run.sh", "type": "blob", "mode": "100755", "sha": "d" * 40, "size": 12},
-            {"path": "skills/research/vendor/requirements-dev.txt", "type": "blob", "mode": "100644", "sha": "f" * 40, "size": 12},
+            {"path": "skills/research/vendor/requirements-dev.txt", "type": "blob", "mode": "100644", "sha": nested_sha, "size": len(nested)},
             {"path": "skills/research/vendor/bin/tool", "type": "blob", "mode": "120000", "sha": "a" * 40, "size": 12},
             {"path": "skills/other/pyproject.toml", "type": "blob", "mode": "100644", "sha": "e" * 40, "size": 12},
         ]
         values = response_map(extra_entries=extras)
-        result, _raw = fetch_pinned_skill(
-            OWNER, REPOSITORY, COMMIT, PATH,
-            fetch_json=self.fetcher(values),
-        )
+        for sha, raw in ((req_sha, requirements), (nested_sha, nested)):
+            values[f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/git/blobs/{sha}"] = {
+                "sha": sha, "encoding": "base64", "size": len(raw),
+                "content": base64.b64encode(raw).decode("ascii"),
+            }
+        fetch = self.fetcher(values)
+        result, _raw = fetch_pinned_skill(OWNER, REPOSITORY, COMMIT, PATH, fetch_json=fetch)
         inventory = result["dependency_manifest_inventory"]
-        self.assertEqual(inventory["status"], "unknown")
-        self.assertEqual(inventory["paths"], ["skills/research/requirements.txt", "skills/research/vendor/requirements-dev.txt"])
+        self.assertEqual(inventory["status"], "partial")
+        self.assertEqual(inventory["paths"], [
+            "skills/research/requirements.txt",
+            "skills/research/vendor/requirements-dev.txt",
+        ])
+        declarations = inventory["assessment"]["declarations"]
+        self.assertEqual([item["name"] for item in declarations], ["requests", "PyYAML"])
+        self.assertTrue(all(item["blob_sha"] in {req_sha, nested_sha} for item in declarations))
         self.assertIn("skills/research/scripts/run.sh", result["unsupported_tree_entries"])
         self.assertIn("skills/research/vendor/bin/tool", result["unsupported_tree_entries"])
         self.assertNotIn("skills/other/pyproject.toml", inventory["paths"])
-        self.assertEqual(len(values), 3, "manifest and executable blobs must not be fetched")
+        self.assertIn(f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/git/blobs/{req_sha}", self.fetch_calls)
+        self.assertIn(f"https://api.github.com/repos/{OWNER}/{REPOSITORY}/git/blobs/{nested_sha}", self.fetch_calls)
 
     def test_dependency_inventory_ignores_tree_entries_and_executable_manifest_names(self):
         extras = [
