@@ -44,7 +44,7 @@ def _exclusive_identity_lock(directory: Path):
             import msvcrt
             if metadata.st_size == 0:
                 os.lseek(fd, 0, os.SEEK_SET)
-                os.write(fd, b"\\x00")
+                os.write(fd, b"\x00")
                 os.fsync(fd)
             os.lseek(fd, 0, os.SEEK_SET)
             msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
