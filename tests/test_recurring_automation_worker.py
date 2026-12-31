@@ -91,7 +91,9 @@ class RecurringAutomationWorkerTests(unittest.TestCase):
         self.assertEqual(self.workflows.list_runs(owner_id="alice"), [])
 
     def test_cancellation_after_materialization_leaves_durable_outbox(self):
-        worker = self.worker()
+        # Bound catch-up to one occurrence so this assertion is independent
+        # of wall-clock drift from the historical fixture date.
+        worker = self.worker(max_catch_up_per_schedule=1)
         checks = iter([True, True, False])
         with self.assertRaisesRegex(RecurringAutomationWorkerError, "maintenance_cancelled"):
             worker.run_once(["alice"], should_continue=lambda: next(checks))
