@@ -61,3 +61,23 @@ Current main's `GateFirstDockerSandboxExecutor` does accept a `cancellation_chec
 Required integration contract remains: a dedicated supervised process claims an exact immutable task/approval/spec; heartbeat failure, cancellation, revocation or lease-generation change signals the monitor; the exact container is forcibly removed and daemon-side absence is verified; only then may the worker classify the result as cancelled/unknown; result and audit publication must transactionally prove the same lease generation is still current. Failure to prove termination or ownership leaves an operator-reconciled unknown outcome and must never permit stale result publication or automatic replay.
 
 No branch code was merged in this recheck. Keep general autonomous execution disabled until this contract is implemented and race/crash/restart-tested on exact main.
+
+
+## Additional worker-fencing and branch review — 31 December 2026
+
+A focused pass compared eight worker/sandbox branches against the exact current main:
+
+- `feat/supervised-sandbox-worker-process`: 1,023 ahead / 3,168 behind; 205 changed files. Broad divergent runtime, API, approval, worker and deployment stack. Its worker remains tied to legacy Docker execution. Not a merge candidate.
+- `feat/sandbox-execution-runtime-composition`: 995 ahead / 3,168 behind; 197 changed files. Same historical integration family; not a merge candidate.
+- `feat/authenticated-sandbox-submission-service`: 1,007 ahead / 3,168 behind; 199 changed files. Not a merge candidate.
+- `integration/digest-bound-sandbox-evidence`: 617 ahead / 2,422 behind; 195 changed files. Adds broad control-plane/runtime changes beyond the evidence concern; not a merge candidate.
+- `fix/specialist-worker-cancellation-handling`: only two commits ahead but 3,327 behind. Its two-file patch is from an older specialist-worker implementation and omits current main's resource lifecycle, activation registry, provider-health telemetry and richer authorization/lease contracts. Current main already has explicit cancellation-race handling and lease-heartbeat checks. Do not replace current files with the branch versions.
+- `fix/task-expired-worker-failure-fence`: five commits ahead / 2,529 behind, three changed files. The candidate's retry path reads the original task with unscoped `store.get(task_id)` and creates the retry without carrying the authenticated owner ID; current main deliberately uses `_owned_run(actor, task_id)` and persists `owner_id=actor`. This candidate regresses owner isolation and is rejected despite its small diff.
+- `feat/skill-worker-fencing`: 29 ahead / 3,243 behind; five new files. The invocation-approval and manifest contracts are potentially useful, but do not by themselves supervise a process or bind result publication to a live task lease. No port in this pass.
+- `fix/atomic-worker-lease-terminal-transition`, `security/compose-persistent-skill-runtime`, `feat/durable-worker-central-authorization`, `feat/host-worker-process-manager`, `feat/posix-multiprocessing-worker-adapter`, and `phase89-supervised-worker-recovery` are all highly divergent multi-file stacks. They need focused current-main ports and exact-head tests, not wholesale merge.
+
+One additional persistence detail: `DurableTaskEngine` records `lease_owner` and `lease_until`, but does not issue a unique per-claim lease-generation/token. Its `_owned()` checks worker ID and expiry, and `complete()/fail()/heartbeat()` authorize against that pair. This is weaker than a claim-generation fence when worker IDs can be reused across process lifetimes. Before using this engine as the durable sandbox publication authority, add a monotonic/unguessable claim generation, return it only to the claimant, require it on heartbeat and every terminal transition, and test an old process attempting to publish after a same-ID reclaim. Do not retrofit by weakening existing owner/version checks in `WorkflowRunStore`.
+
+The existing `DockerGateContainerClient.remove_container()` does verify daemon-side absence for the exact full container ID; the monitor and executor already call it for cancellation/timeout/final cleanup. The missing link remains a durable worker that owns the task lease, observes lease loss/cancel/revoke, drives this exact-container kill, and commits only under the same claim generation. Keep the general in-process skill worker and autonomous side-effect execution disabled pending that integration.
+
+No branch code was merged. Branch comparisons are targeted reviews, not an exhaustive review of every repository branch.
