@@ -188,11 +188,12 @@ class DurableTaskEngine:
             changed=c.execute("UPDATE tasks SET state='running',lease_owner=?,lease_until=?,lease_generation=lease_generation+1,attempts=attempts+1,updated_at=? WHERE id=? AND state='queued'",
                               (worker_id,until,now,row["id"])).rowcount
             if changed!=1: c.rollback(); return None
-            current=c.execute("SELECT lease_generation FROM tasks WHERE id=?",(row["id"],)).fetchone()
-            generation=current["lease_generation"]
+            claimed_row=c.execute("SELECT * FROM tasks WHERE id=?",(row["id"],)).fetchone()
+            generation=claimed_row["lease_generation"]
+            claim_result=self._decode(claimed_row)
             self._event(c,row["goal_id"],row["id"],"task.claimed",{"worker_id":worker_id,"attempt":row["attempts"]+1,"lease_until":until,"lease_generation":generation})
             c.commit()
-        return self._get_task(row["id"], include_lease_generation=True)
+        return claim_result
 
     @staticmethod
     def _validate_lease_generation(lease_generation):
