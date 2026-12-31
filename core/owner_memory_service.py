@@ -242,7 +242,7 @@ class OwnerMemoryService:
                     lifecycle_path=service._lifecycle_lock_path(owner_id),
                     embed=service._embedding_provider,
                 )
-                with file_lock(self._lifecycle_lock_path(user_id)):
+                with file_lock(service._lifecycle_lock_path(owner_id)):
                     with service._owner_guard(owner_id, "read"):
                         if not service.consent.is_enabled(owner_id):
                             return []
@@ -268,7 +268,7 @@ class OwnerMemoryService:
                 identity = type("VerifiedOwner", (), {"user_id": owner_id})()
                 store = service._store(identity)
                 from companion.memory_intelligence import analyze_memories
-                with file_lock(self._lifecycle_lock_path(user_id)):
+                with file_lock(service._lifecycle_lock_path(owner_id)):
                     with service._owner_guard(owner_id, "read"):
                         if not service.consent.is_enabled(owner_id):
                             return []
