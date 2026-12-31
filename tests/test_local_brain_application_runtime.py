@@ -20,6 +20,12 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             coordinator=SimpleNamespace(submit=Mock(), advance=Mock(), get_plan=Mock()),
             operator_actor_id="local-operator", approval_session_id="approval-session",
             learning_service=object(),
+            agent_health_store=Mock(),
+            provider_health_store=Mock(),
+            activation_registry=None,
+            learning_reconciliation_worker=Mock(),
+            learning_reconciliation_supervisor=Mock(),
+            recurring_automation_store=Mock(),
         )
 
     def test_factory_composes_manager_backed_workers_and_brain(self):
@@ -146,6 +152,12 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             coordinator=SimpleNamespace(submit=Mock(), advance=Mock(), get_plan=Mock()),
             operator_actor_id="local-operator", approval_session_id="approval-session",
             learning_service=object(),
+            agent_health_store=Mock(),
+            provider_health_store=Mock(),
+            activation_registry=None,
+            learning_reconciliation_worker=Mock(),
+            learning_reconciliation_supervisor=Mock(),
+            recurring_automation_store=Mock(),
         )
         runtime = LocalBrainApplicationRuntime(
             ProviderResources(), workers, BrainRuntime(Mock(), workers),
@@ -173,6 +185,12 @@ class LocalBrainApplicationRuntimeTests(unittest.TestCase):
             coordinator=SimpleNamespace(submit=Mock(), advance=Mock(), get_plan=Mock()),
             operator_actor_id="local-operator", approval_session_id="approval-session",
             learning_service=object(),
+            agent_health_store=Mock(),
+            provider_health_store=Mock(),
+            activation_registry=None,
+            learning_reconciliation_worker=Mock(),
+            learning_reconciliation_supervisor=Mock(),
+            recurring_automation_store=Mock(),
         )
         runtime = LocalBrainApplicationRuntime(
             ProviderResources(), workers, BrainRuntime(Mock(), workers),

@@ -1,4 +1,5 @@
 """Tests for desktop composition across durable chat and specialist APIs."""
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -87,11 +88,12 @@ class SharedDesktopCompositionTests(unittest.TestCase):
         provider = SimpleNamespace(generate_chat=lambda **kwargs: {
             "text": "", "tool_calls": {"tool_calls": []},
         })
-        build_shared_desktop_controller(
-            {}, provider=provider, identity=identity, sessions=sessions,
-            specialist_controller=specialists,
-            skill_catalog_factory=factory,
-        )
+        with tempfile.TemporaryDirectory() as workspace:
+            build_shared_desktop_controller(
+                {"workspace": workspace}, provider=provider, identity=identity, sessions=sessions,
+                specialist_controller=specialists,
+                skill_catalog_factory=factory,
+            )
         self.assertIs(received["identity"], identity)
         self.assertIs(received["sessions"], sessions)
 
