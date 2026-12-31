@@ -130,6 +130,10 @@ class WorkerFleetAPITests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/v1/worker-fleet", token="admin")[0], 405)
 
     def test_audit_history_and_integrity_endpoint(self):
+        # An absent query string is valid for the default pagination values.
+        self.assertEqual(self.request(
+            "GET", "/v1/worker-fleet/audit", token="operator",
+        )[0], 200)
         self.audit.append(operation="start", outcome="started", payload={"worker": "worker-a"})
         status, result = self.request("GET", "/v1/worker-fleet/audit", token="operator")
         self.assertEqual(status, 200)

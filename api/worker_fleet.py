@@ -139,6 +139,8 @@ class AuthenticatedWorkerFleetAPI:
         raw = scope.get("query_string", b"")
         if not isinstance(raw, bytes) or len(raw) > 2_048:
             raise ValueError("query_too_large")
+        if not raw:
+            return {}
         parsed = parse_qs(
             raw.decode("ascii", "strict"), keep_blank_values=True,
             strict_parsing=True, max_num_fields=4,

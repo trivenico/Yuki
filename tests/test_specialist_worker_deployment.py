@@ -107,6 +107,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             agent_id="research",
             version="1.0.0",
             expected_digest=approved["digest"],
+            expected_active_version=None,
         )
         self.runtime = TaskRuntime(
             WorkflowRunStore(str(root / "tasks.sqlite")),
