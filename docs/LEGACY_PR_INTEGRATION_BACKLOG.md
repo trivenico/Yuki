@@ -5192,3 +5192,12 @@ PR #1598 (`privacy/account-erasure-contract-clean`) proposes the missing intake/
 A follow-up review was recorded on PR #1598 (comment `8247236619`). Port only narrow components after current-main contract reconciliation and tests. Required gates before enabling an endpoint: authenticated owner intake and recovery; immediate owner work fencing and session revocation; every writer bound to the same fence; independently verified stage receipts; idempotent per-store deletion; encryption-key destruction only after dependent artifacts are purged; exports/logs/backups/replicas; crash/retry and partial-failure recovery; permanent restore tombstone; and exact-head CI plus independent security review. Never report account erasure complete until every required stage has independently verifiable completion evidence.
 
 No PR was created, merged or closed. No tests are claimed as run.
+
+
+## Mainline reconciliation — recurring automation PR #1429 (31 December 2026)
+
+- Rechecked PR #1429 head `2b42a590ed02171f127721073a53ae85d831c286` against main `94285ac33edf5c8584818a68089c9f656fbd3325`: 71 commits ahead / 2,480 behind; GitHub currently reports the PR non-mergeable.
+- Current main already contains the timezone-aware `automation/recurrence.py`, `automation/recurring_dispatcher.py`, and authenticated `api/recurring_automation.py` path, using `RecurringAutomationStore`. The historical branch proposes a separate `recurring_job_store.py` / scheduler stack and broad UI, runtime, deployment, and test changes.
+- The PR diff deletes `tests/test_execution_receipt_store.py`, which protects owner scope and append-only receipt integrity. That deletion must not be ported.
+- Mainline recurrence remains authoritative. Any residual scheduler capability must be reconciled file-by-file against the current store, approval, owner-authentication, idempotency, and shutdown contracts. No wholesale merge or cherry-pick; PR remains open.
+- A reconciliation comment was posted to PR #1429 (comment ID 8247642286). No local tests were run in this pass.
