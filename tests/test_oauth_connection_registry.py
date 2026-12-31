@@ -185,7 +185,14 @@ class OAuthConnectionRegistryTests(unittest.TestCase):
         fence.create_tombstone(owner_id="owner-a", request_id="erase-1")
         with self.assertRaises(OwnerErasureTombstoned):
             fenced_registry.remove(owner_id="owner-a", provider_id="p", account_id="a")
-        self.assertEqual(len(fenced_registry.list_for_owner(owner_id="owner-a")), 1)
+        # Owner-facing reads are fenced after erasure starts. Verify the rejected
+        # ordinary removal left the row intact without reopening the owner API.
+        with fenced_registry._connection() as db:
+            row = db.execute(
+                "SELECT 1 FROM oauth_connections WHERE owner_id=? AND provider_id=? AND account_id=?",
+                ("owner-a", "p", "a"),
+            ).fetchone()
+        self.assertIsNotNone(row)
 
 
 if __name__ == "__main__":

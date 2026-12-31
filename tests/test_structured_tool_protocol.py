@@ -55,7 +55,8 @@ class StructuredToolProtocolTests(unittest.TestCase):
         self.assertEqual(self.calls, [{"n": 1}, {"n": 2}])
 
     def test_cancellation_between_calls_prevents_later_tool_execution(self):
-        checks = iter((False, True))
+        # Runtime checks before dispatch and after authorization; third check is between calls.
+        checks = iter((False, False, True))
         results = self.protocol.dispatch(
             self.envelope([
                 self.call("first", arguments={"n": 1}),

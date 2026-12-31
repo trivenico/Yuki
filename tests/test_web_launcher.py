@@ -48,16 +48,46 @@ def _build_test_inference_jobs(database_path, pairing, *, reservation_service=No
     )
 
 
+class _FakeMemoryKeyring:
+    def __init__(self):
+        self.values = {}
+        self.backend = SimpleNamespace(priority=1)
+
+    def get_keyring(self):
+        return self.backend
+
+    def get_password(self, service, account):
+        return self.values.get((service, account))
+
+    def set_password(self, service, account, value):
+        self.values[(service, account)] = value
+
+
 class WebLauncherTests(unittest.TestCase):
     def test_create_app_composes_provider_auth_and_local_storage(self):
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        except ImportError:
+            self.skipTest("optional cryptography dependency not installed")
+        from companion.secure_memory import EncryptedMemoryStore
+
         with tempfile.TemporaryDirectory() as directory:
             provider = _Provider()
+            memory_keyring = _FakeMemoryKeyring()
+
+            def encrypted_store(path, *, keyring_account):
+                return EncryptedMemoryStore(
+                    path, keyring_module=memory_keyring, aesgcm_class=AESGCM,
+                    keyring_account=keyring_account,
+                )
             with patch.object(run_web, "load_config", return_value={
                 "workspace": directory, "storage_backend": "sqlite",
                 "provider": "openai",
             }), patch.object(run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"), patch.object(
                 run_web, "create_provider", return_value=provider
             ), patch.object(run_web, "build_inference_job_service", side_effect=_build_test_inference_jobs), patch.object(
+                run_web, "EncryptedMemoryStore", side_effect=encrypted_store,
+            ), patch.object(
                 run_web.DeviceResourceReservationService,
                 "expire_stale_reservations",
                 autospec=True,
