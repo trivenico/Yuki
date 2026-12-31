@@ -26,3 +26,16 @@ PR #1585 is an open draft based on `integration/digest-bound-sandbox-evidence`, 
 8. Require exact-head Linux acceptance, supported-platform tests, independent security review and deployment-host validation before enablement.
 
 Keep `main.py` as the lightweight lazy dispatcher. Issue #345 remains open and arbitrary untrusted skill execution remains disabled. This audit is not a production certification; no PR was created or merged.
+
+## Follow-up code-path finding — lease loss does not stop in-process skill execution
+
+A second pass over `core/durable_skill_worker.py` confirms a more specific consequence of the integration gap:
+
+- `_invoke_with_lease_heartbeat()` runs the skill synchronously on the worker thread. A background thread renews the durable task lease.
+- If heartbeat renewal fails, the background thread records the exception and stops itself. It cannot interrupt or terminate the running skill invocation.
+- The worker checks `heartbeat_errors` only after `runtime.invoke()` returns. A side effect can therefore continue after the durable lease is lost; the eventual worker error does not roll back or prove that the side effect stopped.
+- The current one-attempt policy prevents automatic replay, which is necessary, but it does not provide execution cancellation or process isolation. A stale worker may still be running code after ownership has moved or expired.
+
+**Required integration invariant:** the durable worker must not call `ApprovedSkillRuntime.invoke()` for tasks that require isolation. It must dispatch an immutable, approval-bound execution request to a separately supervised process through the current gate-first executor. Lease loss, owner revocation and cancellation must trigger exact-container termination; the supervisor must verify termination and persist an unknown outcome whenever it cannot prove whether the side effect completed. The worker must fence result publication against the same task lease generation. There must be no in-process fallback.
+
+Do not attempt to fix this by merely checking the lease immediately before or after `invoke()`, or by changing heartbeat timing. Those checks cannot stop an already-running side effect. Keep general autonomous skill execution disabled until this invariant is implemented and tested under lease-loss, kill, crash, cancellation, revocation and restart races.
