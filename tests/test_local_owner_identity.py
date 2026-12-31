@@ -40,6 +40,11 @@ class LocalOwnerIdentityTests(unittest.TestCase):
                 (Path(directory) / "local-owner-id").read_text(encoding="ascii").strip(),
                 identities[0],
             )
+            if os.name == "nt":
+                self.assertEqual(
+                    (Path(directory) / ".local-owner-id.lock").read_bytes(),
+                    bytes([0]),
+                )
 
     def test_existing_identity_is_stable(self):
         with tempfile.TemporaryDirectory() as directory:
