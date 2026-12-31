@@ -199,6 +199,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.assertEqual(old_claim["lease_generation"], 1)
         self.assertNotIn("lease_generation", engine.get_task(task["id"]))
         self.assertNotIn("lease_generation", engine.list_tasks(goal)[0])
+        self.assertNotIn("lease_generation", str(engine.list_events(goal)))
         now[0] += 6
         self.assertEqual(engine.recover_expired_leases(), 1)
         new_claim = engine.claim("reused-worker", lease_seconds=30)

@@ -380,13 +380,12 @@ class DurableTaskEngine:
         if any_task and pending is None:
             c.execute("UPDATE goals SET state='completed',updated_at=? WHERE id=?",(now,goal_id)); self._event(c,goal_id,None,"goal.completed",{})
 
-    def _get_task(self, task_id, *, include_lease_generation=False):
+    def _get_task(self, task_id):
         with closing(self._connect()) as c:
             r=c.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
         if r is None: raise TaskNotFound("task not found")
         decoded=self._decode(r)
-        if not include_lease_generation:
-            decoded.pop("lease_generation", None)
+        decoded.pop("lease_generation", None)
         return decoded
 
     def get_task(self,task_id):
