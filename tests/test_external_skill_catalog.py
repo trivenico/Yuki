@@ -51,6 +51,23 @@ class ExternalSkillCatalogTests(unittest.TestCase):
         self.assertIsNone(record["review"])
         self.assertNotIn("instructions", self.catalog.list()[0])
 
+    def test_stage_persists_bounded_dependency_manifest_assessment(self):
+        inventory = {
+            "status": "partial",
+            "assessment": {
+                "schema_version": 1,
+                "declarations": [{"ecosystem": "python", "name": "requests", "specifier": ">=2.0"}],
+                "execution_performed": False,
+            },
+        }
+        record = self.catalog.stage(
+            self.source, skill_id="google.test-research",
+            repository="google/skills", source_path="skills/research/test-research/SKILL.md",
+            commit="a" * 40, license_id="Apache-2.0", dependency_manifest_inventory=inventory,
+        )
+        self.assertEqual(record["source"]["dependency_manifest_inventory"], inventory)
+        self.assertEqual(self.catalog.get("google.test-research")["source"]["dependency_manifest_inventory"], inventory)
+
     def test_stage_is_idempotent_for_same_digest_and_rejects_changed_content(self):
         first = self.stage()
         second = self.stage()

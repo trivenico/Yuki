@@ -299,6 +299,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                     source_path=provenance["path"], commit=provenance["commit"],
                     license_id=args.license_id or provenance["pack"].get("license", "UNKNOWN"),
                     actor=owner,
+                    dependency_manifest_inventory=provenance["dependency_manifest_inventory"],
                 )
             _write_json({
                 "skill_id": record["skill_id"],
@@ -372,6 +373,7 @@ def _run_external_skill_command(args, *, config_loader, input_fn, output_fn) -> 
                         commit=provenance["commit"],
                         license_id=args.license_id or provenance["pack"].get("license", "UNKNOWN"),
                         confirm=True, actor=owner,
+                        dependency_manifest_inventory=provenance["dependency_manifest_inventory"],
                     )
         elif args.external_command == "remove":
             confirm = input_fn(f"Remove imported instructions for {args.skill_id}? Provenance will be retained. [y/N] ")

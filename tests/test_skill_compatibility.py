@@ -14,6 +14,19 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(args.external_command, "compatibility")
         self.assertEqual(args.skill_id, "owner.research")
 
+    def test_imported_manifest_inventory_prevents_false_compatible_result(self):
+        report = build_skill_compatibility_report({
+            "source": {
+                "dependency_manifest_inventory": {
+                    "status": "partial",
+                    "detail": "Only direct requirement lines were inspected.",
+                }
+            }
+        })
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["kind"], "dependency_manifest_inventory")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+
     def test_missing_declaration_is_not_misreported_as_compatible(self):
         report = build_skill_compatibility_report({})
         self.assertEqual(report["overall"], "not_declared")

@@ -123,7 +123,9 @@ def build_skill_compatibility_report(
         "allowed-tools", "user-invocable", "disable-model-invocation",
         "command-dispatch", "command-tool", "command-arg-mode",
     }.intersection(agent_frontmatter)
-    if requirements is None and declared_platforms is None and compatibility_note is None and not unsupported_agent_fields:
+    record_source = source.get("source")
+    dependency_inventory = record_source.get("dependency_manifest_inventory") if isinstance(record_source, Mapping) else None
+    if requirements is None and declared_platforms is None and compatibility_note is None and not unsupported_agent_fields and dependency_inventory is None:
         report["summary"] = "No structured runtime requirements were declared."
         return report
     if requirements is None:
@@ -283,6 +285,23 @@ def build_skill_compatibility_report(
                 "status": "unknown",
                 "detail": "Compatibility metadata is malformed or exceeds its size limit.",
             })
+
+    if dependency_inventory is not None:
+        if isinstance(dependency_inventory, Mapping):
+            inventory_status = dependency_inventory.get("status")
+            inventory_detail = dependency_inventory.get("detail")
+        else:
+            inventory_status = None
+            inventory_detail = None
+        report["checks"].append({
+            "kind": "dependency_manifest_inventory",
+            "status": "unknown",
+            "detail": (
+                inventory_detail[:400] if isinstance(inventory_detail, str)
+                else "Dependency manifest assessment is malformed."
+            ) + " A partial manifest scan is not a complete dependency or compatibility result.",
+            "inventory_status": inventory_status if isinstance(inventory_status, str) else "unknown",
+        })
 
     if unsupported_agent_fields:
         report["checks"].append({

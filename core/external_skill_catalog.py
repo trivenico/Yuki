@@ -199,6 +199,7 @@ class ExternalSkillCatalog:
         actor: str,
         replace_existing: bool,
         require_existing: bool,
+        dependency_manifest_inventory: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Parse metadata/content and place it in quarantine; never run scripts."""
         path = Path(source_file).expanduser()
@@ -238,6 +239,19 @@ class ExternalSkillCatalog:
             raise ValueError("invalid_license_identifier")
         if not isinstance(actor, str) or not actor.strip() or len(actor) > 160:
             raise ValueError("actor_identity_required")
+        if dependency_manifest_inventory is not None:
+            if not isinstance(dependency_manifest_inventory, dict):
+                raise ValueError("invalid_dependency_manifest_inventory")
+            try:
+                encoded_inventory = json.dumps(
+                    dependency_manifest_inventory, ensure_ascii=False,
+                    allow_nan=False, separators=(",", ":"),
+                ).encode("utf-8")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("invalid_dependency_manifest_inventory") from exc
+            if len(encoded_inventory) > 64 * 1024:
+                raise ValueError("dependency_manifest_inventory_too_large")
+            dependency_manifest_inventory = json.loads(encoded_inventory)
         manifest = read_skill_pack_bytes(raw, path.suffix)
         digest = hashlib.sha256(raw).hexdigest()
         now = _now()
@@ -256,6 +270,8 @@ class ExternalSkillCatalog:
                 "content_sha256": digest,
                 "format": manifest.get("source_format", "json"),
                 "license": license_id,
+                **({"dependency_manifest_inventory": dependency_manifest_inventory}
+                   if dependency_manifest_inventory is not None else {}),
             },
             "trust_state": "quarantined",
             "created_at": now,
@@ -300,17 +316,20 @@ class ExternalSkillCatalog:
         self, source_file: str | Path, *, skill_id: str, repository: str,
         source_path: str, commit: str, license_id: str = "UNKNOWN",
         actor: str = "system",
+        dependency_manifest_inventory: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         return self._stage(
             source_file, skill_id=skill_id, repository=repository,
             source_path=source_path, commit=commit, license_id=license_id,
             actor=actor, replace_existing=False, require_existing=False,
+            dependency_manifest_inventory=dependency_manifest_inventory,
         )
 
     def update(
         self, source_file: str | Path, *, skill_id: str, repository: str,
         source_path: str, commit: str, license_id: str = "UNKNOWN",
         confirm: bool = False, actor: str = "system",
+        dependency_manifest_inventory: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Replace a catalog version, reset trust to quarantine, and retain digest history."""
         if confirm is not True:
@@ -319,6 +338,7 @@ class ExternalSkillCatalog:
             source_file, skill_id=skill_id, repository=repository,
             source_path=source_path, commit=commit, license_id=license_id,
             actor=actor, replace_existing=True, require_existing=True,
+            dependency_manifest_inventory=dependency_manifest_inventory,
         )
 
     def remove(self, skill_id: str, *, actor: str, confirm: bool = False) -> dict[str, Any]:
