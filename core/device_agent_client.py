@@ -541,25 +541,34 @@ class DeviceAgentClient:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the standalone heartbeat client using the native OS credential vault."""
     parser = argparse.ArgumentParser(description="Yuki paired-device heartbeat client")
     parser.add_argument("--endpoint", default=os.environ.get("YUKI_DEVICE_ENDPOINT"))
+    parser.add_argument("--device-id", required=True)
     parser.add_argument("--interval", type=int, default=30)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--sequence-file", default=os.environ.get(
         "YUKI_DEVICE_SEQUENCE_FILE", str(Path.home() / ".yuki" / "device-sequence")
     ))
     args = parser.parse_args(argv)
-    token = os.environ.get("YUKI_DEVICE_TOKEN")
-    if not args.endpoint or not token:
-        parser.error("set YUKI_DEVICE_ENDPOINT and YUKI_DEVICE_TOKEN")
+    if not args.endpoint:
+        parser.error("set YUKI_DEVICE_ENDPOINT")
     try:
+        from core.config import load_config
+        from core.device_credential_store import DeviceCredentialStore
+        from core.local_owner_identity import load_or_create_local_owner_id
+
+        config = load_config()
+        owner_id = load_or_create_local_owner_id(config.get("workspace"))
+        token = DeviceCredentialStore(owner_id).get_token(args.device_id)
         client = DeviceAgentClient(args.endpoint, token, sequence_path=args.sequence_file)
         client.run(interval_seconds=args.interval, once=args.once)
-    except (ValueError, RuntimeError) as exc:
-        print(f"yuki-device-agent: {exc}", file=sys.stderr)
-        return 1
     except KeyboardInterrupt:
         return 0
+    except Exception as exc:
+        # Credential backend details and bearer tokens must never reach stderr.
+        print(f"yuki-device-agent: operation failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
     return 0
 
 

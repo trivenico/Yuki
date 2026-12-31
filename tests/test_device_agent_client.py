@@ -31,6 +31,31 @@ class DeviceAgentClientTests(unittest.TestCase):
             sequence_path=self.sequence, opener=self.opener,
         )
 
+    def test_standalone_main_uses_native_vault_and_ignores_environment_token(self):
+        from core.device_agent_client import main
+        token = "x" * 32
+        with patch.dict(os.environ, {
+            "YUKI_DEVICE_ENDPOINT": "https://yuki.example.test",
+            "YUKI_DEVICE_TOKEN": "environment-token-must-not-be-used",
+        }, clear=True), \\
+             patch("core.config.load_config", return_value={"workspace": None}), \\
+             patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-owner"), \\
+             patch("core.device_credential_store.DeviceCredentialStore") as store_type, \\
+             patch("core.device_agent_client.DeviceAgentClient") as client_type:
+            store_type.return_value.get_token.return_value = token
+            result = main(["--device-id", "device-123", "--once"])
+        self.assertEqual(result, 0)
+        store_type.assert_called_once_with("local-owner")
+        store_type.return_value.get_token.assert_called_once_with("device-123")
+        client_type.assert_called_once()
+        client_type.return_value.run.assert_called_once_with(interval_seconds=30, once=True)
+
+    def test_standalone_main_requires_device_id(self):
+        from core.device_agent_client import main
+        with patch("core.device_agent_client.argparse.ArgumentParser.error", side_effect=ValueError("parser error")):
+            with self.assertRaisesRegex(ValueError, "parser error"):
+                main([])
+
     def test_endpoint_requires_tls_except_loopback(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             DeviceAgentClient("http://remote.example", "x" * 32, sequence_path=self.sequence)
