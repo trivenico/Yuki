@@ -5096,3 +5096,32 @@ The earlier issue #566 note identified environment-variable token custody as a r
 - The `device-agent` optional dependency group provides keyring without adding it to the minimal core installation.
 
 Release gates still outstanding: exact-head CI, real native backend acceptance on Windows/macOS/Linux, Linux Secret Service session availability, recovery and revocation operations, and public TLS/reverse-proxy deployment evidence. Unit fakes do not establish native OS integration. No production certification is implied.
+
+
+## Mainline reconciliation update — 2026-12-31 (desktop lifecycle and reservation branch audit)
+
+**Verified main HEAD before this note:** `2b9b018e64740aa009bcc59ba595b36b0643066e`.
+
+### Desktop lifecycle / historical PRs
+
+- PRs #1478 and #1479 were rechecked against current launcher, provider-manager and desktop lifecycle code. The web/desktop canonical dispatch and provider ownership behavior are already represented in main; neither historical branch is a safe wholesale merge.
+- A missing failure-ordering guarantee was selectively implemented on main: when desktop session revocation fails, dependent resources remain open so revocation can be retried. Regression coverage is in `tests/test_desktop_lifecycle.py`. Implementation commit: `2b9b018e64740aa009bcc59ba595b36b0643066e`.
+- PRs #1478, #1479, #1491, #1492 and #1495 were closed as superseded after source review; no merge was performed. The 100-specialist catalog, local Brain runtime and canonical CLI are already present in current main.
+
+### Reservation branch comparison / issue #576
+
+Compared the following historical branches against current `main`:
+
+- `feat/wi-6u14-p-dispatch-reservation-recovery`: 766 ahead / 2,491 behind; 205 changed files.
+- `feat/wi-6u14-q-coordinator-dispatch-recovery`: 771 ahead / 2,491 behind; 205 changed files.
+- `feat/wi-6u14-r-idempotency-task-reconciliation`: 782 ahead / 2,491 behind; 205 changed files.
+- `feat/authorized-resource-reservations-v2`: 21 ahead / 3,229 behind; 14 changed files.
+- `feat/inference-reservation-lease-fencing-20261121`: 46 ahead / 2,516 behind; 12 changed files.
+
+All five comparisons are divergent. These are historical snapshots, not merge candidates. Do not merge or cherry-pick their files as a unit. Recover only narrowly scoped changes after checking current interfaces, transactional boundaries and tests. Issue #576 remains fail-closed: `POST /v1/inference/jobs` must continue returning `503 reservation_bound_admission_unavailable` until the owner-authorized pre-claim reservation saga and cross-database crash/replay/cancellation/revocation recovery are implemented and verified.
+
+### Exact-head CI snapshot
+
+For `2b9b018e64740aa009bcc59ba595b36b0643066e`, the latest observed push workflow inventory contained 17 runs: two completed successfully and 15 remained queued. The 25-job `Yuki quality gates` matrix was still queued. This is not a full-suite pass and does not certify the desktop lifecycle change or production readiness.
+
+No new PR was created. No historical reservation branch was merged. Keep `main.py` a lightweight dispatcher; preserve the current worker-claim and owner/revocation security fences.
