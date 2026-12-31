@@ -5125,3 +5125,24 @@ All five comparisons are divergent. These are historical snapshots, not merge ca
 For `2b9b018e64740aa009bcc59ba595b36b0643066e`, the latest observed push workflow inventory contained 17 runs: two completed successfully and 15 remained queued. The 25-job `Yuki quality gates` matrix was still queued. This is not a full-suite pass and does not certify the desktop lifecycle change or production readiness.
 
 No new PR was created. No historical reservation branch was merged. Keep `main.py` a lightweight dispatcher; preserve the current worker-claim and owner/revocation security fences.
+
+
+
+## Mainline reconciliation update — 2026-12-31 (pre-claim reservation candidate audit)
+
+**Verified main HEAD before this note:** `572c5de68a662903e4118e9babe4b2994c9e054c`.
+
+### PR #1606 / issue #576
+
+Reviewed the reservation-related files in draft PR #1606 at exact head `96eacbaa6c8d3a213689472cc05d0b3edcfd6700`. The PR is based on `fix/knowledge-runtime-protocol-contracts-dec19` at `b2a7f2b338e183df958b94c6220bd112483c2d79`, not main, and spans 1,064 commits / 272 files. Its reservation implementation is a design reference only, not a safe merge candidate.
+
+Specific incompatibilities found in the candidate:
+- The new reservation-intent table stores intent fields/idempotency in plaintext rather than using main's encrypted operation journal and authenticated associated-data contract.
+- The reconciler calls the historical reservation API with an owner ID and no persisted reservation secret. Current main requires a resolved authenticated owner session and a recoverable reservation secret. An owner ID is a namespace, not an authentication credential.
+- The candidate HTTP route trusts client-supplied memory/CPU/GPU quantities. Admission must derive requirements from a trusted server-side model/resource policy.
+- The candidate can return a queued job after one incomplete reconciliation attempt, and the API returns HTTP 201 without proving that the exact active reservation generation was bound. This contradicts main's worker-claim invariant.
+- Its exception/relookup path does not demonstrate authoritative resolution of every ambiguous provider outcome or fault-injection coverage across the current pairing/jobs DB → reservation-ledger lock order.
+
+Decision: do not merge or cherry-pick #1606 wholesale. Preserve the production 503 guard on `POST /v1/inference/jobs`. A safe port still requires encrypted immutable pre-claim intent/outcome, trusted resource requirements, stable provider idempotency and secret custody, authoritative ambiguous-outcome resolution, exact reservation-generation binding, and durable cancellation/revocation compensation. Keep the worker claim-token fence unchanged.
+
+The audit was recorded on issue #576 (comment `8247108207`) and PR #1606 (comment `8247108810`). No PR was created, merged or closed, and no test execution is claimed.
