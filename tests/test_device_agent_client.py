@@ -5,7 +5,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from core.device_agent_client import DeviceAgentClient, discover_capabilities
 
@@ -37,10 +37,10 @@ class DeviceAgentClientTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "YUKI_DEVICE_ENDPOINT": "https://yuki.example.test",
             "YUKI_DEVICE_TOKEN": "environment-token-must-not-be-used",
-        }, clear=True), \\
-             patch("core.config.load_config", return_value={"workspace": None}), \\
-             patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-owner"), \\
-             patch("core.device_credential_store.DeviceCredentialStore") as store_type, \\
+        }, clear=True), \
+             patch("core.config.load_config", return_value={"workspace": None}), \
+             patch("core.local_owner_identity.load_or_create_local_owner_id", return_value="local-owner"), \
+             patch("core.device_credential_store.DeviceCredentialStore") as store_type, \
              patch("core.device_agent_client.DeviceAgentClient") as client_type:
             store_type.return_value.get_token.return_value = token
             result = main(["--device-id", "device-123", "--once"])
