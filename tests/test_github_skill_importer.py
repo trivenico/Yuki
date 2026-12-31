@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from core.github_skill_importer import fetch_pinned_skill
+from core.github_skill_importer import _fetch_verified_blob, fetch_pinned_skill
 from yuki_cli import build_parser, run_cli
 from core.external_skill_catalog import ExternalSkillCatalog
 from core.local_owner_identity import load_or_create_local_owner_id
@@ -42,6 +42,39 @@ def response_map(*, mode="100644", commit=COMMIT, truncated=False, blob_sha=BLOB
 
 
 class PinnedGitHubSkillImporterTests(unittest.TestCase):
+    def test_dependency_blob_verifier_rejects_digest_mismatch(self):
+        raw = b"pinned dependency bytes"
+        sha = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\\0" + raw).hexdigest()
+        response = {
+            "sha": sha, "encoding": "base64", "size": len(raw),
+            "content": base64.b64encode(raw).decode("ascii"),
+        }
+        verified = _fetch_verified_blob(
+            lambda _url: response, "https://api.github.com/repos/example/skills",
+            sha, len(raw), max_bytes=1024,
+        )
+        self.assertEqual(verified, raw)
+        tampered = dict(response)
+        tampered["content"] = base64.b64encode(b"tampered bytes").decode("ascii")
+        with self.assertRaisesRegex(ValueError, "digest_mismatch"):
+            _fetch_verified_blob(
+                lambda _url: tampered, "https://api.github.com/repos/example/skills",
+                sha, len(raw), max_bytes=1024,
+            )
+
+    def test_dependency_blob_verifier_rejects_declared_size_mismatch(self):
+        raw = b"pinned dependency bytes"
+        sha = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\\0" + raw).hexdigest()
+        response = {
+            "sha": sha, "encoding": "base64", "size": len(raw) + 1,
+            "content": base64.b64encode(raw).decode("ascii"),
+        }
+        with self.assertRaisesRegex(ValueError, "metadata_mismatch"):
+            _fetch_verified_blob(
+                lambda _url: response, "https://api.github.com/repos/example/skills",
+                sha, len(raw), max_bytes=1024,
+            )
+
     def test_cli_exposes_import_under_external_skill_lifecycle(self):
         args = build_parser().parse_args([
             "skills", "external", "add", "example/skills",

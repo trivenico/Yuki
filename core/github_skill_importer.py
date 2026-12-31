@@ -1,8 +1,9 @@
 """Pinned, public GitHub Agent Skill importer.
 
-Only a single non-executable SKILL.md blob is fetched. The commit, tree entry,
-blob size and Git object digest are independently checked before bytes are
-returned to the quarantine catalog. No repository code is cloned or executed.
+Fetches one non-executable SKILL.md plus bounded, selected regular dependency
+manifest blobs from the same immutable Git tree. Every fetched blob's size and
+Git object digest are checked before catalog staging. No repository code is
+cloned or executed, and no dependency is installed.
 """
 from __future__ import annotations
 
