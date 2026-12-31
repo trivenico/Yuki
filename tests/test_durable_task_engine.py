@@ -19,7 +19,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def _claim(self, engine, worker_id, **kwargs):
-        claim = self._claim(engine, worker_id, **kwargs)
+        claim = engine.claim(worker_id, **kwargs)
         if claim is not None:
             self._leases[(id(engine), claim["id"], worker_id)] = claim["lease_generation"]
         return claim
@@ -28,7 +28,7 @@ class DurableTaskEngineTests(unittest.TestCase):
         return self._leases[(id(engine), task_id, worker_id)]
 
     def _complete(self, engine, task_id, worker_id, result=None):
-        return self._complete(engine, task_id, worker_id, result,
+        return engine.complete(task_id, worker_id, result,
                                lease_generation=self._lease(engine, task_id, worker_id))
 
     def _fail(self, engine, task_id, worker_id, error, **kwargs):
