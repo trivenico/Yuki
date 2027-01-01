@@ -1,9 +1,12 @@
 """Construct the configured provider without implicit cloud fallback."""
 from __future__ import annotations
 
+import ipaddress
 import os
+from urllib.parse import urlsplit
 
 from core.authorization import Principal
+from core.resource_profile import build_resource_profile
 
 from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
@@ -13,9 +16,29 @@ from providers.ollama import OllamaProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 
 
+def _ollama_endpoint_is_loopback(value: str) -> bool:
+    """Return true only when an Ollama endpoint is unambiguously host-local."""
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname
+        if not host or parsed.username or parsed.password:
+            return True
+        normalized = host.rstrip(".").lower()
+        if normalized == "localhost":
+            return True
+        try:
+            return ipaddress.ip_address(normalized).is_loopback
+        except ValueError:
+            return False
+    except (TypeError, ValueError):
+        # Invalid endpoints are rejected by OllamaProvider; fail closed here too.
+        return True
+
+
 def create_provider(
     config=None, *, environ=None, cloud_authorization_gateway=None,
     cloud_principal=None, cloud_policy_revision=None,
+    resource_profile_builder=build_resource_profile,
 ):
     """Build the configured real provider without implicit fallback.
 
@@ -39,6 +62,19 @@ def create_provider(
     # fail first because its model is unset and obscure the actual config error).
     if selected not in {"mock", "offline", "openai", "gemini", "ollama", "hybrid"}:
         raise ValueError("provider must be one of: openai, ollama, gemini, hybrid (mock is test-only).")
+    ollama_base_url = str(cfg.get("ollama_base_url", "http://127.0.0.1:11434"))
+    requires_host_model = (
+        selected == "hybrid"
+        or (selected == "ollama" and _ollama_endpoint_is_loopback(ollama_base_url))
+    )
+    if requires_host_model and _ollama_endpoint_is_loopback(ollama_base_url):
+        profile = resource_profile_builder()
+        if not profile.model_loading_allowed:
+            raise ValueError(
+                f"Local model provider '{selected}' is disabled by the "
+                f"'{profile.name}' resource profile; select the offline provider "
+                "or configure an explicitly remote inference endpoint."
+            )
     cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
         raise TypeError("cloud authorization requires gateway, principal and policy revision together.")
@@ -66,7 +102,7 @@ def create_provider(
             max_output_chars=cfg.get("gemini_max_output_chars", 50000),
         )
     local = OllamaProvider(
-        base_url=str(cfg.get("ollama_base_url", "http://127.0.0.1:11434")),
+        base_url=ollama_base_url,
         model=str(cfg.get("ollama_model", env.get("YUKI_OLLAMA_MODEL", ""))),
         timeout=timeout,
     )

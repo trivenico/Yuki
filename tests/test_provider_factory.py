@@ -8,6 +8,7 @@ from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
 from providers.offline import OfflineProvider
+from core.resource_profile import ResourceProfile, build_resource_profile
 
 
 class ProviderFactoryTests(unittest.TestCase):
@@ -23,6 +24,43 @@ class ProviderFactoryTests(unittest.TestCase):
     def test_local_provider_requires_model_configuration(self):
         with self.assertRaisesRegex(ValueError, "model"):
             create_provider({"provider": "ollama", "ollama_model": ""})
+
+    def test_micro_and_unknown_profiles_block_host_local_model_providers(self):
+        micro = lambda: build_resource_profile(512 * 1024 ** 2)
+        unknown = lambda: ResourceProfile(
+            "unknown", None, False, 0, 512, 1, False, "test fixture"
+        )
+        configs = (
+            {"provider": "ollama", "ollama_model": "local-model"},
+            {"provider": "ollama", "ollama_model": "local-model",
+             "ollama_base_url": "http://[::1]:11434"},
+            {"provider": "hybrid", "ollama_model": "local-model"},
+        )
+        for builder in (micro, unknown):
+            for config in configs:
+                with self.subTest(builder=builder, config=config):
+                    with self.assertRaisesRegex(ValueError, "resource profile"):
+                        create_provider(
+                            config, environ={}, resource_profile_builder=builder
+                        )
+
+    def test_micro_profile_does_not_block_explicit_remote_ollama(self):
+        provider = create_provider(
+            {"provider": "ollama", "ollama_model": "remote-model",
+             "ollama_base_url": "https://inference.example.net:11434"},
+            environ={},
+            resource_profile_builder=lambda: build_resource_profile(512 * 1024 ** 2),
+        )
+        self.assertIsInstance(provider, OllamaProvider)
+
+    def test_offline_provider_does_not_require_a_resource_profile(self):
+        def unexpected_profile():
+            raise AssertionError("offline mode must not inspect model resources")
+        provider = create_provider(
+            {"provider": "offline"}, environ={},
+            resource_profile_builder=unexpected_profile,
+        )
+        self.assertIsInstance(provider, OfflineProvider)
 
     def test_gemini_provider_is_constructible_without_cli_installation(self):
         provider = create_provider({"provider": "gemini"}, environ={})
