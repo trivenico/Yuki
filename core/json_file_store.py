@@ -12,13 +12,14 @@ import os
 from pathlib import Path
 import stat
 import tempfile
-from threading import RLock
+from threading import RLock, local
 from typing import Any
 
 from core.portable_paths import ensure_private_directory
 
 _THREAD_LOCKS: dict[str, RLock] = {}
 _THREAD_LOCKS_GUARD = RLock()
+_THREAD_LOCK_DEPTH = local()
 
 
 def _thread_lock(path: Path) -> RLock:
@@ -33,6 +34,8 @@ def file_lock(path: str | Path):
 
     POSIX uses flock; Windows uses a one-byte msvcrt region lock. The process-
     local lock also serializes multiple store instances in the same process.
+    Nested acquisition by the same thread reuses its outer OS lock instead of
+    opening a second descriptor and deadlocking against itself.
     Lock files are regular, single-link files and owner-only on POSIX.
     """
     target = Path(path).expanduser()
@@ -40,7 +43,21 @@ def file_lock(path: str | Path):
     ensure_private_directory(parent)
     lock_path = parent / (target.name + ".lock")
     thread_lock = _thread_lock(lock_path)
+    lock_key = str(lock_path.resolve())
     with thread_lock:
+        depths = getattr(_THREAD_LOCK_DEPTH, "depths", None)
+        if depths is None:
+            depths = {}
+            _THREAD_LOCK_DEPTH.depths = depths
+        depth = depths.get(lock_key, 0)
+        if depth:
+            depths[lock_key] = depth + 1
+            try:
+                yield
+            finally:
+                depths[lock_key] -= 1
+            return
+
         flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0)
         if os.name == "posix":
             flags |= getattr(os, "O_NOFOLLOW", 0)
@@ -68,7 +85,11 @@ def file_lock(path: str | Path):
                 os.lseek(descriptor, 0, os.SEEK_SET)
                 msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
                 locked = True
-            yield
+            depths[lock_key] = 1
+            try:
+                yield
+            finally:
+                depths.pop(lock_key, None)
         finally:
             if locked:
                 if os.name == "posix":

@@ -91,6 +91,17 @@ class JsonFileStoreTests(unittest.TestCase):
             )
             self.assertEqual(list(path.parent.glob("*.tmp")), [])
 
+    def test_file_lock_is_reentrant_within_same_thread(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            with file_lock(path):
+                with file_lock(path):
+                    atomic_write_json(path, {"nested": True})
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")),
+                {"nested": True},
+            )
+
     def test_process_crash_releases_cross_process_store_lock(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
