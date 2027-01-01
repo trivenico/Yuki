@@ -146,6 +146,26 @@ class WakeWordSessionTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(session.state, "triggered")
 
+    def test_completed_worker_handle_is_retained_and_replaced_on_restart(self):
+        sources = [FakeAudioSource([b"wake"]), FakeAudioSource()]
+        detectors = [FakeDetector(), FakeDetector()]
+        session = WakeWordSession(
+            audio_source_factory=lambda: sources.pop(0),
+            detector_factory=lambda: detectors.pop(0),
+            on_wake=lambda: None,
+        )
+        session.start()
+        first_worker = session._thread
+        first_worker.join(2)
+        self.assertFalse(first_worker.is_alive())
+        self.assertIs(session._thread, first_worker)
+
+        session.start()
+        second_worker = session._thread
+        self.assertIsNot(second_worker, first_worker)
+        self.assertTrue(session.stop(timeout=2))
+        self.assertFalse(second_worker.is_alive())
+
     def test_stop_interrupts_blocked_audio_read_and_releases_resources(self):
         source = FakeAudioSource()
         detector = FakeDetector()
