@@ -9,6 +9,7 @@ from providers.model_evaluation import (
     EvaluationError,
     HuggingFaceChatClient,
     evaluate_model,
+    validate_cases,
     validate_system_prompt,
 )
 
@@ -23,10 +24,17 @@ def main(argv=None):
     parser.add_argument("--system-prompt-file", help="Optional UTF-8 system prompt file (maximum 16,000 characters)")
     args = parser.parse_args(argv)
     try:
+        # Fail fast on an occupied destination: do not spend remote inference
+        # quota when the report cannot be written. The exclusive create below
+        # remains the authoritative race-safe check at write time.
+        if args.output and os.path.lexists(args.output):
+            raise ValueError("output file already exists; choose a new path")
+
         with open(args.benchmark, "r", encoding="utf-8") as handle:
             benchmark = json.load(handle)
         if not isinstance(benchmark, dict) or not isinstance(benchmark.get("cases"), list):
             raise ValueError("benchmark JSON must be an object with a cases list")
+        cases = validate_cases(benchmark["cases"], max_cases=args.limit)
 
         # Read and validate all local inputs before constructing a remote client.
         system_prompt = None
@@ -38,7 +46,7 @@ def main(argv=None):
         client = HuggingFaceChatClient(token, timeout=args.timeout)
         report = evaluate_model(
             args.model,
-            benchmark["cases"],
+            cases,
             lambda prompt, system=None: client.generate(
                 args.model, prompt, system_prompt=system
             ),
@@ -50,12 +58,12 @@ def main(argv=None):
         return 2
     rendered = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     if args.output:
-        if os.path.exists(args.output):
-            print("output file already exists; choose a new path", file=sys.stderr)
-            return 2
         try:
             with open(args.output, "x", encoding="utf-8") as handle:
                 handle.write(rendered)
+        except FileExistsError:
+            print("output file already exists; choose a new path", file=sys.stderr)
+            return 2
         except OSError:
             print("could not write evaluation report", file=sys.stderr)
             return 2

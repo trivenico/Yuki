@@ -79,6 +79,39 @@ class EvaluateModelCliTests(unittest.TestCase):
             self.assertEqual(result, 2)
             self.assertEqual(FakeClient.instances, [])
 
+    def test_existing_output_is_rejected_before_remote_client_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            benchmark = root / "benchmark.json"
+            output = root / "existing-report.json"
+            benchmark.write_text(json.dumps({"cases": [{"id": "one", "prompt": "hello"}]}), encoding="utf-8")
+            output.write_text("preserve existing data", encoding="utf-8")
+
+            with patch.object(yuki_evaluate_model, "HuggingFaceChatClient", FakeClient):
+                result = yuki_evaluate_model.main([
+                    "--model", "org/model",
+                    "--benchmark", str(benchmark),
+                    "--output", str(output),
+                ])
+
+            self.assertEqual(result, 2)
+            self.assertEqual(FakeClient.instances, [])
+            self.assertEqual(output.read_text(encoding="utf-8"), "preserve existing data")
+
+    def test_invalid_benchmark_cases_fail_before_remote_client_creation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            benchmark = Path(directory) / "benchmark.json"
+            benchmark.write_text(json.dumps({"cases": [{"id": "../bad", "prompt": "hello"}]}), encoding="utf-8")
+
+            with patch.object(yuki_evaluate_model, "HuggingFaceChatClient", FakeClient):
+                result = yuki_evaluate_model.main([
+                    "--model", "org/model",
+                    "--benchmark", str(benchmark),
+                ])
+
+            self.assertEqual(result, 2)
+            self.assertEqual(FakeClient.instances, [])
+
     def test_without_system_prompt_preserves_one_argument_client_call(self):
         with tempfile.TemporaryDirectory() as directory:
             benchmark = Path(directory) / "benchmark.json"
