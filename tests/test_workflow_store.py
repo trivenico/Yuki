@@ -3,9 +3,11 @@ import multiprocessing
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from automation.workflow_store import (
     WorkflowConflict, WorkflowRunStore, WorkflowTransitionError, _bounded_json,
@@ -240,6 +242,57 @@ class WorkflowRunStoreTests(unittest.TestCase):
             self.store.renew_lease(
                 claimed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
+
+    def test_lease_expiring_while_waiting_for_write_lock_cannot_be_renewed(self):
+        queued = self.create(key="renew-after-lock-wait")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-lock-wait", lease_seconds=1)
+        self.assertEqual(claimed.run_id, approved.run_id)
+
+        lock = sqlite3.connect(self.store.database_path, timeout=5.0)
+        lock.execute("BEGIN IMMEDIATE")
+        clock_called = threading.Event()
+        real_datetime = datetime
+
+        class ObservedClock:
+            @staticmethod
+            def now(tz=None):
+                clock_called.set()
+                return real_datetime.now(tz)
+
+        outcome = []
+
+        def renew():
+            try:
+                with patch("automation.workflow_store.datetime", ObservedClock):
+                    outcome.append(self.store.renew_lease(
+                        claimed.run_id, worker_id="worker-lock-wait",
+                        expected_version=claimed.version, lease_seconds=30,
+                    ))
+            except BaseException as exc:
+                outcome.append(exc)
+
+        worker = threading.Thread(target=renew)
+        try:
+            worker.start()
+            # The pre-fix implementation samples its clock before it blocks on
+            # BEGIN IMMEDIATE. The fixed implementation cannot sample it yet.
+            clock_called.wait(timeout=0.5)
+            time.sleep(1.1)
+        finally:
+            lock.rollback()
+            lock.close()
+            worker.join(timeout=5)
+
+        self.assertFalse(worker.is_alive(), "lease renewal did not leave the SQLite lock wait")
+        self.assertEqual(len(outcome), 1)
+        self.assertIsInstance(outcome[0], WorkflowConflict)
+        unchanged = self.store.get(claimed.run_id)
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(unchanged.lease_owner, "worker-lock-wait")
 
     def test_terminal_event_transition_requires_live_matching_lease_atomically(self):
         queued = self.create(key="terminal-lease-fence")

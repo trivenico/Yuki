@@ -308,9 +308,11 @@ class WorkflowRunStore:
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
-        now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # The lease may expire while BEGIN IMMEDIATE waits for a writer.
+            # Sample the authoritative time after lock acquisition.
+            now = _now()
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
@@ -412,11 +414,14 @@ class WorkflowRunStore:
             raise ValueError("expected_version must be a non-negative integer.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
-        now_dt = datetime.now(timezone.utc)
-        now = now_dt.isoformat()
-        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Lease validity is evaluated only after obtaining the write lock.
+            # Computing this before BEGIN IMMEDIATE lets a lease expire while
+            # waiting for another writer yet still pass against a stale clock.
+            now_dt = datetime.now(timezone.utc)
+            now = now_dt.isoformat()
+            lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
             row = db.execute(
                 "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
             ).fetchone()
