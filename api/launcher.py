@@ -63,16 +63,27 @@ def create_app():
     # CLI bootstrap, native desktop login and the web surface must resolve the
     # same authenticated owner database; conversation data stays in workspace.
     auth = BuiltInAuthService(str(profile_root / "auth.sqlite3"))
-    bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
-    bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
-    if bootstrap_username or bootstrap_password:
-        if not bootstrap_username or not bootstrap_password:
-            raise RuntimeError("Set both YUKI_BOOTSTRAP_ADMIN_USERNAME and YUKI_BOOTSTRAP_ADMIN_PASSWORD.")
+    try:
+        bootstrap_username = os.environ.get("YUKI_BOOTSTRAP_ADMIN_USERNAME", "").strip()
+        bootstrap_password = os.environ.get("YUKI_BOOTSTRAP_ADMIN_PASSWORD", "")
+        if bootstrap_username or bootstrap_password:
+            if not bootstrap_username or not bootstrap_password:
+                raise RuntimeError(
+                    "Set both YUKI_BOOTSTRAP_ADMIN_USERNAME and YUKI_BOOTSTRAP_ADMIN_PASSWORD."
+                )
+            try:
+                auth.bootstrap_admin(bootstrap_username, bootstrap_password)
+            except PermissionError as exc:
+                if str(exc) != "Initial administrator already exists.":
+                    raise
+    except BaseException:
         try:
-            auth.bootstrap_admin(bootstrap_username, bootstrap_password)
-        except PermissionError as exc:
-            if str(exc) != "Initial administrator already exists.":
-                raise
+            ResourceLifecycle((auth,), stop_on_error=True).close()
+        except Exception as cleanup_error:
+            raise RuntimeError(
+                "Web startup failed and authentication resources could not be closed safely."
+            ) from cleanup_error
+        raise
 
     try:
         provider = create_provider(config)
