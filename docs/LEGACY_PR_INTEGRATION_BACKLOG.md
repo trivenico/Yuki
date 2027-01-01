@@ -5301,3 +5301,11 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 
 - PR #1614 changes only `requirements-image.txt` and `requirements-vision.txt`, but its head is 1 commit ahead and 127 commits behind current main. The 12 failed / 4 cancelled full-suite checks were run on this stale base. Current main has newer owner-memory lifecycle, local-owner identity serialization, and learning API code. Keep the PR open and request a rebase plus a fresh complete matrix; do not merge from stale CI evidence.
 - CI exposed a worker-fleet audit error-contract defect: the shared bounded-result validator raised a generic size-limit `ValueError` before the audit store emitted its stable domain error. Main now maps only that specific validator failure to `worker_fleet_audit_payload_too_large` and has an exact regression assertion in `tests/test_worker_fleet_audit.py` (commits `2df8a27718197fc322fc9c529ce65de6c4f9b790` and `ccd66d3ce9a55f12f6d34c0eb58a2247c54f51c0`).
+
+
+## Owner-memory erasure PR selective recovery — 2027-01-01
+
+- PR #1599 is a 323-commit stack on `integration/approval-bound-sandbox-execution-foundation`; it changes dozens of API, authorization, storage, worker, and migration paths. It is not safe to merge wholesale into current main.
+- One isolated, dependency-free capability was selectively recovered: `evaluation/memory_retrieval_metrics.py` plus tests and `docs/MEMORY_RETRIEVAL_EVALUATION.md`. It provides bounded deterministic precision@k, recall@k, reciprocal-rank, and nDCG@k metrics using synthetic/owner-approved labels only. It is evaluation-only, does not connect to production memory retrieval, and does not export owner memory.
+- The PR's optional semantic reranker was not ported: it is not integrated with the owner-memory service, and an injected provider's `local_only`/`network_access` flags are declarations rather than an enforceable sandbox. Runtime adoption requires separately verified local-only execution, egress denial, cancellation/resource bounds, owner isolation, and deletion semantics.
+- The PR's large PostgreSQL owner-operation coordinator and account-erasure lifecycle remain under security review; do not cherry-pick individual pieces without reconciling transaction, replay, retention, and backup/restore semantics.
