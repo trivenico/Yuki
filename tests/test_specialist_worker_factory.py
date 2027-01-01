@@ -62,6 +62,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
             service_actor_id="worker-service",
             provider_manager=FakeProviderManager(),
             agent_roles=roles,
+            owner_id_provider=lambda: "owner",
         )
 
     def test_factory_preserves_host_shutdown_event(self):
@@ -75,6 +76,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
             service_actor_id="worker-service",
             provider_manager=FakeProviderManager(),
             agent_roles={"reviewer": "coding"},
+            owner_id_provider=lambda: "owner",
             shutdown_event=shutdown,
         )
         self.assertIs(worker.shutdown_event, shutdown)
@@ -105,6 +107,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
                 service_actor_id="worker-service",
                 provider_manager=FakeProviderManager(),
                 agent_roles={"reviewer": "coding"},
+                owner_id_provider=lambda: "owner",
                 handler_overrides={"unregistered": lambda _request: "unsafe"},
             )
 
