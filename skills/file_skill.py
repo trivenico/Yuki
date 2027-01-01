@@ -25,6 +25,7 @@ _BLOCKED_NAMES = frozenset({
 
 class FileSkill(Skill):
     name = "files"
+    max_argument_length = 1000
     description = (
         "List entries beneath the configured workspace using secure "
         "descriptor-relative traversal; never reads or modifies file contents."
@@ -71,13 +72,20 @@ class FileSkill(Skill):
             raise ValueError("Path is excluded by workspace safety policy.")
         return parts
 
+    def execute(self, argument: str = "") -> SkillResult:
+        # The generic Skill wrapper truncates arguments for ordinary tools.
+        # A filesystem path must be rejected, never silently changed.
+        if not isinstance(argument, str) or len(argument) > self.max_argument_length:
+            return SkillResult(False, "Path must be text of at most 1000 characters.")
+        return super().execute(argument)
+
     def run(self, argument: str = "") -> SkillResult:
         if self._root_fd is None:
             return SkillResult(
                 False,
                 "Secure workspace listing is unavailable on this platform or workspace.",
             )
-        relative = argument.strip() or "."
+        relative = argument if argument else "."
         try:
             parts = self._parts(relative)
         except (TypeError, ValueError):

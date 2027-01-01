@@ -82,6 +82,11 @@ class FileSkillTests(unittest.TestCase):
         self.assertLessEqual(len(result.data["entries"]), 100)
         self.assertTrue(result.data["truncated"])
 
+    def test_overlong_path_is_rejected_instead_of_truncated(self):
+        result = self.skill.execute("x" * 1001)
+        self.assertFalse(result.ok)
+        self.assertIn("1000", result.message)
+
     @unittest.skipUnless(file_skill.SECURE_DESCRIPTOR_ACCESS, "secure descriptor access unavailable")
     def test_listing_does_not_follow_symlink_entries(self):
         outside = Path(self.tmp.name) / "external.txt"
