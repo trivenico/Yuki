@@ -94,7 +94,9 @@ def build_skill_compatibility_report(
     else:
         requirements = None
         requirements_declared = False
-    environment_python = python_version or tuple(sys.version_info[:3])
+    environment_python = (
+        tuple(sys.version_info[:3]) if python_version is None else python_version
+    )
     environment_platform = _current_platform(system or platform.system())
     package_version = package_version or importlib.metadata.version
     command_exists = command_exists or (lambda name: shutil.which(name) is not None)

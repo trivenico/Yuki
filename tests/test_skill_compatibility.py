@@ -52,6 +52,15 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertFalse(report["execution_performed"])
         self.assertFalse(report["dependency_installation_performed"])
 
+    def test_explicit_empty_python_version_is_unknown_not_host_fallback(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"python": ">=3.10"}},
+            python_version=(),
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+        self.assertEqual(report["checks"][0]["detail"], "installed_version_not_numeric")
+
     def test_reports_missing_package_and_platform_as_incompatible(self):
         def missing(_name):
             raise PackageNotFoundError
