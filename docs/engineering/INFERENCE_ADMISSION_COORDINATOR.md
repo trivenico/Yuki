@@ -21,6 +21,9 @@ The current API therefore fails closed for reservation-bound admission and retry
 The coordinator runs in the trusted host/API process, never in an untrusted device worker.
 
 - Resolve the principal from the authenticated owner session on the server. Ignore caller-supplied owner identifiers.
+- The current `DeviceResourceReservationService.reserve()` accepts a browser session token. That token is short-lived request authentication, not a durable recovery credential: never persist it or place it in the admission journal.
+- Add a separate host-only admission authorization capability for recovery. It must be minted only after owner-session authentication and device ownership checks; be scoped to one owner, device, job, operation ID, immutable request digest, and allowed reserve/release operations; expire; be integrity-protected; be revocable; and be unusable as a worker credential or general owner session.
+- The reservation service must expose an internal host entry point that validates this capability (or a trusted principal object that cannot be constructed by request data). Do not fake a browser session token, bypass `resolve_session()` with caller-supplied owner IDs, or store a reusable owner session token to make restart recovery work.
 - Verify that the owner currently owns the paired device and that the device is eligible for admission.
 - Recheck device revocation/online state at each state transition that depends on it.
 - Keep owner session credentials, reservation secrets, worker credentials, and lease tokens in separate domains.
@@ -40,7 +43,7 @@ Persist the admission intent before contacting the reservation provider. Suggest
 7. `released`: provider confirms release; only then may the operation be acknowledged as fully reconciled.
 8. `blocked_unknown`: provider outcome cannot be proven. Keep the operation visible and fail closed; do not create a claimable job or acknowledge release.
 
-Use compare-and-swap state transitions and monotonic operation versions. Persist a bounded, non-secret error code and audit event for every transition. Never store raw reservation secrets, session tokens, or worker lease tokens in logs or plaintext columns.
+Use compare-and-swap state transitions and monotonic operation versions. Persist a bounded, non-secret error code and audit event for every transition. Never store raw reservation secrets, browser session tokens, host capability signing keys, or worker lease tokens in logs or plaintext columns. Persist only the encrypted operation-scoped capability payload or a protected capability reference; keep signing material in the host secret/key store.
 
 ## Admission protocol
 
@@ -48,8 +51,8 @@ Use compare-and-swap state transitions and monotonic operation versions. Persist
 2. Allocate a server-generated job ID and admission operation ID. Derive a stable provider idempotency key scoped to the owner and operation; store a digest of the immutable reservation request.
 3. Generate a high-entropy reservation secret. Encrypt it with authenticated associated data binding owner ID, operation ID, device ID, and purpose.
 4. Commit `prepared` before any provider call.
-5. Call `reserve()` using the authenticated owner session, exact device/task identity, stable idempotency key, requested resources, and secret.
-6. On timeout or process restart, query/retry only through provider-supported idempotency semantics. Never issue a second independent reservation for the same operation.
+5. Call the reservation service through its host-only admission entry point using the narrowly scoped admission capability, exact device/task identity, stable idempotency key, requested resources, and secret. The first call is authorized by the current owner session; subsequent recovery is authorized only by the still-valid, operation-bound host capability and fresh device/revocation checks.
+6. On timeout or process restart, query/retry only through provider-supported idempotency semantics using the same capability, idempotency key, immutable request digest, and secret. Never issue a second independent reservation for the same operation. If the capability expires, do not silently mint a broader replacement; require a newly authenticated owner action or an explicitly reviewed host recovery grant bound to the same operation.
 7. Persist the returned reservation ID and fencing generation before attempting job binding.
 8. In the job database, create the queued job and bind it to that exact active reservation under a transaction/verified provider lock. The job must not become claimable until both identity and fence are present.
 9. Mark the operation `completed` only after durable job binding is verified.
@@ -63,7 +66,7 @@ If the reservation ledger and job database cannot participate in one atomic tran
 - Cancellation while reserve outcome is unknown: transition to `blocked_unknown` or `release_requested` with the same idempotency key; reconcile before acknowledging completion.
 - Cancellation after reservation: enqueue an idempotent release for the exact reservation ID and fence. A queued job must not be claimable once cancellation wins.
 - Device revocation: fence new admissions immediately; cancel or quarantine affected queued work and reconcile known reservations. Recheck revocation while binding and claiming.
-- Crash after provider reserve but before persisting its outcome: retry/query the same provider idempotency key and immutable request. If the provider cannot prove the outcome, keep admission blocked and require operator recovery; never allocate a duplicate.
+- Crash after provider reserve but before persisting its outcome: use the same operation-bound host capability, provider idempotency key, secret, and immutable request to query/retry only if the provider guarantees idempotent recovery. If the capability expires or the provider cannot prove the outcome, keep admission blocked and require fresh owner authentication or explicitly authorized operator recovery; never allocate a duplicate.
 - Crash after persisting reservation but before job binding: resume binding or release the exact reservation. Do not create a second reservation.
 - Crash after binding but before marking completed: verify the job's owner/device/reservation/fence tuple, then finish the operation idempotently.
 - Release timeout: keep the release intent pending and retry safely. Never mark released based only on a timeout.
