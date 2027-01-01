@@ -105,6 +105,52 @@ class SkillRegistryLifecycleTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertTrue(registry.closed)
 
+    def test_concurrent_close_calls_do_not_close_a_skill_twice(self):
+        entered_close = threading.Event()
+        allow_close = threading.Event()
+        close_calls = []
+
+        class BlockingSkill:
+            name = "blocking"
+            description = "blocking"
+            risk = "low"
+
+            def execute(self, argument=""):
+                return None
+
+            def close(self):
+                close_calls.append("close")
+                entered_close.set()
+                if not allow_close.wait(timeout=5):
+                    raise TimeoutError("test did not release close hook")
+
+        registry = SkillRegistry((BlockingSkill(),))
+        failures = []
+
+        def close_registry():
+            try:
+                registry.close()
+            except Exception as exc:
+                failures.append(exc)
+
+        first = threading.Thread(target=close_registry)
+        second = threading.Thread(target=close_registry)
+        first.start()
+        try:
+            self.assertTrue(entered_close.wait(timeout=5))
+            second.start()
+            self.assertIsNone(registry.get("blocking"))
+        finally:
+            allow_close.set()
+            first.join(timeout=5)
+            second.join(timeout=5)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(failures, [])
+        self.assertEqual(close_calls, ["close"])
+        self.assertTrue(registry.closed)
+
     def test_closed_registry_rejects_new_skills(self):
         registry = SkillRegistry()
         registry.close()

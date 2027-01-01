@@ -1,6 +1,7 @@
 """Validated registry for Yuki's explicitly enabled skills."""
 from __future__ import annotations
 from pathlib import Path
+from threading import Condition, RLock
 from typing import Iterable
 from .base import Skill
 from .file_skill import FileSkill
@@ -59,6 +60,8 @@ class SkillRegistry:
         self._skills = {}
         self._closed = False
         self._closing_started = False
+        self._lifecycle_condition = Condition(RLock())
+        self._close_in_progress = False
         self._closed_skill_ids = set()
         self._trusted_builtin_names = frozenset()
         self.skill_pack_load_errors = []
@@ -70,50 +73,58 @@ class SkillRegistry:
         self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
-        if self._closing_started:
-            raise RuntimeError("Cannot register skills: registry shutdown has started and the registry is closed to registration.")
         name = getattr(skill, "name", None)
         if not isinstance(name, str) or not name or not name.replace("_", "").replace("-", "").isalnum():
             raise ValueError("Skill name must be a simple identifier.")
-        if name in self._skills:
-            raise ValueError(f"Duplicate skill name: {name}")
         if not callable(getattr(skill, "execute", None)):
             raise TypeError("Registered skills must implement execute().")
-        self._skills[name] = skill
+        with self._lifecycle_condition:
+            if self._closing_started or self._closed:
+                raise RuntimeError("Cannot register skills: registry shutdown has started and the registry is closed to registration.")
+            if name in self._skills:
+                raise ValueError(f"Duplicate skill name: {name}")
+            self._skills[name] = skill
 
     def get(self, name):
-        if self._closed or self._closing_started:
-            return None
-        return self._skills.get(name)
+        with self._lifecycle_condition:
+            if self._closed or self._closing_started:
+                return None
+            return self._skills.get(name)
 
     def names(self):
-        if self._closing_started or self._closed:
-            return ()
-        return tuple(sorted(self._skills))
+        with self._lifecycle_condition:
+            if self._closing_started or self._closed:
+                return ()
+            return tuple(sorted(self._skills))
 
     def describe(self):
-        if self._closing_started or self._closed:
-            return []
+        with self._lifecycle_condition:
+            if self._closing_started or self._closed:
+                return []
+            skills = tuple(self._skills.values())
         return [{"name": s.name, "description": s.description, "risk": s.risk}
-                for s in sorted(self._skills.values(), key=lambda item: item.name)]
+                for s in sorted(skills, key=lambda item: item.name)]
 
     @property
     def trusted_builtin_names(self):
         """Live first-party defaults; packs and discovered plugins are excluded."""
-        if self._closing_started or self._closed:
-            return frozenset()
-        return self._trusted_builtin_names
+        with self._lifecycle_condition:
+            if self._closing_started or self._closed:
+                return frozenset()
+            return self._trusted_builtin_names
 
     @property
     def trusted_builtin_instances(self):
         """Exact constructor-time first-party objects while the registry is live."""
-        if self._closing_started or self._closed:
-            return {}
-        return dict(self._trusted_builtin_instances)
+        with self._lifecycle_condition:
+            if self._closing_started or self._closed:
+                return {}
+            return dict(self._trusted_builtin_instances)
 
     @property
     def closed(self):
-        return self._closed
+        with self._lifecycle_condition:
+            return self._closed
 
     def close(self):
         """Close owned skill resources in reverse registration order.
@@ -121,38 +132,55 @@ class SkillRegistry:
         Successful close hooks are remembered; failed hooks remain retryable.
         Registration and invocation are blocked as soon as shutdown starts.
         """
-        if self._closed:
-            return
-        self._closing_started = True
+        with self._lifecycle_condition:
+            if self._closed:
+                return
+            while self._close_in_progress:
+                self._lifecycle_condition.wait()
+                if self._closed:
+                    return
+            self._closing_started = True
+            self._close_in_progress = True
+            skills = tuple(reversed(tuple(self._skills.values())))
+
         errors = []
-        for skill in reversed(tuple(self._skills.values())):
+        for skill in skills:
             identity = id(skill)
-            if identity in self._closed_skill_ids:
-                continue
+            with self._lifecycle_condition:
+                if identity in self._closed_skill_ids:
+                    continue
             close = getattr(skill, "close", None)
             try:
                 if callable(close):
                     close()
-                self._closed_skill_ids.add(identity)
+                with self._lifecycle_condition:
+                    self._closed_skill_ids.add(identity)
             except Exception as exc:
                 errors.append(exc)
+
+        with self._lifecycle_condition:
+            self._close_in_progress = False
+            if not errors:
+                self._closed = True
+            self._lifecycle_condition.notify_all()
         if errors:
             raise RuntimeError("One or more skill resources failed to close.") from errors[0]
-        self._closed = True
 
     def __enter__(self):
-        if self._closing_started:
-            raise RuntimeError("Skill registry is closing or closed.")
-        return self
+        with self._lifecycle_condition:
+            if self._closing_started or self._closed:
+                raise RuntimeError("Skill registry is closing or closed.")
+            return self
 
     def __exit__(self, exc_type, exc, traceback):
         self.close()
         return False
 
     def __len__(self):
-        if self._closing_started or self._closed:
-            return 0
-        return len(self._skills)
+        with self._lifecycle_condition:
+            if self._closing_started or self._closed:
+                return 0
+            return len(self._skills)
 
     @classmethod
     def defaults(cls, workspace, *, gmail_enabled=False, gmail_credentials="credentials.json",
