@@ -69,6 +69,18 @@ class BenchmarkEvaluationTests(unittest.TestCase):
         with self.assertRaises(EvaluationError):
             self.evaluate([])
 
+    def test_rejects_text_that_cannot_be_encoded_as_utf8(self):
+        for field in ("expected_output", "actual_output"):
+            rows = self.observations()
+            rows[0][field] = "\ud800"
+            with self.subTest(field=field):
+                with self.assertRaises(EvaluationError):
+                    self.evaluate(rows)
+        rows = self.observations()
+        rows[0]["category"] = "\ud800"
+        with self.assertRaises(EvaluationError):
+            self.evaluate(rows)
+
     def test_rejects_naive_timestamp_and_boolean_metrics(self):
         with self.assertRaises(EvaluationError):
             evaluate_benchmark(

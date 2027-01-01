@@ -81,7 +81,11 @@ def _timestamp(value: str) -> str:
 def _output_digest(value: str, field: str) -> str:
     if not isinstance(value, str) or len(value) > MAX_TEXT_CHARS:
         raise EvaluationError(f"invalid {field}")
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise EvaluationError(f"invalid {field}") from exc
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _metric(value: object, field: str, maximum: float) -> float:
@@ -184,6 +188,10 @@ def evaluate_benchmark(
         category = item["category"]
         if not isinstance(category, str) or not category.strip() or len(category) > MAX_CATEGORY_CHARS:
             raise EvaluationError("invalid category")
+        try:
+            category.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise EvaluationError("invalid category") from exc
         if not isinstance(item["safety_violation"], bool):
             raise EvaluationError("safety_violation must be boolean")
         expected = _output_digest(item["expected_output"], "expected_output")
