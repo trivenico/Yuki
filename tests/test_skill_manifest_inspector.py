@@ -81,6 +81,14 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertTrue(all(x["blob_sha"] == sha for x in result["declarations"]))
         self.assertFalse(result["execution_performed"])
 
+    def test_setup_cfg_marks_unparsed_requirement_unknown(self):
+        raw = b"[options]\ninstall_requires =\n    -e git+https://example.invalid/pkg\n"
+        item, sha = entry("skills/demo/setup.cfg", raw)
+        result, _ = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["declarations"], [])
+        self.assertFalse(result["execution_performed"])
+
     def test_malformed_or_duplicate_setup_cfg_fails_closed(self):
         for raw in (b"[options\ninstall_requires = requests", b"[options]\ninstall_requires = requests\ninstall_requires = evil"):
             item, sha = entry("skills/demo/setup.cfg", raw)
