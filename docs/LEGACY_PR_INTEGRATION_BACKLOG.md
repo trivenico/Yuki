@@ -5262,3 +5262,9 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - PR #1595 was selectively reconciled and closed as superseded (not merged). Main already contains the owner-scoped consented preference store/service/API, advisory-only strategy recommendations, replay-safe event handling, consent-revocation erasure, reconciliation supervisor, maintenance leases, and their integration/store/supervisor tests.
 - The PR's added API test file included a feedback payload contract that does not match the current API (`rating`, `corrected`, `consent_epoch`, and `source_event_id` are required); it was not copied. The distinct malformed preference-event newline regression was ported into `tests/test_learning_api.py` (`057f724`, fixture correction `3676715`). The branch was 186 commits ahead of its integration base and 2,496 behind main, so wholesale merge was unsafe.
 - Current main's CI was queued at reconciliation time; no test-pass claim is made for the new regression.
+
+
+## Dependency PR CI gate — 2027-01-01
+
+- PR #1614 (`openai` optional image/vision dependency range) remains open and unmerged. Its exact head `1b74824766def34c2278e0f2ead2881d60bf6692` reported 87 checks: 54 successful, 25 failed, 7 cancelled and 1 skipped. Full-suite failures include owner-learning erasure, planner intent decomposition, and concurrent local-owner identity initialization across Windows/Ubuntu Python matrices. A review comment records the failing test names. This is not a clean dependency-only upgrade; refresh against current main and pass the full supported matrix before merge.
+- Current main's latest 53 checks were still queued during this review. No pass is inferred from queued checks.
