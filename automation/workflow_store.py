@@ -331,7 +331,7 @@ class WorkflowRunStore:
 
     def claim_next(
         self, *, worker_id: str, lease_seconds: int = 60,
-        require_owner: bool = False,
+        require_owner: bool = False, owner_id: str | None = None,
         approval_session_is_live: Callable[[str], bool] | None = None,
     ) -> WorkflowRun | None:
         """Atomically claim queued work and optionally revalidate approval sessions."""
@@ -339,6 +339,13 @@ class WorkflowRunStore:
             raise ValueError("require_owner must be a boolean.")
         if approval_session_is_live is not None and not callable(approval_session_is_live):
             raise TypeError("approval_session_is_live must be callable or None.")
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
+        if owner_id is not None and not require_owner:
+            raise ValueError("owner-scoped claims must require owned tasks.")
         if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 200 or "\x00" in worker_id:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
@@ -350,10 +357,16 @@ class WorkflowRunStore:
             # Serialize selection and claim so concurrent workers cannot claim
             # the same queued run.
             db.execute("BEGIN IMMEDIATE")
+            clauses = ["state='queued'"]
+            params: list[object] = []
+            if require_owner:
+                clauses.append("owner_id IS NOT NULL")
+            if owner_id is not None:
+                clauses.append("owner_id=?")
+                params.append(owner_id.strip())
             rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='queued' "
-                + ("AND owner_id IS NOT NULL " if require_owner else "")
-                + "ORDER BY created_at, run_id LIMIT 100"
+                "SELECT * FROM workflow_runs WHERE " + " AND ".join(clauses)
+                + " ORDER BY created_at, run_id LIMIT 100", params,
             ).fetchall()
             def approval_is_valid(candidate):
                 if not self._requires_approval(json.loads(candidate["definition_json"])):
@@ -710,23 +723,37 @@ class WorkflowRunStore:
 
     def recover_expired_with_events(
         self, *, actor_id: str, limit: int = 50,
+        owner_id: str | None = None,
     ) -> list[WorkflowRun]:
         """Atomically interrupt expired leases and append their audit events."""
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
+        if owner_id is not None and (
+            not isinstance(owner_id, str) or not owner_id.strip()
+            or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
         changed: list[WorkflowRun] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            rows = db.execute(
-                "SELECT * FROM workflow_runs WHERE state='running' "
-                "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
-                "ORDER BY lease_expires_at LIMIT ?",
-                (now, limit),
-            ).fetchall()
+            if owner_id is None:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' "
+                    "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                    "ORDER BY lease_expires_at LIMIT ?",
+                    (now, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM workflow_runs WHERE state='running' AND owner_id=? "
+                    "AND lease_expires_at IS NOT NULL AND lease_expires_at < ? "
+                    "ORDER BY lease_expires_at LIMIT ?",
+                    (owner_id.strip(), now, limit),
+                ).fetchall()
             for row in rows:
                 updated = db.execute(
                     "UPDATE workflow_runs SET state='interrupted', error_code='lease_expired', "
