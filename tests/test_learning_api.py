@@ -424,6 +424,11 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
             self.learning.record_task_outcome(
                 self.one.user, "success", source_event_id=f"erase-owner-one-{index}",
             )
+        await self.request(
+            "/v1/learning/consent", method="PUT",
+            payload={"local_learning": True, "model_training": False, "confirm": True},
+            token=self.two.token,
+        )
         self.learning.record_task_outcome(
             self.two.user, "success", source_event_id="erase-owner-two",
         )
