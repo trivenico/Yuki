@@ -5386,3 +5386,10 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 ### Registry shutdown retry semantics
 
 A follow-up tightened the lifecycle contract: registry lookups now fail closed as soon as shutdown starts, successful resource closes are not repeated, and failed close hooks can be retried. Registration remains blocked after shutdown begins, including after a partial failure. Regression tests cover the retry path and invocation fencing.
+
+## Legacy core-agent skill resource ownership — 2027-01-01
+
+- The actual legacy YukiCoreAgent is the owner of its SkillRegistry; it now exposes explicit close() and context-manager teardown.
+- Shutdown clears process-local one-shot approvals and delegates retryable resource cleanup to the registry. Closed registries hide names, descriptions and trusted builtin object references; invocations fail closed.
+- Added tests for descriptor-owning skill teardown, approval clearing, idempotency, context-manager use and invocation denial after close.
+- The newer application runtime composes a separate worker/conversation architecture and does not instantiate this legacy agent registry. This change closes the concrete legacy ownership gap without falsely claiming every runtime shares the registry.

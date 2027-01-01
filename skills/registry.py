@@ -86,9 +86,13 @@ class SkillRegistry:
         return self._skills.get(name)
 
     def names(self):
+        if self._closing_started or self._closed:
+            return ()
         return tuple(sorted(self._skills))
 
     def describe(self):
+        if self._closing_started or self._closed:
+            return []
         return [{"name": s.name, "description": s.description, "risk": s.risk}
                 for s in sorted(self._skills.values(), key=lambda item: item.name)]
 

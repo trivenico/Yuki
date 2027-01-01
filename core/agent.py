@@ -45,6 +45,24 @@ class YukiCoreAgent:
         self.max_steps = 3
 
     @property
+    def closed(self) -> bool:
+        return self.registry.closed
+
+    def close(self) -> None:
+        """Release registry-owned skills and discard pending approvals."""
+        self.invocation_approvals.clear()
+        self.registry.close()
+
+    def __enter__(self):
+        if self.closed:
+            raise RuntimeError("YukiCoreAgent is closed.")
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
+        return False
+
+    @property
     def skills(self):
         return {name: self.registry.get(name) for name in self.registry.names()}
 
