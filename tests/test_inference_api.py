@@ -50,6 +50,18 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 _Downstream(), self.auth, self.pairing, self.jobs
             )
 
+    def test_job_creation_maps_malformed_unicode_to_invalid_request(self):
+        paired = self._pair_device()
+        status, body = self.request("POST", "/v1/inference/jobs", {
+            "model_id": "local/model",
+            "device_id": paired["device"]["device_id"],
+            "input_text": "invalid-" + chr(0xD800),
+        }, self.owner_one.token)
+        self.assertEqual((status, body), (400, {"error": "invalid_request"}))
+        self.assertEqual(
+            self.jobs.list_jobs(self.owner_one.user.user_id), [],
+        )
+
     def test_api_rejects_inference_jobs_with_a_different_pairing_service(self):
         other_database = Path(self.tmp.name) / "other-inference.sqlite"
         other_pairing = DevicePairingService(other_database)

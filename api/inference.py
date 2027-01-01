@@ -289,6 +289,8 @@ class AuthenticatedInferenceAPI:
                     )
                 except PermissionError:
                     return await self._respond(send, 404, {"error": "device_not_found"})
+                except ValueError:
+                    return await self._respond(send, 400, {"error": "invalid_request"})
                 return await self._respond(send, 201, {"job": job.public_dict()})
 
             if path == "/v1/inference/jobs" and method == "GET":
