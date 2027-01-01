@@ -25,6 +25,10 @@ def _is_utf8_bounded(value: str, maximum_bytes: int) -> bool:
  except UnicodeEncodeError:
   return False
 
+def _is_valid_reservation_secret(value: str) -> bool:
+ """Match the resource ledger's high-entropy ASCII secret contract."""
+ return isinstance(value,str) and 32 <= len(value) <= 256 and value.isascii()
+
 @dataclass(frozen=True)
 class InferenceJob:
  job_id:str; owner_id:str; model_id:str; device_id:str; status:str; input_text:str|None=field(repr=False); result_text:str|None=field(repr=False); error_code:str|None; created_at:str; updated_at:str; lease_expires_at:str|None; retry_of_job_id:str|None=None; lease_token:str|None=field(default=None, repr=False, compare=False); reservation_id:str|None=None; reservation_fencing_token:int|None=None
@@ -202,7 +206,8 @@ class InferenceJobService:
   """Bind a queued job to its exact active owner/device/task reservation fence."""
   if self.reservation_service is None:
    raise RuntimeError("reservation_service_required")
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)):
    raise ValueError("invalid_owner")
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
    raise ValueError("invalid_job_id")
@@ -463,7 +468,7 @@ class InferenceJobService:
   if not isinstance(operation_kind,str) or operation_kind not in {"reserve","bind","renew","complete","cancel","release","reconcile"}: raise ValueError("invalid_reservation_operation_kind")
   for name,value in (("memory_bytes",memory_bytes),("cpu_millicores",cpu_millicores),("gpu_memory_bytes",gpu_memory_bytes)):
    if type(value)!=int or not 0<=value<=2**60: raise ValueError("invalid_"+name)
-  if reservation_secret is not None and (not isinstance(reservation_secret,str) or not reservation_secret or not _is_utf8_bounded(reservation_secret,4096)): raise ValueError("invalid_reservation_secret")
+  if reservation_secret is not None and not _is_valid_reservation_secret(reservation_secret): raise ValueError("invalid_reservation_secret")
   if completion_result is not None and (not isinstance(completion_result,str) or not _is_utf8_bounded(completion_result,256000)): raise ValueError("invalid_completion_result")
   if target_status is not None and (not isinstance(target_status,str) or target_status not in {"succeeded","failed"}): raise ValueError("invalid_reservation_target_status")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
@@ -538,10 +543,7 @@ class InferenceJobService:
    raise ValueError("invalid_reservation_id")
   if type(fencing_token)!=int or fencing_token<=0:
    raise ValueError("invalid_reservation_fencing_token")
-  if reservation_secret is not None and (
-   not isinstance(reservation_secret,str) or not reservation_secret
-   or not _is_utf8_bounded(reservation_secret,4096)
-  ):
+  if reservation_secret is not None and not _is_valid_reservation_secret(reservation_secret):
    raise ValueError("invalid_reservation_secret")
   stamp=_stamp(self._clock_now())
   with self._connect() as db:
