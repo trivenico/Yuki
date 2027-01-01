@@ -442,3 +442,68 @@ A fresh recursive Git tree scan of current main found **122 phase documents acro
 3. Classify every gap serial from historical evidence; keep unsupported entries `unknown`.
 4. Update this ledger as each evidence-backed audit batch is completed.
 5. Keep production readiness separate from phase numbering: a documented feature can remain experimental, disabled, or unintegrated.
+
+
+## Repository inventory refresh — 2027-01-01
+
+This refresh is based on the recursive Git tree for the then-current `main`
+commit `e3abe339e4d63079777dbdfdb260b07a01873118` (tree response reported
+`truncated=false`). It updates document inventory only; it does not certify
+implementation or acceptance.
+
+### Newly documented serials after the 2026-11-02 baseline
+
+The tree contains the following additional phase documents:
+
+| Serial | Documents | Disposition |
+|---:|---|---|
+| 162–164 | Shared provider control plane; income operations platform; authenticated income opportunity API | Documented; acceptance audit pending. Issue #495 is still open; do not treat the document as proof of multi-worker consistency. |
+| 165–170 | Read-only income discovery; authenticated MCP transport; OAuth 2.1 PKCE; MCP OAuth metadata validation; durable OAuth transaction store; pinned OAuth HTTP transport | Documented; acceptance audit pending. |
+| 171–180 | OAuth token response validation; encrypted credential vault; AES-GCM credential cipher; OS-backed key provider; OAuth key-vault runtime wiring; authorization exchange; refresh lifecycle; pinned MCP HTTP transport; provider identity; revocation/disconnect | Documented; acceptance audit pending. |
+| 181–190 | MCP streamable HTTP/SSE; OAuth issuer validation; OIDC ID-token verification; authorization flow integration; discovery/JWKS metadata; JWKS cache rotation; MCP OAuth runtime connection; connection management; authenticated OAuth authorization; provider bootstrap | Documented; acceptance audit pending. |
+| 191–200 | Prepared OAuth provider registry; Upwork MCP readiness; prepared OAuth runtime wiring; owner-scoped tool discovery; trusted tool policy; durable tool policy store; execution audit; MCP application runtime; authenticated management reads; audited policy controls; local-network device control | Documented; acceptance audit pending. Note that serial 191 has two documents and requires a scope relationship entry. |
+| 205–206 | Shared conversation runtime; private SQLite conversation storage | Documented; acceptance audit pending. |
+
+The recursive tree currently contains 124 phase-named Markdown documents. The
+inventory includes duplicate serials 62, 160, 161 and 191; these must be
+classified by scope relationship, not counted as separate serial completions.
+Phase 62's two documents explicitly describe complementary discovery-policy
+and operational-contract material for one capability, so the duplicate is
+explained rather than an unresolved competing delivery. The same scope check is
+still required for 160, 161 and 191.
+
+### Phase 154 and sequencing
+
+No `docs/PHASE154_*.md` document exists in this tree. The original Phase 154
+scope remains unknown; do not invent it from adjacent phase titles. Recover it
+from commit/PR/issue history or explicitly reserve it with owner-approved
+rationale. Later numbered documents do not imply Phase 154 is complete.
+
+The old statement that Phase 162 has only an issue and is not implemented is
+stale: phase documents 162 onward now exist. This does **not** establish that
+Phase 162's shared multi-worker control plane is implemented or accepted.
+Issue #495 remains the authoritative open acceptance track until code, tests,
+and operational evidence are checked.
+
+### Current audit limits
+
+- The 124-document tree inventory is complete for the returned non-truncated
+  Git tree, but it is not a complete history of all phase work in commits,
+  closed PRs, issues, releases, or external operational evidence.
+- A document's existence is not implementation evidence. Each serial still
+  requires source/test/CI/dependency review before status can change to
+  `complete`.
+- Open PR search returned a first page of 100 results in this refresh. It is
+  not a complete PR inventory and no PR is approved for bulk merge from this
+  search alone.
+- The next audit should reconcile duplicate serials 160, 161 and 191, map
+  issues/PRs to the newer 162–206 documents, and recover Phase 154 from full
+  history. Keep the inference-admission blocker (#576) and Phase 137
+  rootless-Podman acceptance (#331) open until their independent gates pass.
+
+## Change log
+
+- 2027-01-01: Refreshed phase-document inventory against the recursive main
+  tree at `e3abe339e4d63079777dbdfdb260b07a01873118`; recorded 162–200 and
+  205–206 documentation, clarified Phase 62's complementary documents, and
+  retained Phase 154 as unknown. No completion status was inferred.
