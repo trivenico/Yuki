@@ -75,6 +75,18 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][0]["status"], "unknown")
         self.assertEqual(report["checks"][0]["detail"], "installed_version_not_numeric")
 
+    def test_malformed_python_version_input_is_unknown_without_crashing(self):
+        for invalid in ((True, 12, 1), (3, "12", 1), (3,), (3, 12, 1, 0), [3, 12, 1], (3, 1000, 1)):
+            with self.subTest(python_version=invalid):
+                report = build_skill_compatibility_report(
+                    {"runtime_requirements": {"python": ">=3.10"}},
+                    python_version=invalid,
+                )
+                self.assertEqual(report["overall"], "unknown")
+                self.assertEqual(report["environment"]["python"], "unknown")
+                self.assertEqual(report["checks"][0]["status"], "unknown")
+                self.assertEqual(report["checks"][0]["detail"], "installed_version_not_numeric")
+
     def test_reports_missing_package_and_platform_as_incompatible(self):
         def missing(_name):
             raise PackageNotFoundError

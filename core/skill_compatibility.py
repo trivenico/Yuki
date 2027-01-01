@@ -101,9 +101,20 @@ def build_skill_compatibility_report(
     else:
         requirements = None
         requirements_declared = False
-    environment_python = (
-        tuple(sys.version_info[:3]) if python_version is None else python_version
-    )
+    candidate_python = tuple(sys.version_info[:3]) if python_version is None else python_version
+    # Treat caller-supplied runtime metadata as untrusted. A malformed tuple
+    # must produce an explicit unknown result rather than crashing report
+    # generation or being coerced into a plausible version string.
+    if (
+        isinstance(candidate_python, tuple)
+        and len(candidate_python) in {2, 3}
+        and all(type(part) is int and 0 <= part <= 999 for part in candidate_python)
+    ):
+        environment_python = candidate_python
+        environment_python_text = ".".join(str(part) for part in candidate_python)
+    else:
+        environment_python = None
+        environment_python_text = "unknown"
     environment_platform = _current_platform(
         platform.system() if system is None else system
     )
@@ -116,7 +127,7 @@ def build_skill_compatibility_report(
         "execution_performed": False,
         "dependency_installation_performed": False,
         "environment": {
-            "python": ".".join(str(part) for part in environment_python),
+            "python": environment_python_text,
             "platform": environment_platform,
         },
         "checks": [],
@@ -200,7 +211,7 @@ def build_skill_compatibility_report(
 
     python_spec = requirements.get("python")
     if "python" in requirements:
-        matched, detail = _matches_spec(".".join(map(str, environment_python)), python_spec)
+        matched, detail = _matches_spec(environment_python_text, python_spec)
         report["checks"].append({
             "kind": "python",
             "declared": python_spec if isinstance(python_spec, str) and len(python_spec) <= 160 else None,
