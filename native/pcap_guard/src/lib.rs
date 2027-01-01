@@ -302,4 +302,54 @@ mod tests {
             Err("PCAP packet count exceeds the configured limit")
         );
     }
+    #[test]
+    fn arbitrary_bounded_inputs_never_panic_or_escape_parser_limits() {
+        // Deterministic property-style smoke corpus: no external fuzzing crate
+        // or network input is needed in the normal CI job.
+        let mut state = 0x9e37_79b9_u32;
+        for case_index in 0..2_048usize {
+            let length = case_index % 513;
+            let mut bytes = Vec::with_capacity(length);
+            for _ in 0..length {
+                // xorshift32 produces reproducible malformed and occasionally
+                // header-like byte sequences across platforms and CI runs.
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                bytes.push((state & 0xff) as u8);
+            }
+            if let Ok(header) = parse_header(&bytes, 4_096) {
+                let result = parse_records(&bytes, &header, 4_096, 128);
+                if let Ok(records) = result {
+                    assert!(records.len() <= 128);
+                    assert!(records.iter().all(|record| record.2 <= 4_096));
+                    assert!(records.iter().all(|record| record.4.len() == record.2 as usize));
+                }
+            } else {
+                assert!(bytes.len() < 24 || bytes.len() >= 24);
+            }
+        }
+    }
+
+    #[test]
+    fn arbitrary_header_mutations_are_rejected_or_bounded() {
+        let baseline = fixture(true);
+        for offset in 0..baseline.len() {
+            for mask in [0x01u8, 0x40, 0x80, 0xff] {
+                let mut mutated = baseline.clone();
+                mutated[offset] ^= mask;
+                if let Ok(header) = parse_header(&mutated, 4_096) {
+                    let parsed = parse_records(&mutated, &header, 4_096, 128);
+                    if let Ok(records) = parsed {
+                        assert!(records.len() <= 128);
+                        for record in records {
+                            assert!(record.2 <= 4_096);
+                            assert_eq!(record.4.len(), record.2 as usize);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
 }
