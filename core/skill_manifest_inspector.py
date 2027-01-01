@@ -90,7 +90,37 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
         return {"status": "unknown", "declarations": [], "detail": "malformed JSON or duplicate keys"}
     if not isinstance(value, dict):
         return {"status": "unknown", "declarations": [], "detail": "package.json root must be an object"}
-    declarations, unknown = [], bool(value.get("scripts")) or bool(value.get("workspaces")) or "engines" in value
+    declarations, unknown = [], bool(value.get("scripts")) or bool(value.get("workspaces"))
+    engines = value.get("engines")
+    if engines is not None:
+        if not isinstance(engines, dict) or len(engines) > 16:
+            unknown = True
+        else:
+            for runtime, specifier in sorted(engines.items()):
+                if (not isinstance(runtime, str) or runtime not in {"node", "npm", "pnpm", "yarn"}
+                        or not isinstance(specifier, str) or not specifier or len(specifier) > 160):
+                    unknown = True
+                    continue
+                declarations.append({
+                    "ecosystem": runtime + "-runtime",
+                    "name": runtime,
+                    "specifier": specifier,
+                    "group": "engines",
+                })
+            # npm's semver grammar is deliberately not evaluated by this inspector.
+            unknown = True
+    package_manager = value.get("packageManager")
+    if package_manager is not None:
+        if not isinstance(package_manager, str) or not package_manager or len(package_manager) > 160:
+            unknown = True
+        else:
+            declarations.append({
+                "ecosystem": "javascript-package-manager",
+                "name": "packageManager",
+                "specifier": package_manager,
+                "group": "package-manager",
+            })
+            unknown = True
     for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
         packages = value.get(section, {})
         if not isinstance(packages, dict):
@@ -175,6 +205,43 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
         return {"status": "unknown", "declarations": [], "detail": "project metadata must be a table"}
     declarations = []
     unknown = False
+    requires_python = project.get("requires-python")
+    if requires_python is not None:
+        if not isinstance(requires_python, str) or not requires_python or len(requires_python) > 160:
+            unknown = True
+        else:
+            # PEP 440 is richer than the deliberately narrow numeric comparator.
+            # Preserve the requirement but never report it as evaluated.
+            declarations.append({
+                "ecosystem": "python-runtime",
+                "name": "python",
+                "specifier": requires_python,
+                "group": "runtime",
+            })
+            unknown = True
+    build_system = value.get("build-system", {})
+    if not isinstance(build_system, dict):
+        unknown = True
+    else:
+        build_requires = build_system.get("requires", [])
+        if not isinstance(build_requires, list) or len(build_requires) > 256:
+            unknown = True
+        else:
+            for requirement in build_requires:
+                if not isinstance(requirement, str) or len(requirement) > 512:
+                    unknown = True
+                    continue
+                parsed = _simple_pep508_requirement(requirement)
+                if parsed is None:
+                    unknown = True
+                    continue
+                package_name, specifier = parsed
+                declarations.append({
+                    "ecosystem": "python-pep508",
+                    "name": package_name,
+                    "specifier": specifier,
+                    "group": "build-system",
+                })
     groups = [("dependencies", project.get("dependencies", []))]
     optional = project.get("optional-dependencies", {})
     if not isinstance(optional, dict):
@@ -209,7 +276,7 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
     return {
         "status": "unknown" if unknown else "partial",
         "declarations": declarations[:256],
-        "detail": "PEP 508 markers, direct URLs, extras, dynamic metadata, build requirements and dependency resolution are not evaluated",
+        "detail": "PEP 440 Python runtime constraints, PEP 508 markers, direct URLs, dynamic metadata, backend hooks and dependency resolution are not evaluated",
     }
 
 def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directory: str, fetch_blob: Callable[[str, int], bytes]) -> dict[str, Any]:
