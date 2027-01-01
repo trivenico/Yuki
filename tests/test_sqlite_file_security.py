@@ -219,6 +219,7 @@ class SQLiteFileSecurityTests(unittest.TestCase):
         self.assertIn("*.sqlite3", patterns)
         self.assertIn("*.sqlite3-wal", patterns)
         self.assertIn("*.sqlite3-shm", patterns)
+        self.assertIn("*.sqlite3-journal", patterns)
 
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory descriptor semantics only")
