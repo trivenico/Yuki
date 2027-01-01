@@ -5248,3 +5248,10 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - PR #1614 remains unmerged: its full-suite Python 3.10/3.11/3.12 matrix and Windows shards show failures/cancellations despite several focused checks passing. Rebase and repair the exact branch, then rerun the complete matrix before reconsidering.
 - Exact-head Actions for 2755152cb6d29d8d7ce8018449e7bf0815a82fbe reported 53 checks, all queued at inspection. No local test execution or passing CI is claimed.
 - No new PRs were created. No divergent feature branch was merged. main.py remains the small lazy dispatcher; feature logic stays in modular services.
+
+
+## Voice wake-word selective reconciliation — 2027-01-01
+
+- PR #1385's reusable desktop wake-word bridge was ported to main as `voice/desktop_wakeword.py` with focused lifecycle tests and documentation (`d03cd8a`, `fb2ffee`, `6f4d036`). It is explicitly opt-in, does not open the microphone on construction/enable, dispatches wake events through the supplied UI dispatcher, revokes queued events on disable/close, and never transcribes or invokes tools. The desktop UI, OS microphone permission UX, global mute indicator, shutdown/logout wiring and real hardware acceptance remain incomplete. PR #1385 closed as superseded, not merged.
+- PR #1386's failed-model-load/no-microphone regression and PR #1387's symlink/oversized model and prediction-key regressions were selectively ported to `tests/test_openwakeword_detector.py` in `021c407`. Both stale PRs closed as superseded, not merged.
+- The wake-word branch stack was not merged wholesale; only reviewed files and tests were ported. Exact-head CI and physical microphone testing remain required.
