@@ -132,6 +132,21 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         self.assertEqual(self.jobs.get_job(self.owner_id, self.job.job_id).status, "queued")
 
+    def test_create_job_rejects_unencodable_owner_and_input_before_sqlite(self):
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            self.jobs.create_job(
+                self.owner_id + chr(0xD800), model_id="local/model",
+                device_id=self.device.device.device_id, input_text="valid",
+            )
+        with self.assertRaisesRegex(ValueError, "invalid_input"):
+            self.jobs.create_job(
+                self.owner_id, model_id="local/model",
+                device_id=self.device.device.device_id, input_text="bad-" + chr(0xD800),
+            )
+        self.assertEqual(
+            self.jobs.get_job(self.owner_id, self.job.job_id).status, "queued",
+        )
+
     def test_bound_job_requires_active_reservation_for_claim_and_completion(self):
         reservation, bound = self._reserve_and_bind()
         self.assertEqual(bound.reservation_id, reservation.reservation_id)

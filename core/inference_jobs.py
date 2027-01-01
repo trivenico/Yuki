@@ -257,10 +257,12 @@ class InferenceJobService:
    reservation_id,fencing_token,operation,
   )
  def create_job(self,owner_id,*,model_id,device_id,input_text):
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)): raise ValueError("invalid_owner")
   if not isinstance(model_id,str) or not _MODEL.fullmatch(model_id): raise ValueError("invalid_model_id")
   if not isinstance(device_id,str) or not _DEVICE.fullmatch(device_id): raise ValueError("invalid_device_id")
-  if not isinstance(input_text,str) or not input_text.strip() or len(input_text.encode())>64000: raise ValueError("invalid_input")
+  if (not isinstance(input_text,str) or not input_text.strip()
+      or not _is_utf8_bounded(input_text,64000)): raise ValueError("invalid_input")
   now=self._clock_now(); stamp=_stamp(now); jid=uuid.uuid4().hex
   with self._connect() as db:
    db.execute("BEGIN IMMEDIATE")
