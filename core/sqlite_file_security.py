@@ -2,8 +2,9 @@
 
 On POSIX systems the database file is created or tightened to owner-only
 permissions. This is defense in depth, not encryption and not protection from
-other processes running as the same OS user. Windows ACLs remain the
-responsibility of the user profile / deployment installer.
+other processes running as the same OS user. On Windows, sensitive SQLite
+stores fail closed until protected DACL validation and a lifetime-pinned
+SQLite connection factory are available.
 """
 from __future__ import annotations
 
