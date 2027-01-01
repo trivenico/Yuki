@@ -14,6 +14,10 @@ Yuki owns its identity, memory, planning, permissions, task execution, and local
 
 See [release readiness and progress](docs/RELEASE_READINESS.md) for the current estimated completion, what is usable today, and the explicit gates for a practical personal MVP. The percentage is an engineering estimate, not a test-derived score.
 
+## OCI Linux deployment
+
+For the current OCI deployment design, private GitHub checkout, controlled update/rollback procedure, and self-hosted model guidance, see [OCI deployment and self-hosted models](docs/DEPLOYMENT_AND_SELF_HOSTED_MODELS.md). The guide explicitly distinguishes documented setup from production infrastructure that has not yet been implemented.
+
 ## Minimal project structure and navigation
 
 Keep the repository easy to navigate by giving each responsibility one clear home. The current codebase still has legacy root-level Python modules; they are kept in place during the first cleanup pass to avoid breaking imports, scripts, and Windows launchers. **Do not bulk-move files until the import graph and packaging tests are in place.**
