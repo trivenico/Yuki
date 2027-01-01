@@ -19,6 +19,7 @@ from core.guarded_tool_runtime import GuardedToolRuntime
 from core.local_owner_identity import load_or_create_local_owner_id
 from core.owner_erasure_fence import OwnerErasureFence
 from core.owner_memory_service import OwnerMemoryService
+from core.resource_lifecycle import ResourceLifecycle
 from core.portable_paths import desktop_data_root, workspace_path
 from companion.memory import MemoryConsentStore
 from companion.secure_memory import EncryptedMemoryStore
@@ -99,21 +100,31 @@ def build_local_conversation_runtime(
     if not isinstance(memory_service, OwnerMemoryService):
         raise TypeError("memory_service_factory must return an OwnerMemoryService.")
 
-    provider = provider_factory(config)
-    model = ProviderAgentAdapter(provider)
-    tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
-    protocol = StructuredToolProtocol(tool_runtime)
-    agent_loop = AgentExecutionLoop(
-        model,
-        protocol,
-        stream_model=(
-            model.stream_model
-            if callable(getattr(provider, "generate_chat_stream", None)) else None
-        ),
-        max_model_turns=max_turns,
-    )
+    provider = None
+    try:
+        provider = provider_factory(config)
+        model = ProviderAgentAdapter(provider)
+        tool_runtime = GuardedToolRuntime({}, _DenyAllLocalTools())
+        protocol = StructuredToolProtocol(tool_runtime)
+        agent_loop = AgentExecutionLoop(
+            model,
+            protocol,
+            stream_model=(
+                model.stream_model
+                if callable(getattr(provider, "generate_chat_stream", None)) else None
+            ),
+            max_model_turns=max_turns,
+        )
+    except BaseException as startup_error:
+        resources = (memory_service,) if provider is None else (memory_service, provider)
+        try:
+            ResourceLifecycle(resources).close()
+        except Exception as cleanup_error:
+            raise startup_error from cleanup_error
+        raise
     return build_conversation_application_runtime(
         config, agent_loop=agent_loop, owner_id=owner_id,
         memory_for_owner=memory_service.context_for_owner,
+        owned_resources=(memory_service, provider),
         **({"store_factory": store_factory} if store_factory is not None else {}),
     )

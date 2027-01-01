@@ -11,6 +11,10 @@ from core.conversation_store import ConversationStore
 class FakeProvider:
     def __init__(self):
         self.calls = []
+        self.close_calls = 0
+
+    def close(self):
+        self.close_calls += 1
 
     def generate_chat(self, *, messages, tools, tool_choice):
         self.calls.append((messages, tools, tool_choice))
@@ -66,6 +70,10 @@ class LocalCliRuntimeTests(unittest.TestCase):
         class MemoryService(OwnerMemoryService):
             def __init__(self):
                 self.owners = []
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
 
             def context_for_owner(self, owner_id):
                 self.owners.append(owner_id)
@@ -95,6 +103,37 @@ class LocalCliRuntimeTests(unittest.TestCase):
                 self.assertEqual(service.owners, [runtime.owner_id])
             finally:
                 runtime.close()
+
+
+    def test_runtime_closes_owned_provider_and_memory_after_store(self):
+        from core.owner_memory_service import OwnerMemoryService
+
+        events = []
+
+        class CloseableProvider(FakeProvider):
+            def close(self):
+                events.append("provider")
+
+        class MemoryService(OwnerMemoryService):
+            def context_for_owner(self, owner_id):
+                return None
+
+            def close(self):
+                events.append("memory")
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = CloseableProvider()
+            memory = MemoryService()
+            runtime = build_local_conversation_runtime(
+                {"workspace": directory},
+                provider_factory=lambda config: provider,
+                store_factory=lambda config: ConversationStore(Path(directory) / "owned.sqlite3"),
+                owner_id_factory=lambda: "local-test-owner-identity-000000000000",
+                memory_service_factory=lambda config, owner_id: memory,
+            )
+            runtime.close()
+            runtime.close()
+            self.assertEqual(events, ["provider", "memory"])
 
     def test_runtime_uses_guarded_agent_loop_and_persists_conversation(self):
         with tempfile.TemporaryDirectory() as directory:
