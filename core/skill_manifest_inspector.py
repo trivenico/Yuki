@@ -170,12 +170,17 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
                 unknown = True
                 continue
             match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", raw_requirement)
+            if not match:
+                unknown = True
+                continue
             declarations.append({
                 "ecosystem": "python-pep508",
-                "name": match.group(1) if match else None,
+                "name": match.group(1),
                 "specifier": raw_requirement,
                 "group": group,
             })
+    if len(declarations) > 256:
+        unknown = True
     return {
         "status": "unknown" if unknown else "partial",
         "declarations": declarations[:256],
