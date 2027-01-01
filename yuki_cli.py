@@ -121,6 +121,11 @@ def build_parser() -> argparse.ArgumentParser:
     brain_plan = brain_commands.add_parser("plan", help="Create a durable plan; does not execute tasks")
     brain_plan.add_argument("goal", help="Goal to decompose into bounded specialist tasks")
     brain_plan.add_argument("--request-id", help="Stable idempotency key for retrying the same plan request")
+    brain_evolve = brain_commands.add_parser(
+        "evolve", help="Create an approval-bound self-improvement proposal without dispatch"
+    )
+    brain_evolve.add_argument("objective", help="Bounded objective for a proposed improvement")
+    brain_evolve.add_argument("--request-id", help="Stable idempotency key for retrying the same proposal")
     brain_status = brain_commands.add_parser("status", help="Inspect one persisted Brain plan")
     brain_status.add_argument("plan_id")
     brain_tasks = brain_commands.add_parser("tasks", help="Inspect durable specialist tasks")
@@ -1039,6 +1044,35 @@ def run_cli(
                     "subtask_count": len(getattr(plan, "subtasks", ())),
                     "execution_started": False,
                     "approval_required_before_execution": True,
+                }, output_fn)
+                return 0
+            if args.brain_command == "evolve":
+                from automation.agent_coordinator import SubtaskSpec
+                from automation.evolution_planner import EvolutionPlanner, EvolutionProposal
+
+                request_id = args.request_id or uuid.uuid4().hex
+                planner = EvolutionPlanner(runtime.workers.coordinator)
+                proposal = EvolutionProposal(
+                    objective=args.objective,
+                    request_id=request_id,
+                    subtasks=(SubtaskSpec(
+                        subtask_id="evolution-review",
+                        description=args.objective,
+                        required_capabilities=("research",),
+                        requires_approval=True,
+                    ),),
+                )
+                planned = planner.plan(
+                    actor_id=runtime.workers.operator_actor_id,
+                    proposal=proposal,
+                )
+                _write_json({
+                    "plan_id": planned.plan.plan_id,
+                    "request_id": request_id,
+                    "objective_digest": planned.objective_digest,
+                    "approval_required": planned.approval_required,
+                    "dispatch_started": planned.dispatch_started,
+                    "execution_started": False,
                 }, output_fn)
                 return 0
             if args.brain_command == "status":
