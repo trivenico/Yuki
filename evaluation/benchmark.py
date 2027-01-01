@@ -136,7 +136,9 @@ def wilson_score_interval(
         )
         / denominator
     )
-    return max(0.0, center - margin), min(1.0, center + margin)
+    lower = 0.0 if successes == 0 else max(0.0, center - margin)
+    upper = 1.0 if successes == trials else min(1.0, center + margin)
+    return lower, upper
 
 
 def evaluate_benchmark(
