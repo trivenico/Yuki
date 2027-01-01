@@ -5,7 +5,12 @@ import json
 import os
 import sys
 from pathlib import Path
-from providers.model_evaluation import EvaluationError, HuggingFaceChatClient, evaluate_model
+from providers.model_evaluation import (
+    EvaluationError,
+    HuggingFaceChatClient,
+    evaluate_model,
+    validate_system_prompt,
+)
 
 
 def main(argv=None):
@@ -22,12 +27,15 @@ def main(argv=None):
             benchmark = json.load(handle)
         if not isinstance(benchmark, dict) or not isinstance(benchmark.get("cases"), list):
             raise ValueError("benchmark JSON must be an object with a cases list")
-        token = os.environ.get("HF_TOKEN", "")
-        client = HuggingFaceChatClient(token, timeout=args.timeout)
+
+        # Read and validate all local inputs before constructing a remote client.
         system_prompt = None
         if args.system_prompt_file:
             with Path(args.system_prompt_file).open("r", encoding="utf-8") as prompt_file:
-                system_prompt = prompt_file.read(16_001)
+                system_prompt = validate_system_prompt(prompt_file.read(16_001))
+
+        token = os.environ.get("HF_TOKEN", "")
+        client = HuggingFaceChatClient(token, timeout=args.timeout)
         report = evaluate_model(
             args.model,
             benchmark["cases"],
@@ -54,6 +62,7 @@ def main(argv=None):
     else:
         print(rendered, end="")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
