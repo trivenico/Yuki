@@ -64,8 +64,9 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         self.agent = DeviceAgentService(
             self.database, self.pairing, reservation_service=self.reservations,
         )
+        self._heartbeat_sequence = 1
         self.agent.heartbeat(
-            self.device.token, sequence=1, status="idle",
+            self.device.token, sequence=self._heartbeat_sequence, status="idle",
             capabilities={
                 "ram_available_bytes": 10_000,
                 "cpu_millicores": 10_000,
@@ -80,7 +81,21 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             device_id=self.device.device.device_id, input_text="reservation-bound",
         )
 
+    def _refresh_device_heartbeat(self):
+        """Keep the fixture device online at the point each reservation is requested."""
+        self._heartbeat_sequence += 1
+        self.agent.heartbeat(
+            self.device.token, sequence=self._heartbeat_sequence, status="idle",
+            capabilities={
+                "ram_available_bytes": 10_000,
+                "cpu_millicores": 10_000,
+                "gpus": [{"memory_available_bytes": 10_000}],
+            },
+        )
+
     def _reserve_and_bind(self):
+        self._refresh_device_heartbeat()
+        self._refresh_device_heartbeat()
         reservation = self.reservations.reserve(
             self.session.token, self.device.device.device_id, self.job.job_id,
             memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
@@ -197,6 +212,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             self.owner_id, model_id="local/model",
             device_id=self.device.device.device_id, input_text="terminal-release",
         )
+        self._refresh_device_heartbeat()
         reservation = self.reservations.reserve(
             self.session.token, self.device.device.device_id, job.job_id,
             memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
@@ -242,6 +258,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             self.owner_id, model_id="local/model",
             device_id=self.device.device.device_id, input_text="terminal-failure",
         )
+        self._refresh_device_heartbeat()
         reservation = self.reservations.reserve(
             self.session.token, self.device.device.device_id, job.job_id,
             memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
@@ -317,6 +334,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             )
 
     def test_reservation_binding_rejects_foreign_job_task(self):
+        self._refresh_device_heartbeat()
         reservation = self.reservations.reserve(
             self.session.token, self.device.device.device_id, "f" * 32,
             memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
