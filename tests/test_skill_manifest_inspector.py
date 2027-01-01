@@ -96,6 +96,15 @@ class SkillManifestInspectorTests(unittest.TestCase):
             self.assertEqual(result["status"], "unknown")
             self.assertEqual(result["declarations"], [])
 
+    def test_pyproject_unparseable_requirement_fails_closed(self):
+        raw = b"[project]\nname='demo'\nversion='1.0'\ndependencies=['https://example.invalid/pkg.whl']\n"
+        item, sha = entry("skills/demo/pyproject.toml", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["declarations"], [])
+        self.assertEqual(calls, [sha])
+        self.assertFalse(result["execution_performed"])
+
     def test_malformed_or_duplicate_pyproject_toml_fails_closed(self):
         for raw in (b"[project\ndependencies=[]", b"[project]\ndependencies=[]\ndependencies=[]"):
             item, sha = entry("skills/demo/pyproject.toml", raw)
