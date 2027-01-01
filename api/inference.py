@@ -18,6 +18,16 @@ _JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 _DEVICE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
+def _utf8_text_size(value: str, maximum_bytes: int) -> int | None:
+    """Return encoded size, or None for unencodable text; bound allocation."""
+    if len(value) > maximum_bytes:
+        return maximum_bytes + 1
+    try:
+        return len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
+
+
 class AuthenticatedInferenceAPI:
     """Route inference/device operations while delegating all other traffic.
 
@@ -155,10 +165,14 @@ class AuthenticatedInferenceAPI:
                     if (not isinstance(payload["lease_token"], str) or
                             not re.fullmatch(r"[A-Za-z0-9_-]{40,64}", payload["lease_token"])):
                         return await self._respond(send, 400, {"error": "invalid_request"})
-                    if ("result_text" in payload and
-                            (not isinstance(payload["result_text"], str) or
-                             len(payload["result_text"].encode("utf-8")) > 20_000)):
-                        return await self._respond(send, 413, {"error": "result_too_large"})
+                    if "result_text" in payload:
+                        if not isinstance(payload["result_text"], str):
+                            return await self._respond(send, 400, {"error": "invalid_request"})
+                        result_size = _utf8_text_size(payload["result_text"], 20_000)
+                        if result_size is None:
+                            return await self._respond(send, 400, {"error": "invalid_request"})
+                        if result_size > 20_000:
+                            return await self._respond(send, 413, {"error": "result_too_large"})
                     if ("error_code" in payload and
                             (not isinstance(payload["error_code"], str) or
                              not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", payload["error_code"]))):

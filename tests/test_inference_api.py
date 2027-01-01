@@ -406,6 +406,37 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         )
         self.assertEqual((status, rejected["error"]), (409, "lease_rejected"))
 
+    def test_worker_completion_rejects_unencodable_result_without_completing_job(self):
+        paired = self._pair_device()
+        job = self.jobs.create_job(
+            self.owner_one.user.user_id, model_id="local/model",
+            device_id=paired["device"]["device_id"], input_text="unicode-boundary",
+        )
+        claimed_status, claimed = self.request(
+            "POST", "/v1/inference/claim", {}, paired["device_token"]
+        )
+        self.assertEqual(claimed_status, 200)
+        lease_token = claimed["job"]["lease_token"]
+
+        status, body = self.request(
+            "POST", f"/v1/inference/jobs/{job.job_id}/complete",
+            {"lease_token": lease_token, "result_text": "\ud800"},
+            paired["device_token"],
+        )
+        self.assertEqual((status, body), (400, {"error": "invalid_request"}))
+        self.assertEqual(
+            self.jobs.get_job(self.owner_one.user.user_id, job.job_id).status,
+            "running",
+        )
+
+        status, body = self.request(
+            "POST", f"/v1/inference/jobs/{job.job_id}/complete",
+            {"lease_token": lease_token, "result_text": "valid result"},
+            paired["device_token"],
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["job"]["status"], "completed")
+
     def test_worker_completion_rejects_malformed_lease_tokens_and_error_codes(self):
         paired = self._pair_device()
         device_id, device_token = paired["device"]["device_id"], paired["device_token"]
