@@ -417,7 +417,7 @@ class SkillCompatibilityReportTests(unittest.TestCase):
 
 
 
-    def test_explicit_null_metadata_falls_back_to_upstream_declarations(self):
+    def test_explicit_null_metadata_does_not_fall_back_to_upstream_declarations(self):
         report = build_skill_compatibility_report(
             {
                 "platforms": None,
@@ -436,7 +436,7 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["overall"], "unknown")
         self.assertEqual(
             [(item["kind"], item["status"]) for item in report["checks"]],
-            [("platform", "compatible"), ("compatibility_note", "unknown")],
+            [("platform", "unknown"), ("compatibility_note", "unknown")],
         )
 
     def test_explicit_empty_platform_declaration_does_not_fall_back(self):
