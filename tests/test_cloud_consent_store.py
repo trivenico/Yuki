@@ -36,6 +36,24 @@ class SQLiteCloudConsentStoreTests(unittest.TestCase):
         self.assertTrue(second.consume(token=token, **self.binding))
         self.assertFalse(self.store.consume(token=token, **self.binding))
 
+    def test_unencodable_owner_and_task_identifiers_are_rejected_as_value_errors(self):
+        with self.assertRaisesRegex(ValueError, "owner_id_invalid"):
+            self.store.issue(
+                owner_id="owner-\\ud800", task_id="task-1",
+                classification="public", prompt_digest=self.binding["prompt_digest"],
+                destination_digest=self.binding["destination_digest"],
+            )
+        with self.assertRaisesRegex(ValueError, "task_id_invalid"):
+            self.store.issue(
+                owner_id="owner-1", task_id="task-\\ud800",
+                classification="public", prompt_digest=self.binding["prompt_digest"],
+                destination_digest=self.binding["destination_digest"],
+            )
+
+    def test_unencodable_consent_tokens_fail_closed_without_exception(self):
+        self.assertFalse(self.store.consume(token="\\ud800", **self.binding))
+        self.assertFalse(self.store.revoke(token="\\ud800", owner_id="owner-1"))
+
     def test_exact_binding_is_required(self):
         token = self.issue()
         wrong = self.binding | {"task_id": "other-task"}

@@ -63,7 +63,20 @@ class SQLiteCloudConsentStore:
     def _text(value: str, label: str, maximum: int = 256) -> str:
         if not isinstance(value, str) or not value or value != value.strip() or len(value) > maximum:
             raise ValueError(label + "_invalid")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(label + "_invalid") from exc
         return value
+
+    @staticmethod
+    def _token_digest(token: str) -> str | None:
+        if not isinstance(token, str) or not token or len(token) > 256:
+            return None
+        try:
+            return SQLiteCloudConsentStore._digest(token)
+        except UnicodeEncodeError:
+            return None
 
     @staticmethod
     def _digest(value: str) -> str:
@@ -118,7 +131,8 @@ class SQLiteCloudConsentStore:
 
     def consume(self, *, token: str, owner_id: str, task_id: str,
                 classification: str, prompt_digest: str, destination_digest: str) -> bool:
-        if not isinstance(token, str) or not token or len(token) > 256:
+        token_digest = self._token_digest(token)
+        if token_digest is None:
             return False
         binding = self._binding(owner_id, task_id, classification, prompt_digest, destination_digest)
         now = self._now()
@@ -130,7 +144,7 @@ class SQLiteCloudConsentStore:
                     WHERE grant_hash=? AND owner_hash=? AND task_hash=?
                       AND classification=? AND prompt_digest=? AND destination_digest=?
                       AND state='active' AND expires_at>?""",
-                    (now, self._digest(token), *binding, now))
+                    (now, token_digest, *binding, now))
                 accepted = cursor.rowcount == 1
                 db.commit()
                 return accepted
@@ -140,7 +154,8 @@ class SQLiteCloudConsentStore:
 
     def revoke(self, *, token: str, owner_id: str) -> bool:
         self._text(owner_id, "owner_id")
-        if not isinstance(token, str) or not token or len(token) > 256:
+        token_digest = self._token_digest(token)
+        if token_digest is None:
             return False
         now = self._now()
         with closing(self._connect()) as db:
@@ -149,7 +164,7 @@ class SQLiteCloudConsentStore:
                 cursor = db.execute("""UPDATE cloud_consent_grants
                     SET state='revoked'
                     WHERE grant_hash=? AND owner_hash=? AND state='active' AND expires_at>?""",
-                    (self._digest(token), self._digest(owner_id), now))
+                    (token_digest, self._digest(owner_id), now))
                 changed = cursor.rowcount == 1
                 db.commit()
                 return changed
