@@ -124,16 +124,18 @@ class LocalCliRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             provider = CloseableProvider()
             memory = MemoryService()
+            store = ConversationStore(Path(directory) / "owned.sqlite3")
+            store.close = lambda: events.append("store")
             runtime = build_local_conversation_runtime(
                 {"workspace": directory},
                 provider_factory=lambda config: provider,
-                store_factory=lambda config: ConversationStore(Path(directory) / "owned.sqlite3"),
+                store_factory=lambda config: store,
                 owner_id_factory=lambda: "local-test-owner-identity-000000000000",
                 memory_service_factory=lambda config, owner_id: memory,
             )
             runtime.close()
             runtime.close()
-            self.assertEqual(events, ["provider", "memory"])
+            self.assertEqual(events, ["store", "provider", "memory"])
 
     def test_runtime_uses_guarded_agent_loop_and_persists_conversation(self):
         with tempfile.TemporaryDirectory() as directory:
