@@ -1,7 +1,11 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 from core.agent import YukiCoreAgent
+from skills.file_skill import FileSkill, SECURE_DESCRIPTOR_ACCESS
 from skills.registry import SkillRegistry
 
 
@@ -24,6 +28,18 @@ class YukiCoreAgentLifecycleTests(unittest.TestCase):
         self.assertEqual(registry.trusted_builtin_instances, {})
         self.assertFalse(agent.invocation_approvals.consume("files", "workspace"))
         skill.close.assert_called_once_with()
+
+    @unittest.skipUnless(SECURE_DESCRIPTOR_ACCESS, "secure descriptor access unavailable")
+    def test_agent_close_releases_pinned_file_skill_descriptor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            skill = FileSkill(Path(temporary))
+            descriptor = skill._root_fd
+            self.assertIsNotNone(descriptor)
+            os.fstat(descriptor)
+            agent = YukiCoreAgent(skills=[skill])
+            agent.close()
+            with self.assertRaises(OSError):
+                os.fstat(descriptor)
 
     def test_agent_close_is_idempotent(self):
         skill = Mock()
