@@ -159,7 +159,7 @@ def build_skill_compatibility_report(
             })
 
     python_spec = requirements.get("python")
-    if python_spec is not None:
+    if "python" in requirements:
         matched, detail = _matches_spec(".".join(map(str, environment_python)), python_spec)
         report["checks"].append({
             "kind": "python",
@@ -171,7 +171,7 @@ def build_skill_compatibility_report(
     platforms = requirements.get("platforms")
     if platforms is None:
         platforms = declared_platforms
-    if platforms is not None:
+    if "platforms" in requirements or platforms is not None:
         if (not isinstance(platforms, list) or not platforms or len(platforms) > 8
                 or any(not isinstance(item, str) or item not in _PLATFORMS for item in platforms)):
             report["checks"].append({
@@ -196,7 +196,7 @@ def build_skill_compatibility_report(
             })
 
     packages = requirements.get("packages")
-    if packages is not None:
+    if "packages" in requirements:
         if not isinstance(packages, Mapping) or len(packages) > 32:
             report["checks"].append({
                 "kind": "packages", "status": "unknown",
@@ -239,7 +239,6 @@ def build_skill_compatibility_report(
                 })
 
     commands = requirements.get("commands")
-    if commands is not None:
         if not isinstance(commands, list) or len(commands) > 32:
             report["checks"].append({
                 "kind": "commands", "status": "unknown",

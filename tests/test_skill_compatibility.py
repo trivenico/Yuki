@@ -150,6 +150,21 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][1]["status"], "unknown")
 
 
+    def test_explicit_null_requirement_sections_are_reported_unknown(self):
+        for requirements, expected_kind in (
+            ({"python": None}, "python"),
+            ({"platforms": None}, "platform"),
+            ({"packages": None}, "packages"),
+            ({"commands": None}, "commands"),
+        ):
+            with self.subTest(requirements=requirements):
+                report = build_skill_compatibility_report({
+                    "runtime_requirements": requirements,
+                })
+                self.assertEqual(report["overall"], "unknown")
+                self.assertEqual(report["checks"][0]["kind"], expected_kind)
+                self.assertEqual(report["checks"][0]["status"], "unknown")
+
     def test_unknown_host_platform_is_not_misreported_as_incompatible(self):
         report = build_skill_compatibility_report(
             {"runtime_requirements": {"platforms": ["linux", "windows"]}},
