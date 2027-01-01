@@ -5348,3 +5348,10 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - UI automation must use semantic accessibility controls where possible, remain visible and interruptible, and require exact action approval for consequential side effects. This is a security contract and delivery plan, not a claim that desktop control is implemented.
 - Reviewed `agents/100-specialist-catalog` (112 commits ahead / 2,542 behind) and `agents/brain-specialist-intent-routing` (118 ahead / 2,542 behind): both are heavily divergent stacks containing older bootstrap/runtime changes already superseded by current main. No wholesale cherry-pick.
 - PR #1580 (approved desktop task worker) is still draft and not mergeable. It adds a bounded explicit worker cycle over the shared task runtime, but its current branch needs reconciliation against main and exact-head CI; no merge or copy was made.
+
+## JARVIS cockpit UI reconciliation — 2027-01-01
+
+- Selectively ported the authenticated web cockpit from draft PR #1383 into `ui/web/index.html`, `ui/web/chat.js`, and `ui/web/chat.css` on main (commit `33e24ae0e36b553c4dd06891ffe2305ed28f69f3`).
+- Dashboard values come from existing authenticated provider, OAuth connection, and conversation APIs. Manual refresh is provided; sign-out clears displayed session values. No new backend authority or background actions were introduced.
+- The dashboard explicitly disclaims background microphone/camera capture and does not imply host, worker, or sensor health. PR #1383 was closed as superseded after the useful UI delta was ported.
+- Exact-head CI was not yet available at the time of this entry. No local browser tests were run and no validation pass is claimed.
