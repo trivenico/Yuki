@@ -1874,6 +1874,13 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertIsNone(persisted.reservation_id)
         self.assertIsNone(persisted.completion_result)
 
+    def test_reservation_operation_lookup_and_retry_reject_malformed_owner_unicode(self):
+        malformed_owner = "owner-" + chr(0xD800)
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            self.jobs.get_reservation_operation(malformed_owner, "0" * 32)
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            self.jobs.retry_job(malformed_owner, self.job.job_id)
+
 
 if __name__ == "__main__":
     unittest.main()

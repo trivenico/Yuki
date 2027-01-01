@@ -784,7 +784,8 @@ class InferenceJobService:
   return {"processed":processed,"remaining":int(remaining)}
 
  def get_reservation_operation(self,owner_id,operation_id):
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)): raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id): raise ValueError("invalid_reservation_operation_id")
   with self._connect() as db:
    row=db.execute("SELECT * FROM inference_reservation_operations WHERE owner_id=? AND operation_id=?",(owner_id,operation_id)).fetchone()
@@ -802,7 +803,8 @@ class InferenceJobService:
   owner_id must come from the authenticated owner context at the API boundary.
   The original terminal job is immutable; this method never resets it to queued.
   """
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)):
    raise ValueError("invalid_owner")
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
    raise ValueError("invalid_job_id")
