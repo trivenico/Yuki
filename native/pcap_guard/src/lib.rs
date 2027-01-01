@@ -325,15 +325,14 @@ mod tests {
                     assert!(records.iter().all(|record| record.2 <= 4_096));
                     assert!(records.iter().all(|record| record.4.len() == record.2 as usize));
                 }
-            } else {
-                assert!(bytes.len() < 24 || bytes.len() >= 24);
             }
         }
     }
 
     #[test]
     fn arbitrary_header_mutations_are_rejected_or_bounded() {
-        let baseline = fixture(true);
+        let mut baseline = fixture(true);
+        baseline[16..20].copy_from_slice(&4_096u32.to_le_bytes());
         for offset in 0..baseline.len() {
             for mask in [0x01u8, 0x40, 0x80, 0xff] {
                 let mut mutated = baseline.clone();
