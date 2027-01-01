@@ -112,7 +112,10 @@ def _parse_setup_cfg(raw: bytes) -> dict[str, Any]:
                     unknown = True
                     continue
                 match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", requirement)
-                declarations.append({"ecosystem": "python-pep508", "name": match.group(1) if match else None, "specifier": requirement, "group": group})
+                if not match:
+                    unknown = True
+                    continue
+                declarations.append({"ecosystem": "python-pep508", "name": match.group(1), "specifier": requirement, "group": group})
     if parser.has_section("options.extras_require"):
         for group, value in parser.items("options.extras_require", raw=True):
             lines = [line.strip() for line in value.splitlines() if line.strip()]
@@ -124,7 +127,12 @@ def _parse_setup_cfg(raw: bytes) -> dict[str, Any]:
                     unknown = True
                     continue
                 match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", requirement)
-                declarations.append({"ecosystem": "python-pep508", "name": match.group(1) if match else None, "specifier": requirement, "group": "extra:" + group})
+                if not match:
+                    unknown = True
+                    continue
+                declarations.append({"ecosystem": "python-pep508", "name": match.group(1), "specifier": requirement, "group": "extra:" + group})
+    if len(declarations) > 256:
+        unknown = True
     return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "setuptools requirement strings are inventoried only; PEP 508 markers, direct URLs, dynamic setup.py metadata and resolution are not evaluated"}
 
 
