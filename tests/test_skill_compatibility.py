@@ -27,6 +27,20 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][0]["kind"], "dependency_manifest_inventory")
         self.assertEqual(report["checks"][0]["status"], "unknown")
 
+    def test_explicit_null_manifest_inventory_is_unknown_not_omitted(self):
+        report = build_skill_compatibility_report({
+            "runtime_requirements": {"python": ">=3.10"},
+            "source": {"dependency_manifest_inventory": None},
+        }, python_version=(3, 12, 1))
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(
+            [(item["kind"], item["status"]) for item in report["checks"]],
+            [("python", "compatible"), ("dependency_manifest_inventory", "unknown")],
+        )
+        self.assertIn("Dependency manifest assessment is malformed.", report["checks"][1]["detail"])
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
     def test_missing_declaration_is_not_misreported_as_compatible(self):
         report = build_skill_compatibility_report({})
         self.assertEqual(report["overall"], "not_declared")

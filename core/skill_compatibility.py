@@ -153,8 +153,19 @@ def build_skill_compatibility_report(
         "command-dispatch", "command-tool", "command-arg-mode",
     }.intersection(agent_frontmatter)
     record_source = source.get("source")
-    dependency_inventory = record_source.get("dependency_manifest_inventory") if isinstance(record_source, Mapping) else None
-    if not requirements_declared and not platforms_declared and not compatibility_declared and not unsupported_agent_fields and dependency_inventory is None:
+    dependency_inventory_declared = (
+        isinstance(record_source, Mapping)
+        and "dependency_manifest_inventory" in record_source
+    )
+    dependency_inventory = (
+        record_source.get("dependency_manifest_inventory")
+        if dependency_inventory_declared else None
+    )
+    if (
+        not requirements_declared and not platforms_declared
+        and not compatibility_declared and not unsupported_agent_fields
+        and not dependency_inventory_declared
+    ):
         report["summary"] = "No structured runtime requirements were declared."
         return report
     if not requirements_declared:
@@ -316,7 +327,7 @@ def build_skill_compatibility_report(
                 "detail": "Compatibility metadata is malformed or exceeds its size limit.",
             })
 
-    if dependency_inventory is not None:
+    if dependency_inventory_declared:
         if isinstance(dependency_inventory, Mapping):
             inventory_status = dependency_inventory.get("status")
             inventory_detail = dependency_inventory.get("detail")
