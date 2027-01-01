@@ -60,3 +60,19 @@ UTF-8, and the coordinator's idempotency-key length boundary. Run with:
 ```bash
 python -m unittest tests.test_evolution_planner tests.test_agent_coordinator
 ```
+
+
+## CLI entry point
+
+The lightweight `main.py` dispatcher routes the following command to this
+proposal-only workflow:
+
+```bash
+python main.py brain evolve "Improve test reliability" --request-id reliability-1
+```
+
+The command uses the authenticated host-owned local operator identity, persists
+one research review subtask with approval forced on, and returns the plan ID and
+objective digest. It does not call `advance`, start a worker, modify source
+files, or run tests. A missing request ID is replaced with a fresh random ID;
+pass the same explicit ID to retry an identical proposal.
