@@ -89,7 +89,8 @@ def create_app():
             ) from cleanup_error
         raise
 
-    owned_resources = (provider, provider_manager)
+    # Track every constructed service for deterministic startup rollback and shutdown.
+    startup_resources = [auth, provider, provider_manager]
     ownership_transferred = False
     try:
         protocol = StructuredToolProtocol(GuardedToolRuntime({}, DenyAllTools()))
@@ -103,19 +104,23 @@ def create_app():
         )
         inference_database = workspace / "inference.sqlite3"
         device_pairing = DevicePairingService(inference_database)
+        startup_resources.append(device_pairing)
         resource_reservations = DeviceResourceReservationService(
             str(profile_root / "device-reservations.sqlite3"),
             auth, device_pairing,
         )
+        startup_resources.append(resource_reservations)
         inference_jobs = build_inference_job_service(
             str(inference_database), device_pairing,
             reservation_service=resource_reservations,
         )
+        startup_resources.append(inference_jobs)
         device_agent = DeviceAgentService(
             inference_database, device_pairing,
             reservation_service=resource_reservations,
             inference_job_service=inference_jobs,
         )
+        startup_resources.append(device_agent)
         # Pending cross-database revocations must be repaired before reservation
         # expiry recovery or any authenticated worker/API traffic is accepted.
         revocation_recovery = device_agent.reconcile_device_revocations(limit=100)
@@ -133,31 +138,39 @@ def create_app():
         income_opportunities = SQLiteIncomeOpportunityStore(
             str(workspace / "income-opportunities.sqlite3")
         )
+        startup_resources.append(income_opportunities)
         inference_metrics_store = InferenceMetricsStore(
             profile_root / "inference-metrics.sqlite3",
             authorize=lambda owner_id, action: (
                 action == "inference_metrics:read" and auth.is_active_user(owner_id)
             ),
         )
+        startup_resources.append(inference_metrics_store)
         # Conversation, memory and learning share one durable owner tombstone ledger.
         owner_erasure_fence = OwnerErasureFence(workspace / "owner-erasure.sqlite3")
+        startup_resources.append(owner_erasure_fence)
         recurring_store = RecurringAutomationStore(
             profile_root / "recurring-automation.sqlite3",
             erasure_fence=owner_erasure_fence,
         )
+        startup_resources.append(recurring_store)
         learning_service = OwnerLearningService(
             profile_root / "learning", erasure_fence=owner_erasure_fence,
         )
+        startup_resources.append(learning_service)
         proactive_preferences = ProactiveNotificationPreferences(
             profile_root / "proactive-notification-preferences.sqlite3",
         )
+        startup_resources.append(proactive_preferences)
         proactive_alerts = ProactiveAlertStore(
             profile_root / "proactive-alerts.sqlite3",
         )
+        startup_resources.append(proactive_alerts)
         # Desktop and hosted surfaces share one durable owner-scoped task journal.
         # The hosted API permits owner-scoped submission and explicit approval,
         # but never starts workers or a scheduler; queued work remains inert.
         task_store = WorkflowRunStore(str(profile_root / "tasks.sqlite3"))
+        startup_resources.append(task_store)
         task_runtime = TaskRuntime(
             task_store, authorize=auth.task_runtime_authorizer(),
             # Learning ownership comes only from the immutable owner recorded
@@ -167,6 +180,7 @@ def create_app():
             approval_session_validator=auth.is_session_hash_active,
             approval_execution_authorizer=auth.authorize_task_execution,
         )
+        startup_resources.append(task_runtime)
         # Auth commits revocations to its own durable outbox before dispatch.
         # The task-side operation is idempotent; startup retries anything left
         # pending by a process crash or transient SQLite failure.
@@ -183,17 +197,28 @@ def create_app():
         specialist_tool_audit_store = SpecialistToolAuditStore(
             str(profile_root / "specialist-tool-audit.sqlite3"),
         )
+        startup_resources.append(specialist_tool_audit_store)
         # Compose the authenticated activation registry from trusted,
         # host-defined specialist handlers. Manifests supply metadata and
         # requested authority only; they never supply executable code.
         specialist_control_plane = build_hosted_specialist_runtime(
             profile_root, provider_manager=provider_manager,
         )
+        startup_resources.extend((
+            specialist_control_plane.manifest_store,
+            specialist_control_plane.provider_health_store,
+            specialist_control_plane.activation_registry,
+            specialist_control_plane.health_store,
+            specialist_control_plane.coordinator,
+            specialist_control_plane.task_runtime,
+            specialist_control_plane.task_runtime.store,
+        ))
         # The hosted task runtime deliberately denies task execution. Keep
         # reconciliation composed as an explicit maintenance capability, but
         # do not start a polling supervisor until a real owner-scoped task-event
         # producer is wired into this application runtime.
         memory_consent = MemoryConsentStore(profile_root / "memory-consent.json")
+        startup_resources.append(memory_consent)
         # Capture the selected store implementation at composition time.
         # Runtime store creation may happen after test/host patch scopes end;
         # the composed owner-memory factory must remain stable for its lifetime.
@@ -211,21 +236,27 @@ def create_app():
             store_factory=encrypted_owner_memory_store,
             erasure_fence=owner_erasure_fence,
         )
+        startup_resources.append(memory_service)
         # Candidate skill revisions remain inert: the proposal API stores metadata,
         # immutable bytes and evidence digests but never registers or executes code.
         skill_proposal_store = SkillImprovementProposalStore(profile_root / "skill-proposals.sqlite3")
+        startup_resources.append(skill_proposal_store)
         skill_artifact_store = ImmutableSkillArtifactStore(
             ensure_private_directory(profile_root / "skill-artifacts")
         )
+        startup_resources.append(skill_artifact_store)
         skill_evidence_root = ensure_private_directory(profile_root / "skill-evidence")
         skill_evidence_verifier = SkillProposalEvidenceVerifier(skill_evidence_root)
+        startup_resources.append(skill_evidence_verifier)
         skill_promotion_gate = SkillProposalPromotionGate(
             skill_proposal_store, skill_evidence_verifier,
             artifact_store=skill_artifact_store,
         )
+        startup_resources.append(skill_promotion_gate)
         skill_proposal_service = AuthorizedSkillProposalService(
             auth, skill_proposal_store, skill_promotion_gate,
         )
+        startup_resources.append(skill_proposal_service)
         runtime = build_conversation_runtime(
             config, auth_service=auth, agent_loop=agent_loop,
             provider_catalog=provider_manager.catalog,
@@ -247,7 +278,7 @@ def create_app():
             agent_activation_registry=specialist_control_plane.activation_registry,
             memory_service=memory_service,
             skill_proposal_service=skill_proposal_service,
-            owned_resources=owned_resources,
+            owned_resources=tuple(startup_resources),
         )
         # Transfer ownership only after composition succeeds. If the runtime
         # builder raises, the launcher remains responsible for closing providers.
@@ -256,10 +287,10 @@ def create_app():
     except Exception:
         if not ownership_transferred:
             try:
-                ResourceLifecycle(owned_resources, stop_on_error=True).close()
+                ResourceLifecycle(tuple(startup_resources), stop_on_error=True).close()
             except Exception as cleanup_error:
                 raise RuntimeError(
-                    "Web startup failed and provider resources could not be closed safely."
+                    "Web startup failed and owned resources could not be closed safely."
                 ) from cleanup_error
         raise
 
