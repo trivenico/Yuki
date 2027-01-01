@@ -60,6 +60,7 @@
     if (!label) return;
     try {
       const data = await api("/v1/providers");
+      if (!state.token || !state.user) return;
       const providers = data.providers || [];
       state.providers = providers; renderCockpit();
       window.__yukiProviders = providers;
@@ -106,6 +107,7 @@
         api("/v1/integrations/oauth/providers"),
         api("/v1/integrations/oauth/connections")
       ]);
+      if (!state.token || !state.user) return;
       const records = connected.connections || [];
       state.integrations = records; renderCockpit();
       const providers = catalog.providers || [];
@@ -226,6 +228,7 @@
   };
   const loadConversations = async () => {
     const data = await api("/v1/conversations");
+    if (!state.token || !state.user) return;
     state.conversations = data.conversations || []; renderCockpit();
     const nav = $("conversation-list"); nav.replaceChildren();
     state.conversations.forEach((item) => {
