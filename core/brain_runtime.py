@@ -48,7 +48,13 @@ class BrainRuntime:
                 or len(idempotency_key) > 180
                 or "\x00" in idempotency_key
             ):
-                raise ValueError("idempotency_key must be non-empty bounded text.")
+                raise ValueError("idempotency_key must be non-empty bounded UTF-8 text.")
+            try:
+                encoded_key_size = len(idempotency_key.strip().encode("utf-8"))
+            except UnicodeEncodeError as exc:
+                raise ValueError("idempotency_key must be non-empty bounded UTF-8 text.") from exc
+            if encoded_key_size > 180:
+                raise ValueError("idempotency_key must be non-empty bounded UTF-8 text.")
             request_key = "brain:" + idempotency_key.strip()
         else:
             request_key = "brain:" + token_hex(16)

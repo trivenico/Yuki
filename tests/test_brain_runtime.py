@@ -51,6 +51,14 @@ class BrainRuntimeTests(unittest.TestCase):
                     self.brain.create_plan("valid goal", idempotency_key=key)
         self.coordinator.submit.assert_not_called()
 
+    def test_create_plan_rejects_unencodable_and_oversized_utf8_idempotency_keys(self):
+        for key in ("bad-" + chr(0xD800), "é" * 91):
+            with self.subTest(key=repr(key)):
+                with self.assertRaisesRegex(ValueError, "bounded UTF-8"):
+                    self.brain.create_plan("valid goal", idempotency_key=key)
+        self.planner.decompose.assert_not_called()
+        self.coordinator.submit.assert_not_called()
+
     def test_retries_can_reuse_idempotency_key(self):
         self.brain.create_plan("goal", idempotency_key="request-1")
         self.assertEqual(self.coordinator.submit.call_args.kwargs["idempotency_key"],
