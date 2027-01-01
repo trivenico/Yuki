@@ -23,12 +23,12 @@ MAX_PACK_BYTES = 64 * 1024
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 ALLOWED_RISKS = {"low", "medium", "high"}
 REQUIRED_KEYS = {"schema_version", "name", "description", "instructions", "risk"}
-OPTIONAL_KEYS = {"source_format", "license", "author", "version", "compatibility", "platforms", "runtime_requirements", "upstream_metadata"}
+OPTIONAL_KEYS = {"source_format", "license", "author", "version", "compatibility", "platforms", "runtime_requirements", "upstream_metadata", "skill_version", "dependencies", "python_compatibility"}
 _ALLOWED_SKILL_MD_FIELDS = {
     "name", "description", "license", "compatibility", "metadata", "runtime_requirements",
     "allowed-tools", "version", "author", "platforms", "homepage",
     "user-invocable", "disable-model-invocation", "command-dispatch",
-    "command-tool", "command-arg-mode",
+    "command-tool", "command-arg-mode", "skill_version", "dependencies", "python_compatibility",
 }
 _MAX_FRONTMATTER_BYTES = 16 * 1024
 
@@ -248,6 +248,9 @@ def _read_agent_skill_markdown(source: Path | bytes) -> dict[str, Any]:
         value["platforms"] = metadata["platforms"]
     if "runtime_requirements" in metadata:
         value["runtime_requirements"] = metadata["runtime_requirements"]
+    for dependency_key in ("skill_version", "dependencies", "python_compatibility"):
+        if dependency_key in metadata:
+            value[dependency_key] = metadata[dependency_key]
     return validate_skill_pack(value)
 
 

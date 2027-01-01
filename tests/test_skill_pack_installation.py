@@ -35,6 +35,42 @@ class SkillPackTests(unittest.TestCase):
         value.update(overrides)
         return value
 
+
+    def test_skill_markdown_preserves_and_validates_dependency_metadata(self):
+        raw = (
+            b"---\\nname: root_helper\\ndescription: Root helper\\n"
+            b"skill_version: 1.2.0\\n"
+            b"dependencies:\\n  skills:\\n    - id: writer_helper\\n      version: \">=1.0,<2.0\"\\n"
+            b"  python:\\n    - name: PyYAML\\n      version: \">=6.0,<7.0\"\\n"
+            b"python_compatibility: \">=3.10,<3.14\"\\n"
+            b"---\\nUse only as bounded task guidance.\\n"
+        )
+        manifest = read_skill_pack_bytes(raw, ".md")
+        self.assertEqual(manifest["dependencies"]["python"][0]["name"], "pyyaml")
+        self.assertEqual(manifest["skill_version"], "1.2.0")
+        self.assertEqual(manifest["python_compatibility"], ">=3.10,<3.14")
+
+    def test_installed_skill_pack_dependency_plan_is_read_only(self):
+        from core.skill_packs import install_skill_pack
+        from core.skill_dependency_manager import plan_installed_skill_pack_dependencies
+        source_a = self.root / "root.json"
+        source_b = self.root / "writer.json"
+        source_a.write_text(json.dumps(self.manifest(
+            name="root_helper",
+            dependencies={"skills": [{"id": "writer_helper", "version": ">=1.0"}]},
+        )), encoding="utf-8")
+        source_b.write_text(json.dumps(self.manifest(name="writer_helper")), encoding="utf-8")
+        installed = self.root / "installed"
+        install_skill_pack(source_a, installed)
+        install_skill_pack(source_b, installed)
+        before = {p.name: p.read_bytes() for p in installed.glob("*.json")}
+        plan = plan_installed_skill_pack_dependencies("root_helper", directory=installed, python_packages={})
+        after = {p.name: p.read_bytes() for p in installed.glob("*.json")}
+        self.assertTrue(plan.ready)
+        self.assertEqual(plan.installation_order, ("writer_helper", "root_helper"))
+        self.assertEqual(before, after)
+        self.assertFalse(plan.as_dict()["package_installation_performed"])
+
     def test_registry_trust_snapshot_excludes_installed_skill_packs(self):
         from unittest.mock import patch
         from skills.registry import SkillRegistry
