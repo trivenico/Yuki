@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest.mock import Mock
 
@@ -58,6 +59,50 @@ class SkillRegistryLifecycleTests(unittest.TestCase):
         self.assertIsNone(registry.get("first"))
         registry.close()
         self.assertEqual(calls, ["second", "first", "second"])
+        self.assertTrue(registry.closed)
+
+    def test_registration_and_invocation_are_blocked_during_close(self):
+        entered_close = threading.Event()
+        allow_close = threading.Event()
+
+        class BlockingSkill:
+            name = "blocking"
+            description = "blocking"
+            risk = "low"
+
+            def execute(self, argument=""):
+                return "executed"
+
+            def close(self):
+                entered_close.set()
+                if not allow_close.wait(timeout=5):
+                    raise TimeoutError("test did not release close hook")
+
+        registry = SkillRegistry((BlockingSkill(),))
+        failures = []
+
+        def close_registry():
+            try:
+                registry.close()
+            except Exception as exc:
+                failures.append(exc)
+
+        closer = threading.Thread(target=close_registry)
+        closer.start()
+        try:
+            self.assertTrue(entered_close.wait(timeout=5))
+            self.assertIsNone(registry.get("blocking"))
+            self.assertEqual(registry.names(), ())
+            self.assertEqual(registry.describe(), [])
+            self.assertEqual(len(registry), 0)
+            with self.assertRaisesRegex(RuntimeError, "shutdown has started"):
+                registry.register(BlockingSkill())
+        finally:
+            allow_close.set()
+            closer.join(timeout=5)
+
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(failures, [])
         self.assertTrue(registry.closed)
 
     def test_closed_registry_rejects_new_skills(self):
