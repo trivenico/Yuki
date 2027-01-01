@@ -39,8 +39,10 @@ def data_root() -> Path:
     if configured:
         root = Path(configured).expanduser()
         if not root.is_absolute():
-            root = (REPOSITORY_ROOT / root).resolve()
-        return root.resolve()
+            root = REPOSITORY_ROOT / root
+        # Keep the lexical path: resolving here would erase symlink/reparse
+        # evidence before the private-storage boundary can reject it.
+        return Path(os.path.abspath(root))
     # Preserve repository-local behavior for developers; installed wheels use
     # user-owned writable storage rather than site-packages.
     if (REPOSITORY_ROOT / "config.yaml").is_file():
@@ -54,7 +56,7 @@ def desktop_data_root() -> Path:
     YUKI_HOME names the portable application root; desktop state lives in its
     .yuki child. Source-checkout and installed defaults follow data_root().
     """
-    return (data_root() / ".yuki").resolve()
+    return data_root() / ".yuki"
 
 
 def ensure_private_directory(path: str | Path) -> Path:
