@@ -453,6 +453,16 @@ class WorkflowRunStoreTests(unittest.TestCase):
             )
 
 
+    def test_excessive_json_nesting_is_rejected_by_bounded_json_serializer(self):
+        deeply_nested = value = {}
+        for _ in range(2_000):
+            child = {}
+            value["nested"] = child
+            value = child
+        with self.assertRaisesRegex(ValueError, "JSON-serializable"):
+            _bounded_json(deeply_nested, 1024, "payload")
+        self.assertEqual(self.store.list_runs(), [])
+
     def test_non_finite_numbers_are_rejected_by_bounded_json_serializer(self):
         for invalid in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(value=invalid):
