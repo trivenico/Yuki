@@ -507,3 +507,25 @@ and operational evidence are checked.
   tree at `e3abe339e4d63079777dbdfdb260b07a01873118`; recorded 162–200 and
   205–206 documentation, clarified Phase 62's complementary documents, and
   retained Phase 154 as unknown. No completion status was inferred.
+
+
+## Exact-main inventory recheck — 2027-01-01 (`d4e1aec795633d96272d9dc26675b382944254c2`)
+
+A fresh recursive Git tree query against the current canonical `main` returned `truncated=false`. The current snapshot contains **123 phase-named Markdown files** across **119 distinct serials**, from Phase 8 through Phase 206. This supersedes the prior inventory as the current-main snapshot; the earlier 124-file count remains historical for its cited commit.
+
+Duplicate serials in the current tree:
+- 62: docs/PHASE62_HUGGINGFACE_DISCOVERY.md, docs/PHASE62_HUGGINGFACE_MODEL_DISCOVERY.md
+- 160: docs/PHASE160_AUTHENTICATED_DEVICE_INFERENCE_API.md, docs/PHASE160_PROVIDER_STATUS.md
+- 161: docs/PHASE161_PROVIDER_SWITCHING.md, docs/PHASE161_SUPERVISED_LOCAL_INFERENCE_WORKER.md
+- 191: docs/PHASE191_PREPARED_OAUTH_PROVIDER_REGISTRY.md, docs/PHASE191_UPWORK_OFFICIAL_MCP_READINESS.md
+
+Serials with no matching phase-named document in the observed 1–206 range: 1–7, 9–45, 52, 61, 72, 94–99, 101–120, 122–123, 133–135, 137, 139–140, 144, 154, 201–204.
+
+This is a filename inventory only. It does not establish implementation, integration, test, CI, deployment or production acceptance. In particular:
+- Phase 154 remains undocumented and its intended scope remains unknown; no scope is inferred.
+- Duplicate serials 160, 161 and 191 represent distinct named subtracks requiring an explicit governance relationship; Phase 62 remains complementary policy/operational documentation.
+- The open Phase 162 shared provider control-plane issue (#495) is not completed merely because Phase 162–206 documents exist.
+- Current main's lightweight `main.py` dispatcher remains the canonical entry point; application composition belongs in domain/runtime modules.
+
+The current exact-main push CI query returned 17 workflows, all queued at inspection time. No exact-head passing result is claimed. The open-PR search returned only its first 100 results; it is not an exhaustive PR/branch history audit.
+
