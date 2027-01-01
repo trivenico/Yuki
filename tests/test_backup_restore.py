@@ -45,6 +45,23 @@ class SafeBackupRestoreTests(unittest.TestCase):
                 archive.writestr(member_name, content)
         return path
 
+    def test_encrypted_zip_is_reported_as_restore_error(self):
+        archive = self._zip("encrypted.zip", [("state.txt", "private")])
+        data = bytearray(archive.read_bytes())
+        local_header = data.find(b"PK\\x03\\x04")
+        central_header = data.find(b"PK\\x01\\x02")
+        self.assertGreaterEqual(local_header, 0)
+        self.assertGreaterEqual(central_header, 0)
+        local_flags = int.from_bytes(data[local_header + 6:local_header + 8], "little")
+        central_flags = int.from_bytes(data[central_header + 8:central_header + 10], "little")
+        data[local_header + 6:local_header + 8] = (local_flags | 1).to_bytes(2, "little")
+        data[central_header + 8:central_header + 10] = (central_flags | 1).to_bytes(2, "little")
+        archive.write_bytes(data)
+
+        with self.assertRaisesRegex(BackupRestoreError, "backup_restore_failed"):
+            restore_backup(archive, self.root / "restored")
+        self.assertEqual(list(self.root.glob(".yuki-restore-*")), [])
+
     def test_restores_tar_gz_into_new_directory(self):
         archive = self._tar("backup.tar.gz", [
             ("YukiData", "dir", ""),

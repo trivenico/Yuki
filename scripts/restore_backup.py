@@ -17,6 +17,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 
 MAX_ENTRIES = 100_000
 MAX_TOTAL_BYTES = 10 * 1024 * 1024 * 1024
@@ -192,7 +193,10 @@ def restore_backup(archive_path: str | Path, destination: str | Path) -> Path:
                     os.chmod(Path(directory) / name, 0o700)
         _publish_directory_no_replace(temp, target)
         return target
-    except (OSError, tarfile.TarError, zipfile.BadZipFile) as exc:
+    except (
+        OSError, tarfile.TarError, zipfile.BadZipFile,
+        RuntimeError, NotImplementedError, EOFError, zlib.error,
+    ) as exc:
         shutil.rmtree(temp, ignore_errors=True)
         raise BackupRestoreError("backup_restore_failed") from exc
     except BaseException:
