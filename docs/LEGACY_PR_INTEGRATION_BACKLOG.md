@@ -5295,3 +5295,9 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 
 - PR #1591's `core/production_release_gate.py` and `tests/test_production_release_gate.py` are byte-identical to main. The CLI release-gate command is also already exposed in the current `yuki_cli.py` / `main.py` launcher path, and main's release-gate documentation adds the AGI/ASI capability-target distinction. No duplicate release-gate code was ported.
 - The PR's separate workload credential verifier test references issuer, state, identity, and Ed25519 verifier modules present on its stacked integration base but absent from main. Its test-helper correction to preserve an explicitly empty token is valid, but copying only that test would be incomplete. Review the entire workload credential trust-root, issuer, replay/revocation state, task/lease binding, and worker integration as a coherent security feature before adoption. PR #1591 remains open/draft; its 1,374-commit stack is not safe for wholesale merge.
+
+
+## Dependency PR and worker-fleet audit error contract — 2027-01-01
+
+- PR #1614 changes only `requirements-image.txt` and `requirements-vision.txt`, but its head is 1 commit ahead and 127 commits behind current main. The 12 failed / 4 cancelled full-suite checks were run on this stale base. Current main has newer owner-memory lifecycle, local-owner identity serialization, and learning API code. Keep the PR open and request a rebase plus a fresh complete matrix; do not merge from stale CI evidence.
+- CI exposed a worker-fleet audit error-contract defect: the shared bounded-result validator raised a generic size-limit `ValueError` before the audit store emitted its stable domain error. Main now maps only that specific validator failure to `worker_fleet_audit_payload_too_large` and has an exact regression assertion in `tests/test_worker_fleet_audit.py` (commits `2df8a27718197fc322fc9c529ce65de6c4f9b790` and `ccd66d3ce9a55f12f6d34c0eb58a2247c54f51c0`).
