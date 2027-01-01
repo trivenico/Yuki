@@ -72,3 +72,12 @@ Before enabling a real listener in the desktop UI:
 
 The user has no desktop hardware available for microphone acceptance testing
 yet, so CI tests validate lifecycle contracts only—not real acoustic quality.
+
+
+## Desktop wake-word bridge
+
+`voice/desktop_wakeword.py` adds `DesktopWakeWordBridge`, an opt-in adapter for desktop UI event loops. Constructing or enabling the bridge does not open the microphone; `start()` requires a prior explicit `enable()` and delegates session startup to a background thread. Wake notifications are dispatched through the UI-provided event-loop callback and re-check the bridge generation at delivery time, so a queued wake is discarded after disable or close. Disable and close revoke wake delivery before asynchronous session shutdown. The bridge does not transcribe, call the assistant, or authorize tools.
+
+The bridge is a reusable lifecycle component, not a complete desktop feature. A desktop application must still provide a visible listening indicator, OS microphone permission handling, a global mute/stop control, logout/shutdown integration, and real-device acceptance tests before exposing it to users. It does not automatically start at login or enable itself on first run.
+
+Focused lifecycle tests cover explicit opt-in, microphone non-activation during construction/enable, background startup, wake dispatch, queued-event revocation, shutdown and UI-dispatch failure. These tests do not replace real microphone/device testing.
