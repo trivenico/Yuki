@@ -122,6 +122,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
             worker_id="research-worker",
             service_actor_id="worker",
             handlers={"research": lambda value: value},
+            owner_id_provider=lambda: "owner",
             activation_registry=self.registry,
             agent_health_store=self.health,
             process_adapter=self.adapter,
@@ -159,6 +160,7 @@ class SpecialistWorkerDeploymentTests(unittest.TestCase):
         return build_specialist_worker_deployment(
             runtime=self.runtime, worker_id=worker_id, service_actor_id="worker",
             handlers={"research": lambda value: value},
+            owner_id_provider=lambda: "owner",
             activation_registry=self.registry, agent_health_store=self.health,
             process_adapter=self.adapter,
         )
