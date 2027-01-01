@@ -63,9 +63,13 @@ class SpecialistWorkerTests(unittest.TestCase):
         return plan.subtasks[0].task_id
 
     def worker(self, handlers, **kwargs):
+        owner_id_provider = kwargs.pop("owner_id_provider", lambda: "alice")
         return SpecialistTaskWorker(
-            self.runtime, worker_id="worker-a", service_actor_id="worker-service", owner_id_provider=lambda: "alice",
-            handlers=handlers, owner_id_provider=kwargs.pop("owner_id_provider", lambda: "alice"), **kwargs,
+            self.runtime, worker_id="worker-a",
+            service_actor_id="worker-service",
+            handlers=handlers,
+            owner_id_provider=owner_id_provider,
+            **kwargs,
         )
 
     def test_worker_requires_an_authenticated_owner_identity_provider(self):
