@@ -73,6 +73,8 @@ class SafeBrowser:
             or parts.username is not None
             or parts.password is not None
             or port not in (None, 443)
+            or parts.fragment
+            or any(ord(char) < 0x21 or ord(char) == 0x7f for char in url)
         ):
             raise BrowserAutomationError("Only public HTTPS URLs on port 443 are accepted.")
         if not self.allowed_hosts or host not in self.allowed_hosts:
