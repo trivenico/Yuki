@@ -268,5 +268,32 @@ class AgentOrchestrationTests(unittest.TestCase):
             validate_agent_result(invalid)
 
 
+    def test_registry_from_config_enforces_explicit_agent_allowlist(self):
+        handler = lambda task, deps: {"ok": True}
+        registry = AgentRegistry.from_config(
+            (Agent("researcher", ("research",), handler),),
+            {"agent_allowlist": ["researcher"]},
+        )
+        self.assertEqual(registry.resolve("research").name, "researcher")
+        with self.assertRaisesRegex(ValueError, "allow-list"):
+            AgentRegistry.from_config(
+                (Agent("unlisted", ("research",), handler),),
+                {"agent_allowlist": ["researcher"]},
+            )
+        with self.assertRaisesRegex(ValueError, "agent_allowlist"):
+            AgentRegistry.from_config(
+                (Agent("researcher", ("research",), handler),),
+                {"agent_allowlist": "researcher"},
+            )
+        with self.assertRaises(ValueError):
+            AgentRegistry(allowed_agents=["duplicate", "duplicate"])
+
+    def test_registry_allowlist_is_enforced_for_later_registration(self):
+        registry = AgentRegistry(allowed_agents=["researcher"])
+        registry.register(Agent("researcher", ("research",), lambda task, deps: {"ok": True}))
+        with self.assertRaisesRegex(ValueError, "allow-list"):
+            registry.register(Agent("unlisted", ("coding",), lambda task, deps: {"ok": True}))
+
+
 if __name__ == "__main__":
     unittest.main()
