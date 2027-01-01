@@ -5358,7 +5358,7 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 
 ## Browser reader hardening — 2027-01-01
 
-- Hardened `automation/browser.py` on main (commit `18e3374d464228a41fc7e49e0d2e46b88ed76bc9`): validate constructor policy and bounded timeouts, enforce HTTPS/443 and exact allow-listed hosts, reject unresolved/private DNS answers, repeat validation for every intercepted request (including redirects and subresources), and close Playwright context/browser in a `finally` path.
-- Added `tests/test_browser.py` (commit `211615df244293cf21839e315f4b0f185b8d8dcd`) for allow-list/URL/DNS policy and resource cleanup.
+- Hardened `automation/browser.py` on main (commit `18e3374d464228a41fc7e49e0d2e46b88ed76bc9`): validate constructor policy and bounded timeouts, enforce HTTPS/443 and exact allow-listed hosts, reject unresolved/private DNS answers, repeat validation for every intercepted request (including redirects and subresources), disable page JavaScript and downloads, block service workers, and close Playwright context/browser before stopping the driver.
+- Added `tests/test_browser.py` (commit `211615df244293cf21839e315f4b0f185b8d8dcd`, extended through `3277a7a229b504a325f087ed8a9fb60acd7dd8c9`) for allow-list/URL/DNS policy and resource cleanup.
 - This remains a read-only browser reader, not arbitrary browser interaction. DNS validation cannot pin Chromium's actual socket destination; production deployments still require network-layer egress enforcement against rebinding and private destinations.
 - GitHub Actions results have not yet been observed for the exact latest head; no test pass is claimed.
