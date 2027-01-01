@@ -93,10 +93,17 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
     declarations, unknown = [], bool(value.get("scripts")) or bool(value.get("workspaces")) or "engines" in value
     for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
         packages = value.get(section, {})
-        if not isinstance(packages, dict) or len(packages) > 256:
+        if not isinstance(packages, dict):
             unknown = True
             continue
-        for name, spec in packages.items():
+        if len(packages) > 256:
+            # Preserve a bounded, useful inventory while making the overall
+            # assessment unknown: never discard every declaration merely
+            # because the source exceeds the per-section reporting cap.
+            unknown = True
+        for index, (name, spec) in enumerate(packages.items()):
+            if index >= 256:
+                break
             if not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(spec, str) or not spec or len(spec) > 160:
                 unknown = True
                 continue
