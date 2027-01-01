@@ -19,6 +19,22 @@ class PortablePathTests(unittest.TestCase):
                 self.assertEqual(desktop_data_root(), (Path(directory) / ".yuki").resolve())
                 self.assertEqual(workspace_path("./yuki_workspace"), (Path(directory) / "yuki_workspace").resolve())
 
+    def test_configured_data_root_preserves_symlink_for_storage_guard(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks are unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            target = base / "target"
+            target.mkdir()
+            link = base / "linked-home"
+            try:
+                link.symlink_to(target, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlink creation is not permitted")
+            with patch.dict(os.environ, {"YUKI_HOME": str(link)}, clear=True):
+                self.assertEqual(data_root(), Path(os.path.abspath(link)))
+                self.assertEqual(desktop_data_root(), Path(os.path.abspath(link)) / ".yuki")
+
     def test_absolute_workspace_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             absolute = Path(directory).resolve()
