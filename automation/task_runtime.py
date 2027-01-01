@@ -244,13 +244,13 @@ class TaskRuntime:
         run = self.store.create(
             idempotency_key=idempotency_key, workflow_name=name,
             definition=steps, owner_id=actor,
+            initial_event={
+                "kind": "task.created",
+                "actor_id": actor,
+                "payload": {"name": name, "step_count": len(steps)},
+            },
         )
-        existing = self.store.list_task_events(run.run_id, limit=1)
-        if not existing:
-            self.store.append_task_event(run.run_id, kind="task.created", actor_id=actor,
-                                         payload={"name": run.workflow_name, "step_count": len(run.definition)},
-                                         expected_version=run.version)
-        return self._record(self.store.get(run.run_id, owner_id=actor))
+        return self._record(run)
 
     def list_tasks(
         self, *, actor_id: str, state: str | None = None, limit: int = 50,
@@ -675,18 +675,20 @@ class TaskRuntime:
             workflow_name=original.workflow_name,
             definition=original.definition,
             owner_id=actor,
+            initial_event={
+                "kind": "task.created",
+                "actor_id": actor,
+                "payload": {
+                    "name": original.workflow_name,
+                    "step_count": len(original.definition),
+                    "retry_of": original.run_id,
+                    "source_state": original.state,
+                    "source_version": original.version,
+                    "approval_required": self.store._requires_approval(original.definition),
+                },
+            },
         )
-        existing_events = self.store.list_task_events(retried.run_id, limit=1)
-        if not existing_events:
-            self.store.append_task_event(
-                retried.run_id, kind="task.created", actor_id=actor,
-                payload={"name": retried.workflow_name, "step_count": len(retried.definition),
-                         "retry_of": original.run_id, "source_state": original.state,
-                         "source_version": original.version,
-                         "approval_required": self.store._requires_approval(original.definition)},
-                expected_version=retried.version,
-            )
-        return self._record(self.store.get(retried.run_id, owner_id=actor))
+        return self._record(retried)
 
     def recover_expired(
         self, *, actor_id: str, limit: int = 50,
