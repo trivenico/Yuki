@@ -5237,3 +5237,14 @@ The following historical proposals were rechecked against current main after the
 Issue #576 remains blocked on a trusted pre-claim reservation saga with encrypted intent/outcome persistence, stable provider idempotency, exact reservation-generation binding, and cross-store crash/race recovery. Do not weaken the existing worker claim fence or remove the production 503 admission guard.
 
 No PRs were created, merged, or closed. This is a current-main reconciliation note, not a claim that the underlying product blockers are resolved.
+
+
+## Mainline reconciliation update — 2027-01-01
+
+- PR #1592 was selectively superseded, not merged. Main already has exact constructor-time built-in instance snapshots, risk-aware one-shot invocation approval, registry replacement fencing, and required durable execution_started audit acknowledgement. The missing skill-governance guide was ported in f58ae5a; focused trusted-built-in invocation tests were added in 234dd26. PR #1592 is closed as superseded.
+- PR #1593 was closed as superseded, not merged. Its intelligence status/catalog, nine-dimension benchmark contract, CLI commands, and AGI/ASI roadmap are present on main; earlier selective CLI and workflow-store tests were ported in 1935b29 and 6acbbfd. Main continues to report unassessed capabilities without claiming AGI/ASI.
+- Issue #368 received a conservative runtime-marker inventory update: .python-version, .nvmrc, .tool-versions, Dockerfile variants, Compose files, runtime.txt, and related files are now recognized as unresolved compatibility inputs. The inspector reports unknown without fetching or executing these files; tests verify the fail-closed result. Commits: a542950 and 2755152.
+- PR #1595 remains open/draft for any genuinely missing learning regression/docs delta; its core consented preference-learning implementation is already represented more completely on main. No wholesale merge.
+- PR #1614 remains unmerged: its full-suite Python 3.10/3.11/3.12 matrix and Windows shards show failures/cancellations despite several focused checks passing. Rebase and repair the exact branch, then rerun the complete matrix before reconsidering.
+- Exact-head Actions for 2755152cb6d29d8d7ce8018449e7bf0815a82fbe reported 53 checks, all queued at inspection. No local test execution or passing CI is claimed.
+- No new PRs were created. No divergent feature branch was merged. main.py remains the small lazy dispatcher; feature logic stays in modular services.
