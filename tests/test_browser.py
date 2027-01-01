@@ -133,6 +133,9 @@ class SafeBrowserTests(unittest.TestCase):
 
         self.assertEqual(result["status"], 200)
         self.assertEqual(result["interaction"], "read-only")
+        self.assertFalse(context_options["java_script_enabled"])
+        self.assertFalse(context_options["accept_downloads"])
+        self.assertEqual(context_options["service_workers"], "block")
         page.allowed_route.continued.assert_called_once()
         page.blocked_route.aborted.assert_called_once()
         context_close.assert_called_once()

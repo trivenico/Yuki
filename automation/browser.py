@@ -104,7 +104,9 @@ class SafeBrowser:
                 try:
                     browser = playwright.chromium.launch(headless=self.headless)
                     context = browser.new_context(
-                        accept_downloads=False, service_workers="block"
+                        accept_downloads=False,
+                        service_workers="block",
+                        java_script_enabled=False,
                     )
                     page = context.new_page()
                     page.set_default_navigation_timeout(self.timeout_ms)
