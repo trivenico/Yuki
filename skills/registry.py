@@ -99,7 +99,9 @@ class SkillRegistry:
 
     @property
     def trusted_builtin_instances(self):
-        """Exact constructor-time first-party objects; late registrations are excluded."""
+        """Exact constructor-time first-party objects while the registry is live."""
+        if self._closing_started or self._closed:
+            return {}
         return dict(self._trusted_builtin_instances)
 
     @property

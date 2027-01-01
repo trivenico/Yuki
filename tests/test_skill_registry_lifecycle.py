@@ -37,19 +37,27 @@ class SkillRegistryLifecycleTests(unittest.TestCase):
     def test_close_attempts_remaining_resources_after_failure(self):
         calls = []
         class ResourceSkill:
-            def __init__(self, name, fail=False):
-                self.name, self.description, self.risk, self.fail = name, name, "low", fail
+            def __init__(self, name, failures=0):
+                self.name, self.description, self.risk = name, name, "low"
+                self.failures = failures
             def execute(self, argument=""):
                 return None
             def close(self):
                 calls.append(self.name)
-                if self.fail:
-                    raise OSError("close failed")
+                if self.failures:
+                    self.failures -= 1
+                    raise OSError("transient close failure")
 
-        registry = SkillRegistry((ResourceSkill("first"), ResourceSkill("second", True)))
+        first = ResourceSkill("first")
+        flaky = ResourceSkill("second", failures=1)
+        registry = SkillRegistry((first, flaky))
         with self.assertRaisesRegex(RuntimeError, "failed to close"):
             registry.close()
         self.assertEqual(calls, ["second", "first"])
+        self.assertFalse(registry.closed)
+        self.assertIsNone(registry.get("first"))
+        registry.close()
+        self.assertEqual(calls, ["second", "first", "second"])
         self.assertTrue(registry.closed)
 
     def test_closed_registry_rejects_new_skills(self):
