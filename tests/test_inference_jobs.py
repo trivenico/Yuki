@@ -97,7 +97,6 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
     def test_provider_outcome_rejects_unencodable_reservation_secret(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=_ReservationJournalTestCipher(),
-            reservation_service=self.reservations,
         )
         claimed = jobs.claim_next(self.device.token)
         self.assertIsNotNone(claimed)
@@ -114,7 +113,7 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
                 lease_token=claimed.lease_token,
                 reservation_id="00000000000000000000000000000041",
                 fencing_token=41,
-                reservation_secret="\\ud800",
+                reservation_secret="\ud800",
             )
         pending = jobs.get_reservation_operation(self.owner_id, operation.operation_id)
         self.assertEqual(pending.state, "pending")
