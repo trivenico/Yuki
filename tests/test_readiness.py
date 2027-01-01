@@ -18,6 +18,10 @@ class RuntimeReadinessTests(unittest.TestCase):
         self.assertEqual(data["capabilities"]["ollama_model_config"]["status"], "configured")
         self.assertEqual(data["capabilities"]["pytorch"]["status"], "unavailable")
         self.assertEqual(data["capabilities"]["onnxruntime"]["status"], "unavailable")
+        self.assertIn(
+            data["resource_profile"]["name"],
+            {"micro", "lite", "standard", "workstation", "unknown"},
+        )
 
     def test_report_never_claims_model_or_accelerator_is_verified(self):
         report = build_readiness_report(
@@ -138,19 +142,19 @@ class RuntimeReadinessTests(unittest.TestCase):
         self.assertEqual(report.capabilities["ollama_model_config"].status, "unconfigured")
 
     def test_optional_ai_and_native_toolchains_are_detected_without_execution(self):
-        from core.readiness import build_readiness_report
-
         modules = {"jax", "triton"}
         executables = {"nvcc", "nvidia-smi", "rustc", "cargo", "clang++", "mojo", "max"}
         report = build_readiness_report(
             environ={},
             executable_finder=lambda name: f"/tools/{name}" if name in executables else None,
             module_finder=lambda name: object() if name in modules else None,
-        )
-        capabilities = report.to_dict()["capabilities"]
-        for name in ("jax", "triton", "cuda_toolkit", "cuda_driver_tools",
-                     "rust_compiler", "rust_package_manager", "cpp_compiler",
-                     "mojo_compiler", "max_runtime"):
+        ).to_dict()
+        capabilities = report["capabilities"]
+        for name in (
+            "jax", "triton", "cuda_toolkit", "cuda_driver_tools",
+            "rust_compiler", "rust_package_manager", "cpp_compiler",
+            "mojo_compiler", "max_runtime",
+        ):
             self.assertEqual(capabilities[name]["status"], "detected", name)
             self.assertIn("not verified", capabilities[name]["detail"])
 
@@ -160,9 +164,11 @@ class RuntimeReadinessTests(unittest.TestCase):
             executable_finder=lambda name: None,
             module_finder=lambda name: None,
         ).to_dict()["capabilities"]
-        for name in ("jax", "triton", "cuda_toolkit", "cuda_driver_tools",
-                     "rust_compiler", "rust_package_manager", "cpp_compiler",
-                     "mojo_compiler", "max_runtime"):
+        for name in (
+            "jax", "triton", "cuda_toolkit", "cuda_driver_tools",
+            "rust_compiler", "rust_package_manager", "cpp_compiler",
+            "mojo_compiler", "max_runtime",
+        ):
             self.assertEqual(report[name]["status"], "unavailable", name)
             self.assertNotEqual(report[name]["status"], "verified", name)
 

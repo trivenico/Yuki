@@ -7,16 +7,18 @@ works; the report intentionally distinguishes availability from verification.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import platform
 import shutil
 import sys
-import json
+from dataclasses import asdict, dataclass
+from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from dataclasses import asdict, dataclass
-from typing import Callable
+
+from core.resource_profile import build_resource_profile
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ class ReadinessReport:
     operating_system: str
     architecture: str
     capabilities: dict[str, Capability]
+    resource_profile: dict[str, object] | None = None
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -68,14 +71,11 @@ def _probe_ollama(base_url: str, timeout: float = 1.0, opener: Callable | None =
         return Capability("unavailable", "Ollama endpoint must be a bounded URL string.")
     try:
         parsed = urlsplit(base_url)
-        # Force validation of malformed ports before constructing a request.
         _ = parsed.port
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             return Capability("unavailable", "Ollama endpoint must be an HTTP(S) URL with a hostname.")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             return Capability("unavailable", "Ollama endpoint must not contain credentials, query, or fragment.")
-        # This diagnostic is explicitly for a local model server. Do not let an
-        # environment variable turn a readiness check into a remote network probe.
         if parsed.hostname.lower() not in {"localhost", "127.0.0.1", "::1"}:
             return Capability("unavailable", "Only loopback Ollama endpoints are allowed for local readiness checks.")
         endpoint = base_url.rstrip("/") + "/api/tags"
@@ -93,9 +93,7 @@ def _probe_ollama(base_url: str, timeout: float = 1.0, opener: Callable | None =
             return Capability("unavailable", "Ollama endpoint returned an invalid model-list response.")
         return Capability("verified", "Ollama tags endpoint responded successfully; inference was not tested.")
     except (HTTPError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
-        # Do not expose endpoint paths, response bodies, or credentials in diagnostics.
         return Capability("unavailable", f"Ollama endpoint probe failed ({type(exc).__name__}).")
-
 
 
 def _module_capability(module_name: str, label: str, finder: Callable) -> Capability:
@@ -176,4 +174,5 @@ def build_readiness_report(
         operating_system=platform.system(),
         architecture=platform.machine(),
         capabilities=capabilities,
+        resource_profile=build_resource_profile().to_dict(),
     )
