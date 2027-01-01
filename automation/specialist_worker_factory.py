@@ -29,6 +29,7 @@ def build_registered_specialist_worker(
     service_actor_id: str,
     provider_manager,
     agent_roles: Mapping[str, str],
+    owner_id_provider: Callable[[], str | None],
     provider_preferences: Mapping[str, tuple[str, ...]] | None = None,
     allow_cloud: bool = False,
     handler_overrides: Mapping[str, Callable[[str], str]] | None = None,
@@ -81,5 +82,6 @@ def build_registered_specialist_worker(
         worker_id=worker_id,
         service_actor_id=service_actor_id,
         handlers=handlers,
+        owner_id_provider=owner_id_provider,
         shutdown_event=shutdown_event,
     )
