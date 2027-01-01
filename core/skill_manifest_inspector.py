@@ -103,7 +103,7 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
             declarations.append({"ecosystem": "npm", "name": name, "specifier": spec})
     if len(declarations) > 256:
         unknown = True
-    return {"status": "unknown" if unknown or declarations else "partial", "declarations": declarations[:256], "detail": "npm semver, scripts, workspaces, engines and transitive dependencies are unresolved"}
+    return {"status": "unknown" if unknown else "partial", "declarations": declarations[:256], "detail": "npm semver, scripts, workspaces, engines and transitive dependencies are unresolved"}
 
 
 
