@@ -324,20 +324,29 @@ class LocalWorkerTests(unittest.TestCase):
    heartbeat_interval=0.05,provider_executor=InlineProviderExecutor(),
   )
   self.submit()
+  pool=ThreadPoolExecutor(max_workers=1)
+  first=pool.submit(worker.run_once)
+  renewal_observed=False
   try:
-   with ThreadPoolExecutor(max_workers=1) as pool:
-    first=pool.submit(worker.run_once)
-    self.assertTrue(renewal_entered.wait(1))
-    self.assertEqual(first.result(timeout=2).status,"lease_lost")
+   # Windows hosted runners can be slow to schedule the worker and its
+   # heartbeat thread; use a bounded but less timing-sensitive startup wait.
+   renewal_observed=renewal_entered.wait(5)
+   if renewal_observed:
+    self.assertEqual(first.result(timeout=4).status,"lease_lost")
 
-   self.submit()
-   second=worker.run_once()
-   self.assertEqual(second.status,"lease_lost")
-   active=[thread for thread in threading.enumerate()
-           if thread.name=="yuki-inference-lease-heartbeat" and thread.is_alive()]
-   self.assertEqual(len(active),1)
+    self.submit()
+    second=worker.run_once()
+    self.assertEqual(second.status,"lease_lost")
+    active=[thread for thread in threading.enumerate()
+            if thread.name=="yuki-inference-lease-heartbeat" and thread.is_alive()]
+    self.assertEqual(len(active),1)
   finally:
+   # Release the simulated storage stall before executor shutdown waits for
+   # the worker. Otherwise a failed timing assertion can leave SQLite open
+   # while TemporaryDirectory cleanup runs on Windows.
    release_renewal.set()
+   pool.shutdown(wait=True)
+  self.assertTrue(renewal_observed, "worker heartbeat did not reach the blocked renewal")
   deadline=time.monotonic()+2
   while time.monotonic()<deadline:
    active=[thread for thread in threading.enumerate()
