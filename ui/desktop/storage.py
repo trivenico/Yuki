@@ -30,6 +30,35 @@ def _is_separate_volume(path: Path) -> bool:
     return False
 
 
+def _reject_reparse_path_components(path: Path) -> None:
+    """Reject existing symlink/reparse components before creating private state.
+
+    This is a preflight guard, not a substitute for handle-relative Windows
+    ACL enforcement or race-free directory-handle traversal.
+    """
+    absolute = Path(os.path.abspath(path))
+    current = absolute
+    while True:
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise DesktopStorageError(
+                "Cannot verify a desktop storage path component."
+            ) from exc
+        else:
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+            attributes = getattr(info, "st_file_attributes", 0)
+            if stat.S_ISLNK(info.st_mode) or (os.name == "nt" and attributes & reparse_flag):
+                raise DesktopStorageError(
+                    "Desktop storage path contains a symbolic link or reparse point."
+                )
+        if current.parent == current:
+            break
+        current = current.parent
+
+
 def prepare_private_desktop_root(
     root: Path, *, require_existing_parent: bool = False,
     require_separate_volume: bool = False,
@@ -40,7 +69,8 @@ def prepare_private_desktop_root(
     relies on the current user's application-data ACL and never receives a
     misleading chmod-based security claim.
     """
-    path = Path(root).expanduser()
+    path = Path(os.path.abspath(Path(root).expanduser()))
+    _reject_reparse_path_components(path)
     if require_existing_parent and not path.parent.is_dir():
         raise DesktopStorageError(
             "Configured YUKI_HOME is unavailable; refusing to create data on another filesystem."
@@ -49,8 +79,6 @@ def prepare_private_desktop_root(
         raise DesktopStorageError(
             "Configured YUKI_HOME is not on a separately mounted volume; refusing portable startup."
         )
-    if path.is_symlink():
-        raise DesktopStorageError("Desktop data root must not be a symbolic link.")
     try:
         path.mkdir(parents=True, exist_ok=True)
         if not path.is_dir():
@@ -91,7 +119,7 @@ def prepare_private_desktop_root(
         raise DesktopStorageError(
             "Yuki data storage is not writable; check the drive and filesystem permissions."
         ) from exc
-    return path.resolve()
+    return path
 
 
 __all__ = ["DesktopStorageError", "prepare_private_desktop_root"]
