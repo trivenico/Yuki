@@ -909,6 +909,51 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(code, 4)
         build_runtime.assert_not_called()
 
+    def test_brain_evolve_creates_approval_bound_proposal_without_dispatch(self):
+        from types import SimpleNamespace
+        planned = SimpleNamespace(
+            plan=SimpleNamespace(plan_id="evolution-plan-1"),
+            objective_digest="digest-1",
+            approval_required=True,
+            dispatch_started=False,
+        )
+        runtime = SimpleNamespace(
+            workers=SimpleNamespace(coordinator=object(), operator_actor_id="alice"),
+            close=Mock(),
+        )
+        output = []
+        with patch(
+            "core.local_brain_application_runtime.build_local_brain_application_runtime",
+            return_value=runtime,
+        ), patch("automation.evolution_planner.EvolutionPlanner") as planner_type:
+            planner_type.return_value.plan.return_value = planned
+            code = run_cli(
+                ["brain", "evolve", "Improve test reliability", "--request-id", "reliability-1"],
+                config_loader=lambda: {"workspace": "."},
+                output_fn=output.append,
+            )
+        self.assertEqual(code, 0)
+        report = json.loads(output[0])
+        self.assertEqual(report["plan_id"], "evolution-plan-1")
+        self.assertTrue(report["approval_required"])
+        self.assertFalse(report["dispatch_started"])
+        self.assertFalse(report["execution_started"])
+        planner_type.return_value.plan.assert_called_once()
+        proposal = planner_type.return_value.plan.call_args.kwargs["proposal"]
+        self.assertEqual(proposal.objective, "Improve test reliability")
+        self.assertEqual(proposal.request_id, "reliability-1")
+        self.assertTrue(proposal.subtasks[0].requires_approval)
+        runtime.close.assert_called_once_with()
+
+    def test_brain_evolve_parser_accepts_optional_request_id(self):
+        parsed = build_parser().parse_args([
+            "brain", "evolve", "Improve test reliability", "--request-id", "reliability-1",
+        ])
+        self.assertEqual(parsed.brain_command, "evolve")
+        self.assertEqual(parsed.request_id, "reliability-1")
+        without_key = build_parser().parse_args(["brain", "evolve", "Improve test reliability"])
+        self.assertIsNone(without_key.request_id)
+
     def test_brain_parser_exposes_plan_status_and_task_list(self):
         parser = build_parser()
         self.assertEqual(parser.parse_args(["brain", "plan", "do research"]).brain_command, "plan")
