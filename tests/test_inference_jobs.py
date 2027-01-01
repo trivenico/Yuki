@@ -94,6 +94,32 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
         )
         return reservation, bound
 
+    def test_provider_outcome_rejects_unencodable_reservation_secret(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=_ReservationJournalTestCipher(),
+            reservation_service=self.reservations,
+        )
+        claimed = jobs.claim_next(self.device.token)
+        self.assertIsNotNone(claimed)
+        operation = jobs.begin_reservation_operation(
+            self.owner_id, claimed.job_id,
+            device_id=self.device.device.device_id,
+            idempotency_key="malformed-provider-outcome-secret",
+            operation_kind="reserve",
+            lease_token=claimed.lease_token,
+        )
+        with self.assertRaisesRegex(ValueError, "invalid_reservation_secret"):
+            jobs.record_reservation_operation_outcome(
+                self.owner_id, operation.operation_id,
+                lease_token=claimed.lease_token,
+                reservation_id="00000000000000000000000000000041",
+                fencing_token=41,
+                reservation_secret="\\ud800",
+            )
+        pending = jobs.get_reservation_operation(self.owner_id, operation.operation_id)
+        self.assertEqual(pending.state, "pending")
+        self.assertIsNone(pending.reservation_id)
+
     def test_unbound_job_is_never_claimed(self):
         self.assertIsNone(self.jobs.claim_next(self.device.token))
         self.assertEqual(self.jobs.get_job(self.owner_id, self.job.job_id).status, "queued")
