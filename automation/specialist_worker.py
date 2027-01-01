@@ -375,6 +375,7 @@ class SpecialistTaskWorker:
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
         activation_registry: AgentActivationRegistry | None = None,
+        owner_id_provider: Callable[[], str | None] | None = None,
         lease_seconds: int = 60,
         lease_renew_interval: float = 20.0,
         heartbeat_join_timeout: float = 5.0,
@@ -392,6 +393,8 @@ class SpecialistTaskWorker:
             raise ValueError("at least one explicit specialist handler is required.")
         if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry")
+        if owner_id_provider is not None and not callable(owner_id_provider):
+            raise TypeError("owner_id_provider must be callable.")
         validated = {}
         for agent_id, handler in handlers.items():
             if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
@@ -416,6 +419,7 @@ class SpecialistTaskWorker:
             raise ValueError("heartbeat_join_timeout must be between 0.05 and 30 seconds.")
         self.handlers = validated
         self.activation_registry = activation_registry
+        self.owner_id_provider = owner_id_provider
         # Handlers may own provider sessions, pinned workspace descriptors, or
         # other resources. Deduplicate bound close methods by their true owner
         # and function so shared provider adapters are closed exactly once.
@@ -494,6 +498,7 @@ class SpecialistTaskWorker:
                 self.runtime, worker_id=worker_id,
                 service_actor_id=self.service_actor_id, handlers=self.handlers,
                 activation_registry=self.activation_registry,
+                owner_id_provider=self.owner_id_provider,
                 lease_seconds=self.lease_seconds,
                 lease_renew_interval=self.lease_renew_interval,
                 heartbeat_join_timeout=self.heartbeat_join_timeout,
@@ -528,9 +533,18 @@ class SpecialistTaskWorker:
         """Run a task while holding a shared active-execution slot."""
         if self.shutdown_event.is_set():
             return None
+        owner_id = None
+        if self.owner_id_provider is not None:
+            owner_id = self.owner_id_provider()
+            if owner_id is None:
+                return None
+            if (not isinstance(owner_id, str) or not owner_id.strip()
+                    or len(owner_id) > 256
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
+                raise ValueError("worker owner identity is invalid.")
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, lease_seconds=self.lease_seconds,
-            require_owner=True,
+            require_owner=True, owner_id=owner_id,
             approval_session_is_live=self.runtime.is_approval_session_hash_live,
         )
         if claimed is None:
