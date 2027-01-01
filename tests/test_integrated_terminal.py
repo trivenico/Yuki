@@ -3,6 +3,57 @@ import unittest
 from integrated_terminal import _close_owned_provider
 
 
+
+class TerminalSkillCommandTests(unittest.TestCase):
+    def test_skill_parser_handles_missing_name_and_optional_argument(self):
+        from integrated_terminal import parse_skill_command
+
+        self.assertEqual(parse_skill_command("/skill"), (None, ""))
+        self.assertEqual(parse_skill_command("/skill   "), (None, ""))
+        self.assertEqual(parse_skill_command("/skill notes.write"), ("notes.write", ""))
+        self.assertEqual(
+            parse_skill_command("/skill notes.write hello world"),
+            ("notes.write", "hello world"),
+        )
+
+    def test_missing_skill_name_does_not_call_agent(self):
+        from unittest.mock import Mock
+        from integrated_terminal import run_skill_command
+
+        agent = Mock()
+        output = []
+        self.assertFalse(run_skill_command(agent, "/skill", output.append))
+        self.assertIn("Provide a skill name", output[0])
+        agent.run_skill.assert_not_called()
+
+    def test_skill_failure_is_sanitized_and_local_to_command(self):
+        from unittest.mock import Mock
+        from integrated_terminal import run_skill_command
+
+        agent = Mock()
+        agent.run_skill.side_effect = RuntimeError("private skill details")
+        output = []
+        self.assertFalse(run_skill_command(agent, "/skill notes.write", output.append))
+        self.assertEqual(output, ["Yuki > Skill command failed safely (RuntimeError)."])
+        self.assertNotIn("private skill details", output[0])
+
+    def test_skill_success_emits_message_and_result(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from integrated_terminal import run_skill_command
+
+        agent = Mock()
+        agent.run_skill.return_value = SimpleNamespace(
+            ok=True, message="Completed", data={"saved": True},
+        )
+        output = []
+        self.assertTrue(
+            run_skill_command(agent, "/skill notes.write hello", output.append)
+        )
+        agent.run_skill.assert_called_once_with("notes.write", "hello")
+        self.assertEqual(output, ["Yuki > Completed", {"saved": True}])
+
+
 class TerminalProviderLifecycleTests(unittest.TestCase):
     def test_plain_text_is_forwarded_to_ai_without_tool_dispatch(self):
         from integrated_terminal import _respond_to_plain_text
