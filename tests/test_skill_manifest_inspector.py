@@ -31,6 +31,28 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
 
+    def test_requirements_overflow_preserves_bounded_known_declarations(self):
+        raw = ("known-package>=2.0\n" + "".join(
+            f"package-{index}>=1.0\n" for index in range(256)
+        )).encode("utf-8")
+        item, sha = entry("skills/demo/requirements.txt", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(len(result["declarations"]), 256)
+        self.assertEqual(result["declarations"][0]["name"], "known-package")
+        self.assertEqual(calls, [sha])
+        self.assertFalse(result["execution_performed"])
+
+    def test_requirements_line_limit_preserves_bounded_prefix(self):
+        raw = ("known-package>=2.0\n" + "# comment\n" * 2000).encode("utf-8")
+        item, sha = entry("skills/demo/requirements.txt", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual([item["name"] for item in result["declarations"]], ["known-package"])
+        self.assertEqual(calls, [sha])
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
     def test_includes_urls_and_environment_markers_are_not_followed(self):
         raw = b"-r other.txt\nrequests @ https://example.invalid/pkg\nfoo>=1.0; python_version<'3.12'\n"
         item, sha = entry("skills/demo/requirements.txt", raw)

@@ -42,9 +42,11 @@ def _parse_requirements(raw: bytes) -> dict[str, Any]:
         lines = raw.decode("utf-8").splitlines()
     except UnicodeError:
         return {"status": "unknown", "declarations": [], "detail": "requirements file is not UTF-8"}
-    if len(lines) > 2000:
-        return {"status": "unknown", "declarations": [], "detail": "too many requirement lines"}
-    declarations, unknown = [], False
+    unknown = len(lines) > 2000
+    # Retain useful findings from the bounded prefix instead of discarding the
+    # entire inventory when an untrusted manifest exceeds either cap.
+    lines = lines[:2000]
+    declarations = []
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#"):
@@ -57,10 +59,11 @@ def _parse_requirements(raw: bytes) -> dict[str, Any]:
         if not _NAME.fullmatch(name) or (spec and not _SPEC.fullmatch(spec)):
             unknown = True
             continue
+        if len(declarations) >= 256:
+            unknown = True
+            break
         declarations.append({"ecosystem": "python", "name": name, "specifier": spec})
-        if len(declarations) > 256:
-            return {"status": "unknown", "declarations": [], "detail": "too many package declarations"}
-    return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "simple numeric Python constraints only; includes, markers, transitive and native requirements are unresolved"}
+    return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations, "detail": "simple numeric Python constraints only; includes, markers, transitive and native requirements are unresolved"}
 
 
 def _simple_pep508_requirement(raw: str) -> tuple[str, str] | None:
