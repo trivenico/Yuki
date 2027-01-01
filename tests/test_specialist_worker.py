@@ -217,6 +217,32 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.get(legacy.run_id).state, "queued")
         self.assertIsNone(self.store.get(legacy.run_id).owner_id)
 
+    def test_owner_scoped_worker_does_not_claim_another_users_task(self):
+        alice_task = self.store.create(
+            idempotency_key="owner-scope-alice", workflow_name="agent-code-review",
+            definition=[{
+                "name": "review", "action": "emit", "argument": "alice task",
+                "requires_approval": False,
+            }], owner_id="alice",
+        )
+        bob_task = self.store.create(
+            idempotency_key="owner-scope-bob", workflow_name="agent-code-review",
+            definition=[{
+                "name": "review", "action": "emit", "argument": "bob task",
+                "requires_approval": False,
+            }], owner_id="bob",
+        )
+        worker = self.worker(
+            {"code-review": lambda request: "processed: " + request},
+            owner_id_provider=lambda: "alice",
+        )
+
+        result = worker.run_once()
+
+        self.assertEqual(result.task_id, alice_task.run_id)
+        self.assertEqual(self.store.get(alice_task.run_id).state, "succeeded")
+        self.assertEqual(self.store.get(bob_task.run_id).state, "queued")
+
     def test_unapproved_task_is_not_claimed(self):
         task_id = self.create_task(approval=True)
         self.assertIsNone(self.worker({"code-review": lambda _: "should not run"}).run_once())
