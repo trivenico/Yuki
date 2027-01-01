@@ -184,8 +184,14 @@ def load_config(path=None):
     spoken_reply_policy = str(raw.get("spoken_reply_policy", "every_reply_when_voice_mode_active")).strip().lower()
     if spoken_reply_policy != "every_reply_when_voice_mode_active": raise RuntimeError("spoken_reply_policy is unsupported.")
     provider = os.environ.get("YUKI_PROVIDER", str(raw.get("provider", "openai"))).strip().lower()
-    if provider not in {"openai", "ollama", "gemini", "hybrid", "offline"}:
-        raise RuntimeError("provider must be one of: openai, ollama, gemini, hybrid, offline.")
+    if provider not in {"openai", "ollama", "gemini", "hybrid", "offline", "llama_cpp"}:
+        raise RuntimeError("provider must be one of: openai, ollama, gemini, hybrid, offline, llama_cpp.")
+    llama_cpp_model = os.environ.get("YUKI_LLAMA_CPP_MODEL", str(raw.get("llama_cpp_model", ""))).strip()
+    llama_cpp_base_url = os.environ.get("YUKI_LLAMA_CPP_BASE_URL", str(raw.get("llama_cpp_base_url", "http://127.0.0.1:8080/v1"))).strip()
+    if len(llama_cpp_model) > 120 or len(llama_cpp_base_url) > 2048:
+        raise RuntimeError("llama.cpp model and endpoint settings exceed their size limits.")
+    if provider == "llama_cpp" and not llama_cpp_model:
+        raise RuntimeError("llama_cpp_model must be configured when provider is llama_cpp.")
     openai_model = os.environ.get("YUKI_OPENAI_MODEL", str(raw.get("openai_model", "gpt-4.1-mini"))).strip()
     if not openai_model or len(openai_model) > 120:
         raise RuntimeError("openai_model must be non-empty and at most 120 characters.")
@@ -218,6 +224,7 @@ def load_config(path=None):
         "sandbox_allowed_images": _string_list(raw, "sandbox_allowed_images"),
         "web_allowed_hosts": _string_list(raw, "web_allowed_hosts"),
         "provider": provider, "openai_model": openai_model,
+        "llama_cpp_model": llama_cpp_model, "llama_cpp_base_url": llama_cpp_base_url,
         "provider_timeout_seconds": provider_timeout,
         "ollama_base_url": base_url, "ollama_model": model,
         "stt_model": str(raw.get("stt_model", "small")),

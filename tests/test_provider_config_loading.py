@@ -79,6 +79,13 @@ class ProviderConfigLoadingTests(unittest.TestCase):
         config = self._load("provider: offline\n")
         self.assertEqual(config["provider"], "offline")
 
+    def test_llama_cpp_requires_explicit_model_and_loads_endpoint(self):
+        with self.assertRaisesRegex(RuntimeError, "llama_cpp_model"):
+            self._load("provider: llama_cpp\n")
+        config = self._load("provider: llama_cpp\nllama_cpp_model: local-test\n")
+        self.assertEqual(config["llama_cpp_model"], "local-test")
+        self.assertEqual(config["llama_cpp_base_url"], "http://127.0.0.1:8080/v1")
+
     def test_unknown_provider_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "provider must be one of"):
             self._load("provider: automatic-fallback\n")

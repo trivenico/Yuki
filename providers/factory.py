@@ -13,6 +13,7 @@ from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.offline import OfflineProvider
 from providers.ollama import OllamaProvider
+from providers.llama_cpp import LlamaCppProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 
 
@@ -60,11 +61,11 @@ def create_provider(
     # Reject unsupported provider names before constructing any adapter. In
     # particular, an invalid selection must not instantiate Ollama (which may
     # fail first because its model is unset and obscure the actual config error).
-    if selected not in {"mock", "offline", "openai", "gemini", "ollama", "hybrid"}:
-        raise ValueError("provider must be one of: openai, ollama, gemini, hybrid (mock is test-only).")
+    if selected not in {"mock", "offline", "openai", "gemini", "ollama", "hybrid", "llama_cpp"}:
+        raise ValueError("provider must be one of: openai, ollama, gemini, hybrid, llama_cpp (mock is test-only).")
     ollama_base_url = str(cfg.get("ollama_base_url", "http://127.0.0.1:11434"))
     requires_host_model = (
-        selected == "hybrid"
+        selected in {"hybrid", "llama_cpp"}
         or (selected == "ollama" and _ollama_endpoint_is_loopback(ollama_base_url))
     )
     if requires_host_model and _ollama_endpoint_is_loopback(ollama_base_url):
@@ -95,6 +96,10 @@ def create_provider(
             timeout=timeout,
             environ=env,
         )
+    if selected == "llama_cpp":
+        model = str(env.get("YUKI_LLAMA_CPP_MODEL", cfg.get("llama_cpp_model", ""))).strip()
+        endpoint = str(env.get("YUKI_LLAMA_CPP_BASE_URL", cfg.get("llama_cpp_base_url", "http://127.0.0.1:8080/v1"))).strip()
+        return LlamaCppProvider(model, base_url=endpoint, timeout=timeout)
     if selected == "gemini":
         return GeminiCLIProvider(
             timeout=timeout,

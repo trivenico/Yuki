@@ -7,6 +7,7 @@ from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
+from providers.llama_cpp import LlamaCppProvider
 from providers.offline import OfflineProvider
 from core.resource_profile import ResourceProfile, build_resource_profile
 
@@ -43,6 +44,23 @@ class ProviderFactoryTests(unittest.TestCase):
                         create_provider(
                             config, environ={}, resource_profile_builder=builder
                         )
+
+    def test_llama_cpp_is_loopback_only_and_requires_model(self):
+        with self.assertRaisesRegex(ValueError, "model"):
+            create_provider({"provider": "llama_cpp"}, environ={})
+        provider = create_provider({"provider": "llama_cpp", "llama_cpp_model": "local-test"}, environ={},
+            resource_profile_builder=lambda: build_resource_profile(8 * 1024 ** 3))
+        self.assertIsInstance(provider, LlamaCppProvider)
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            create_provider({"provider": "llama_cpp", "llama_cpp_model": "local-test",
+                "llama_cpp_base_url": "http://example.com:8080/v1"}, environ={},
+                resource_profile_builder=lambda: build_resource_profile(8 * 1024 ** 3))
+
+    def test_micro_and_unknown_profiles_block_llama_cpp(self):
+        for builder in (lambda: build_resource_profile(512 * 1024 ** 2),
+            lambda: ResourceProfile("unknown", None, False, 0, 512, 1, False, "test fixture")):
+            with self.assertRaisesRegex(ValueError, "resource profile"):
+                create_provider({"provider": "llama_cpp", "llama_cpp_model": "local-test"}, environ={}, resource_profile_builder=builder)
 
     def test_micro_profile_does_not_block_explicit_remote_ollama(self):
         provider = create_provider(
