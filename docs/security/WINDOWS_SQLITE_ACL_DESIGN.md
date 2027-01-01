@@ -1,12 +1,16 @@
 # Windows private SQLite storage: ACL and open-handle design
 
-**Status:** design / implementation gate; this document does not implement a Windows ACL mitigation.
+**Status:** Windows sensitive SQLite storage is explicitly fail-closed pending the guarded-connection implementation and Windows adversarial acceptance suite. This document remains a design and implementation gate, not evidence that Windows ACL protection is complete.
+
+## Current runtime containment
+
+On Windows, `prepare_private_sqlite_path()` now raises `windows_acl_guarded_sqlite_unavailable` before creating or opening the requested database. This prevents the previous pathname-only validation from being mistaken for production protection. Sensitive SQLite-backed features that depend on this guard are consequently unavailable on Windows until the release gate below is satisfied. POSIX owner/mode behavior is unchanged.
 
 ## Summary
 
-The shared prepare_private_sqlite_path() guard currently provides POSIX owner/mode checks, but its Windows branch only rejects a final-component symlink, checks that the opened object is a regular file with one hard link, closes the validation handle, and returns a pathname. SQLite later opens that pathname independently. Windows DACLs and the parent directory chain are not verified. This leaves both an access-control gap and a validation-to-open substitution window.
+The previous Windows implementation only rejected a final-component symlink, checked that the opened object was a regular file with one hard link, closed the validation handle, and returned a pathname. SQLite later opened that pathname independently. Windows DACLs and the parent directory chain were not verified, leaving both an access-control gap and a validation-to-open substitution window.
 
-A production fix must protect the whole database lifecycle, not merely validate a path once.
+A production fix must protect the whole database lifecycle, not merely validate a path once. The containment change does not implement that fix.
 
 ## Confirmed SQLite call-site inventory
 
