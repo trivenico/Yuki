@@ -181,7 +181,7 @@ class AuthenticatedLearningAPITests(unittest.IsolatedAsyncioTestCase):
             payload={
                 "task_type": "research", "preferred_strategy": "cite_sources",
                 "rejected_strategy": "freeform", "criterion": "accuracy",
-                "confirm": True, "source_event_id": "bad\\nid",
+                "confirm": True, "source_event_id": "bad\nid",
             }, token=self.one.token,
         )
         self.assertEqual((status, body), (
