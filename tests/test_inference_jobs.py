@@ -1121,6 +1121,40 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             owner_id, job_id, device_id=device_id, **kwargs
         )
 
+    def test_reservation_journal_rejects_lone_surrogates_as_validation_errors(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        invalid_text = "\ud800"
+        cases = (
+            (
+                "reserve",
+                {"reservation_secret": invalid_text},
+                "invalid_reservation_secret",
+            ),
+            (
+                "complete",
+                {"completion_result": invalid_text},
+                "invalid_completion_result",
+            ),
+        )
+        for operation_kind, extra, expected in cases:
+            with self.subTest(operation_kind=operation_kind):
+                with self.assertRaisesRegex(ValueError, expected):
+                    jobs.begin_reservation_operation(
+                        "owner", self.job.job_id,
+                        device_id=self.device.device.device_id,
+                        idempotency_key="invalid-unicode-" + operation_kind,
+                        operation_kind=operation_kind,
+                        **extra,
+                    )
+
+        with self.assertRaisesRegex(ValueError, "invalid_completion_result"):
+            jobs.transition_reservation_operation(
+                "owner", "0" * 32, state="completed",
+                completion_result=invalid_text,
+            )
+
     def test_provider_reservation_intents_require_a_live_job_claim(self):
         jobs = InferenceJobService(
             self.database, self.pairing, cipher=self._reservation_test_cipher()

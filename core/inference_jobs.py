@@ -12,6 +12,13 @@ _MODEL=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 _DEVICE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 def _now(): return datetime.now(timezone.utc)
 def _stamp(v): return v.astimezone(timezone.utc).isoformat()
+
+def _is_utf8_bounded(value: str, maximum_bytes: int) -> bool:
+ """Return false for oversized text and strings containing lone surrogates."""
+ try:
+  return len(value.encode("utf-8")) <= maximum_bytes
+ except UnicodeEncodeError:
+  return False
 @dataclass(frozen=True)
 class InferenceJob:
  job_id:str; owner_id:str; model_id:str; device_id:str; status:str; input_text:str|None=field(repr=False); result_text:str|None=field(repr=False); error_code:str|None; created_at:str; updated_at:str; lease_expires_at:str|None; retry_of_job_id:str|None=None; lease_token:str|None=field(default=None, repr=False, compare=False); reservation_id:str|None=None; reservation_fencing_token:int|None=None
@@ -447,8 +454,8 @@ class InferenceJobService:
   if not isinstance(operation_kind,str) or operation_kind not in {"reserve","bind","renew","complete","cancel","release","reconcile"}: raise ValueError("invalid_reservation_operation_kind")
   for name,value in (("memory_bytes",memory_bytes),("cpu_millicores",cpu_millicores),("gpu_memory_bytes",gpu_memory_bytes)):
    if type(value)!=int or not 0<=value<=2**60: raise ValueError("invalid_"+name)
-  if reservation_secret is not None and (not isinstance(reservation_secret,str) or not reservation_secret or len(reservation_secret.encode("utf-8"))>4096): raise ValueError("invalid_reservation_secret")
-  if completion_result is not None and (not isinstance(completion_result,str) or len(completion_result.encode("utf-8"))>256000): raise ValueError("invalid_completion_result")
+  if reservation_secret is not None and (not isinstance(reservation_secret,str) or not reservation_secret or not _is_utf8_bounded(reservation_secret,4096)): raise ValueError("invalid_reservation_secret")
+  if completion_result is not None and (not isinstance(completion_result,str) or not _is_utf8_bounded(completion_result,256000)): raise ValueError("invalid_completion_result")
   if target_status is not None and (not isinstance(target_status,str) or target_status not in {"succeeded","failed"}): raise ValueError("invalid_reservation_target_status")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
   if lease_token is not None and (not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token)): raise ValueError("invalid_lease_token")
