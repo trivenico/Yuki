@@ -296,6 +296,70 @@ class OllamaProvider:
             "finish_reason": finish_reason,
         }}
 
+
+    def stream(self, prompt: str):
+        """Yield bounded text deltas from Ollama's /api/generate NDJSON stream.
+
+        A stream is successful only after an explicit done=true event. Closing
+        this generator closes the response context and therefore the transport.
+        Partial output is never converted into a completed generation.
+        """
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("Prompt must be non-empty text.")
+        payload = json.dumps({
+            "model": self.model, "prompt": prompt.strip()[:20000], "stream": True,
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            self.base_url + "/api/generate", data=payload,
+            headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
+            method="POST",
+        )
+
+        class RejectRedirects(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        total_bytes = 0
+        total_chars = 0
+        completed = False
+        try:
+            opener = urllib.request.build_opener(RejectRedirects())
+            with opener.open(request, timeout=self.timeout) as response:
+                while True:
+                    line = response.readline(65_537)
+                    if not line:
+                        break
+                    total_bytes += len(line)
+                    if len(line) > 65_536 or total_bytes > 2_000_000:
+                        raise RuntimeError("Ollama stream exceeded the response limit.")
+                    if not line.strip():
+                        continue
+                    try:
+                        event = json.loads(line.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        raise RuntimeError("Ollama returned a malformed streaming event.") from exc
+                    if not isinstance(event, dict):
+                        raise RuntimeError("Ollama returned an invalid streaming event.")
+                    if event.get("error"):
+                        raise RuntimeError("Ollama reported a streaming generation error.")
+                    delta = event.get("response", "")
+                    if not isinstance(delta, str):
+                        raise RuntimeError("Ollama returned a non-text streaming delta.")
+                    if delta:
+                        total_chars += len(delta)
+                        if total_chars > 24_000:
+                            raise RuntimeError("Ollama stream exceeded the text limit.")
+                        yield delta
+                    if event.get("done") is True:
+                        completed = True
+                        break
+                    if "done" in event and type(event["done"]) is not bool:
+                        raise RuntimeError("Ollama returned an invalid completion marker.")
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError("Local Ollama streaming request failed; redirects are not followed.") from exc
+        if not completed:
+            raise RuntimeError("Ollama stream ended before its final done event.")
+
     def generate(self, prompt: str) -> str:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Prompt must be non-empty text.")
