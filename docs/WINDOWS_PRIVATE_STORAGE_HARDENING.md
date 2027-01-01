@@ -12,6 +12,7 @@ Protect Yuki SQLite databases containing credentials, approvals, conversations, 
 - The SQLite guard returns a pathname after closing its validation handle. SQLite subsequently opens that pathname, so validation and use are not currently pinned together.
 - `core/oauth_os_key_provider.py` places its Windows lock under `tempfile.gettempdir()`; it checks that the opened leaf is not a reparse point, but does not verify the lock's DACL or parent-directory security.
 - `core/portable_paths.py` selects LocalAppData for installed Windows data, but does not harden or verify existing directories. `YUKI_HOME` can redirect the data root and must be validated rather than implicitly trusted.
+- Current main preserves the lexical `YUKI_HOME` path and preflights existing ancestors for symlink / Windows reparse-point attributes before desktop directory creation. This narrows accidental path redirection but remains pathname-based and does not close concurrent substitution races or verify DACLs.
 
 ## Security invariants
 
