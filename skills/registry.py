@@ -99,7 +99,9 @@ class SkillRegistry:
 
     @property
     def trusted_builtin_names(self):
-        """Immutable first-party defaults; packs and discovered plugins are excluded."""
+        """Live first-party defaults; packs and discovered plugins are excluded."""
+        if self._closing_started or self._closed:
+            return frozenset()
         return self._trusted_builtin_names
 
     @property
