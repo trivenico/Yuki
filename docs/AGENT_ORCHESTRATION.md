@@ -28,7 +28,7 @@ The handler result is validated through `validate_agent_result` before it is mad
 
 Before connecting this primitive to the runtime:
 
-1. Add an explicit configuration allow-list for agent registrations and capability ownership.
+1. The configuration schema now exposes `agent_allowlist` (empty by default), and `AgentRegistry.from_config` enforces it at registration time. This constrains which reviewed in-process handlers may be registered; it does not itself wire the orchestrator into the default runtime or create a sandbox.
 2. Persist approval decisions in the durable audit system and verify that the same task-contract fingerprint is shown to the human approver.
 3. Add task-specific output schemas where a specialist's contract requires more than bounded generic JSON.
 4. Add cancellation and execution deadlines for handlers that support cooperative cancellation.
