@@ -75,7 +75,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 _Downstream(), self.auth, self.pairing, other_jobs
             )
 
-    def request(self, method, path, payload=None, token=None, peer=('192.0.2.10', 12345)):
+    def request(self, method, path, payload=None, token=None, peer=('192.0.2.10', 12345), *, capture_headers=False):
         async def run():
             body = json.dumps(payload).encode() if payload is not None else b""
             consumed = False
@@ -95,7 +95,10 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
                 "type": "http", "method": method, "path": path,
                 "headers": headers, "query_string": b"", "client": peer,
             }, receive, send)
-            return sent[0]["status"], json.loads(sent[1]["body"])
+            response = (sent[0]["status"], json.loads(sent[1]["body"]))
+            if capture_headers:
+                return (*response, dict(sent[0].get("headers", [])))
+            return response
         return asyncio.run(run())
 
     def _pair_device(self, session=None):
@@ -154,6 +157,23 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
         )
         self.assertEqual(other_peer_status, 201)
         self.assertEqual(paired["device"]["name"], "other-source-worker")
+
+    def test_pairing_secret_responses_are_not_cacheable(self):
+        challenge_status, challenge, challenge_headers = self.request(
+            "POST", "/v1/devices/pairing-challenges", {},
+            self.owner_one.token, capture_headers=True,
+        )
+        self.assertEqual(challenge_status, 201)
+        self.assertEqual(challenge_headers.get(b"cache-control"), b"no-store")
+
+        pair_status, paired, pair_headers = self.request(
+            "POST", "/v1/devices/pair", {
+                "code": challenge["code"], "name": "cache-test-worker",
+            }, capture_headers=True,
+        )
+        self.assertEqual(pair_status, 201)
+        self.assertTrue(paired["device_token"])
+        self.assertEqual(pair_headers.get(b"cache-control"), b"no-store")
 
     def test_owner_authentication_and_one_time_device_pairing(self):
         status, body = self.request("POST", "/v1/devices/pairing-challenges", {})
