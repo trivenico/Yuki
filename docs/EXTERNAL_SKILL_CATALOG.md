@@ -77,10 +77,15 @@ filenames recursively within the selected skill directory, but only when the
 entry is a regular non-executable Git blob (`type=blob`, `mode=100644`).
 Directory entries whose names resemble manifests and executable manifest-named
 files are not treated as declarations; executable and symlink entries remain
-separately reported as unsupported tree paths. This is filename-level discovery
-only: manifest contents and transitive requirements are not parsed, so a
-detected manifest remains an unresolved compatibility signal. Absence of a
-recognized filename is not proof that a skill has no dependencies.
+separately reported as unsupported tree paths. Selected regular manifest blobs are fetched from the same pinned tree,
+bounded by file/count/aggregate limits, and verified against their Git blob
+object digests before read-only inspection. The inspector inventories simple
+numeric Python requirements, conservative npm dependency declarations, PEP 621
+strings in `pyproject.toml`, and setuptools runtime/build/extra strings in
+`setup.cfg`. Results remain partial where markers, URLs, dynamic metadata,
+transitive dependencies, native ABI or GPU compatibility are unresolved.
+Unsupported lockfiles and build formats remain unknown; absence of a recognized
+manifest is not proof that a skill has no dependencies.
 Local-directory resource handling and remote GitHub resource acquisition are
 separate capabilities and must not be conflated. The commit SHA must be the full 40-character
 immutable object ID; branch names and tags are not accepted. Redirects are
