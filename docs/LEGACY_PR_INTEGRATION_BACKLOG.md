@@ -5321,3 +5321,9 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 
 - Issue #1100: added deterministic property-style smoke coverage in `native/pcap_guard/src/lib.rs` (2,048 bounded pseudo-random byte inputs plus single-byte mutations across a valid bounded header). Accepted records are checked against packet-count and packet-size invariants. No new fuzzing dependency was added.
 - This supplements existing Rust unit tests and Python/Rust contract parity; it is not equivalent to cargo-fuzz/libFuzzer coverage, cross-platform production profiling, or evidence to enable the accelerator by default. Python remains authoritative and Rust optional pending exact-head CI and broader measurements.
+
+
+## Rust PCAP cross-platform validation — 2027-01-01
+
+- Extended the existing Rust PCAP guard CI job to run formatting, unit tests, and Clippy with warnings denied on Ubuntu, Windows, and macOS. The maturin extension build, Python/Rust differential tests, and informational benchmark remain on Ubuntu to avoid duplicating wheel/toolchain setup across runners.
+- This adds compile/test coverage across the supported desktop OS families; it does not establish release acceptance, performance benefit, or enable the optional Rust parser by default. Python remains the authoritative fallback until the full acceptance evidence is recorded.
