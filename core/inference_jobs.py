@@ -453,10 +453,13 @@ class InferenceJobService:
   This method records intent only; it never calls the reservation provider.
   """
   if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("invalid_owner")
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)): raise ValueError("invalid_owner")
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id): raise ValueError("invalid_job_id")
   if not isinstance(device_id,str) or not _DEVICE.fullmatch(device_id): raise ValueError("invalid_device_id")
-  if not isinstance(idempotency_key,str) or not idempotency_key.strip() or len(idempotency_key)>128: raise ValueError("invalid_idempotency_key")
+  if (not isinstance(idempotency_key,str)
+      or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}",idempotency_key)):
+   raise ValueError("invalid_idempotency_key")
   if not isinstance(operation_kind,str) or operation_kind not in {"reserve","bind","renew","complete","cancel","release","reconcile"}: raise ValueError("invalid_reservation_operation_kind")
   for name,value in (("memory_bytes",memory_bytes),("cpu_millicores",cpu_millicores),("gpu_memory_bytes",gpu_memory_bytes)):
    if type(value)!=int or not 0<=value<=2**60: raise ValueError("invalid_"+name)
