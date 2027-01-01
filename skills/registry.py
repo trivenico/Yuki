@@ -1,7 +1,7 @@
 """Validated registry for Yuki's explicitly enabled skills."""
 from __future__ import annotations
 from pathlib import Path
-from threading import Condition, RLock
+from threading import Condition, RLock, get_ident
 from typing import Iterable
 from .base import Skill
 from .file_skill import FileSkill
@@ -62,6 +62,7 @@ class SkillRegistry:
         self._closing_started = False
         self._lifecycle_condition = Condition(RLock())
         self._close_in_progress = False
+        self._close_owner_thread_id = None
         self._closed_skill_ids = set()
         self._trusted_builtin_names = frozenset()
         self.skill_pack_load_errors = []
@@ -136,11 +137,16 @@ class SkillRegistry:
             if self._closed:
                 return
             while self._close_in_progress:
+                # A skill cleanup hook may call registry.close() recursively.
+                # Treat that same-thread call as an idempotent no-op, not a wait.
+                if self._close_owner_thread_id == get_ident():
+                    return
                 self._lifecycle_condition.wait()
                 if self._closed:
                     return
             self._closing_started = True
             self._close_in_progress = True
+            self._close_owner_thread_id = get_ident()
             skills = tuple(reversed(tuple(self._skills.values())))
 
         errors = []
@@ -160,6 +166,7 @@ class SkillRegistry:
 
         with self._lifecycle_condition:
             self._close_in_progress = False
+            self._close_owner_thread_id = None
             if not errors:
                 self._closed = True
             self._lifecycle_condition.notify_all()

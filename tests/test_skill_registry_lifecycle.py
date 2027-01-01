@@ -151,6 +151,27 @@ class SkillRegistryLifecycleTests(unittest.TestCase):
         self.assertEqual(close_calls, ["close"])
         self.assertTrue(registry.closed)
 
+    def test_close_hook_can_reenter_registry_close_without_deadlocking(self):
+        close_calls = []
+        registry = None
+
+        class ReentrantSkill:
+            name = "reentrant"
+            description = "reentrant"
+            risk = "low"
+
+            def execute(self, argument=""):
+                return None
+
+            def close(self):
+                close_calls.append("close")
+                registry.close()
+
+        registry = SkillRegistry((ReentrantSkill(),))
+        registry.close()
+        self.assertEqual(close_calls, ["close"])
+        self.assertTrue(registry.closed)
+
     def test_closed_registry_rejects_new_skills(self):
         registry = SkillRegistry()
         registry.close()
