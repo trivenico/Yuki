@@ -31,8 +31,8 @@ class OllamaTextStreamingTests(unittest.TestCase):
     @patch("providers.ollama.urllib.request.build_opener")
     def test_stream_yields_deltas_and_closes_on_completion(self, build_opener):
         response = FakeResponse(
-            b'{"response":"Hello ","done":false}\\n',
-            b'{"response":"Yuki","done":true}\\n',
+            b'{"response":"Hello ","done":false}\n',
+            b'{"response":"Yuki","done":true}\n',
         )
         opener = build_opener.return_value
         opener.open.return_value = response
@@ -45,7 +45,7 @@ class OllamaTextStreamingTests(unittest.TestCase):
 
     @patch("providers.ollama.urllib.request.build_opener")
     def test_truncated_stream_fails_and_closes(self, build_opener):
-        response = FakeResponse(b'{"response":"partial","done":false}\\n')
+        response = FakeResponse(b'{"response":"partial","done":false}\n')
         build_opener.return_value.open.return_value = response
         with self.assertRaisesRegex(RuntimeError, "before its final done"):
             list(self.provider.stream("hello"))
@@ -53,15 +53,15 @@ class OllamaTextStreamingTests(unittest.TestCase):
 
     @patch("providers.ollama.urllib.request.build_opener")
     def test_invalid_event_fails(self, build_opener):
-        build_opener.return_value.open.return_value = FakeResponse(b"not-json\\n")
+        build_opener.return_value.open.return_value = FakeResponse(b"not-json\n")
         with self.assertRaisesRegex(RuntimeError, "malformed streaming event"):
             list(self.provider.stream("hello"))
 
     @patch("providers.ollama.urllib.request.build_opener")
     def test_generator_close_closes_transport(self, build_opener):
         response = FakeResponse(
-            b'{"response":"first","done":false}\\n',
-            b'{"response":"second","done":true}\\n',
+            b'{"response":"first","done":false}\n',
+            b'{"response":"second","done":true}\n',
         )
         build_opener.return_value.open.return_value = response
         iterator = self.provider.stream("hello")
@@ -72,7 +72,7 @@ class OllamaTextStreamingTests(unittest.TestCase):
     @patch("providers.ollama.urllib.request.build_opener")
     def test_provider_error_fails_closed(self, build_opener):
         build_opener.return_value.open.return_value = FakeResponse(
-            b'{"error":"model unavailable","done":true}\\n'
+            b'{"error":"model unavailable","done":true}\n'
         )
         with self.assertRaisesRegex(RuntimeError, "generation error"):
             list(self.provider.stream("hello"))
@@ -80,9 +80,17 @@ class OllamaTextStreamingTests(unittest.TestCase):
     @patch("providers.ollama.urllib.request.build_opener")
     def test_event_line_is_bounded(self, build_opener):
         build_opener.return_value.open.return_value = FakeResponse(
-            b'{"response":"' + b"x" * 65_540 + b'","done":false}\\n'
+            b'{"response":"' + b"x" * 65_540 + b'","done":false}\n'
         )
         with self.assertRaisesRegex(RuntimeError, "response limit"):
+            list(self.provider.stream("hello"))
+
+    @patch("providers.ollama.urllib.request.build_opener")
+    def test_total_generated_text_is_bounded(self, build_opener):
+        build_opener.return_value.open.return_value = FakeResponse(
+            b'{"response":"' + b"x" * 24_001 + b'","done":true}\\n'
+        )
+        with self.assertRaisesRegex(RuntimeError, "text limit"):
             list(self.provider.stream("hello"))
 
     def test_empty_prompt_rejected(self):
