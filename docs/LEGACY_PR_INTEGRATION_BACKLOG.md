@@ -5340,3 +5340,11 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 
 - Closed PR #423 as superseded after verifying its diff adds an ephemeral in-memory conversation loop and rewires `yuki chat` to that loop. Current main instead routes chat through the canonical durable, owner-scoped conversation runtime, which includes generation leases, consent-aware memory, and the shared provider lifecycle.
 - The persona itself is integrated through `DEFAULT_PERSONA` in the canonical conversation service. The PR's weaker duplicate session path was not merged; the closure rationale is recorded in the PR discussion (comment 8274936972).
+
+## Desktop automation capability scope — 2027-01-01
+
+- Added `docs/DESKTOP_AUTOMATION_CAPABILITY_CONTRACT.md` to define the requested application-launch, file-management, browser-control and visible-UI interaction capabilities with owner-scoped permissions, digest-bound approvals, audit-before-side-effect, cancellation and platform acceptance gates.
+- Current main only has read-only workspace directory listing (`skills/file_skill.py`) and an HTTPS allow-list browser page reader (`automation/browser.py`). Neither supports general file operations or browser interaction. No unrestricted coordinate-click or arbitrary shell capability was enabled.
+- UI automation must use semantic accessibility controls where possible, remain visible and interruptible, and require exact action approval for consequential side effects. This is a security contract and delivery plan, not a claim that desktop control is implemented.
+- Reviewed `agents/100-specialist-catalog` (112 commits ahead / 2,542 behind) and `agents/brain-specialist-intent-routing` (118 ahead / 2,542 behind): both are heavily divergent stacks containing older bootstrap/runtime changes already superseded by current main. No wholesale cherry-pick.
+- PR #1580 (approved desktop task worker) is still draft and not mergeable. It adds a bounded explicit worker cycle over the shared task runtime, but its current branch needs reconciliation against main and exact-head CI; no merge or copy was made.
