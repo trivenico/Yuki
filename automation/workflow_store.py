@@ -239,6 +239,7 @@ class WorkflowRunStore:
         self, *, idempotency_key: str, workflow_name: str,
         definition: list[dict[str, Any]], owner_id: str | None = None,
         erasure_fence: OwnerErasureFence | None = None,
+        initial_event: dict[str, Any] | None = None,
     ) -> WorkflowRun:
         if owner_id is not None and (
             not isinstance(owner_id, str) or not owner_id.strip()
@@ -260,6 +261,14 @@ class WorkflowRunStore:
         digest = hashlib.sha256(
             (name + "\n" + definition_json).encode("utf-8")
         ).hexdigest()
+        if initial_event is not None and (
+            not isinstance(initial_event, dict)
+            or set(initial_event) != {"kind", "actor_id", "payload"}
+            or initial_event.get("kind") != "task.created"
+            or not isinstance(initial_event.get("actor_id"), str)
+            or not isinstance(initial_event.get("payload"), dict)
+        ):
+            raise ValueError("initial_event must be a task.created event with actor_id and payload.")
         if erasure_fence is not None:
             if not isinstance(erasure_fence, OwnerErasureFence):
                 raise TypeError("erasure_fence_must_be_OwnerErasureFence")
@@ -283,6 +292,21 @@ class WorkflowRunStore:
                         raise WorkflowConflict("idempotency key was already used for a different workflow.")
                     if existing["owner_id"] != owner:
                         raise WorkflowConflict("idempotency key belongs to a different task owner.")
+                    if initial_event is not None:
+                        prior = db.execute(
+                            "SELECT 1 FROM task_events WHERE task_id=? AND kind='task.created' LIMIT 1",
+                            (existing["run_id"],),
+                        ).fetchone()
+                        if prior is None:
+                            self._append_task_event_in_transaction(
+                                db, existing["run_id"], kind=initial_event["kind"],
+                                actor_id=initial_event["actor_id"], payload=initial_event["payload"],
+                                expected_version=existing["version"], now=now,
+                            )
+                            existing = db.execute(
+                                "SELECT * FROM workflow_runs WHERE run_id=?",
+                                (existing["run_id"],),
+                            ).fetchone()
                     return self._row(existing)
                 run_id = secrets.token_urlsafe(18)
                 db.execute("""
@@ -291,6 +315,12 @@ class WorkflowRunStore:
                         definition_json, state, created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """, (run_id, owner, key, digest, name, definition_json, now, now))
+                if initial_event is not None:
+                    self._append_task_event_in_transaction(
+                        db, run_id, kind=initial_event["kind"],
+                        actor_id=initial_event["actor_id"], payload=initial_event["payload"],
+                        expected_version=0, now=now,
+                    )
                 return self._row(db.execute(
                     "SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)
                 ).fetchone())
