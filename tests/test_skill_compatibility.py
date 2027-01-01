@@ -150,6 +150,29 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][1]["status"], "unknown")
 
 
+    def test_explicit_null_top_level_requirement_metadata_is_not_treated_as_omitted(self):
+        cases = (
+            ({"runtime_requirements": None}, "runtime_requirements"),
+            ({"platforms": None}, "platform"),
+            ({"compatibility": None}, "compatibility_note"),
+        )
+        for metadata, expected_kind in cases:
+            with self.subTest(metadata=metadata):
+                report = build_skill_compatibility_report(metadata)
+                self.assertEqual(report["overall"], "unknown")
+                self.assertEqual(report["checks"][0]["kind"], expected_kind)
+                self.assertEqual(report["checks"][0]["status"], "unknown")
+
+    def test_explicit_null_direct_metadata_does_not_fall_back_to_upstream(self):
+        report = build_skill_compatibility_report({
+            "runtime_requirements": None,
+            "upstream_metadata": {
+                "runtime_requirements": {"python": ">=3.10"},
+            },
+        })
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["kind"], "runtime_requirements")
+
     def test_explicit_null_requirement_sections_are_reported_unknown(self):
         for requirements, expected_kind in (
             ({"python": None}, "python"),

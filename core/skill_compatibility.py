@@ -85,9 +85,15 @@ def build_skill_compatibility_report(
     source = metadata if isinstance(metadata, Mapping) else {}
     upstream = source.get("upstream_metadata")
     upstream = upstream if isinstance(upstream, Mapping) else {}
-    requirements = source.get("runtime_requirements")
-    if requirements is None:
-        requirements = upstream.get("runtime_requirements")
+    if "runtime_requirements" in source:
+        requirements = source["runtime_requirements"]
+        requirements_declared = True
+    elif "runtime_requirements" in upstream:
+        requirements = upstream["runtime_requirements"]
+        requirements_declared = True
+    else:
+        requirements = None
+        requirements_declared = False
     environment_python = python_version or tuple(sys.version_info[:3])
     environment_platform = _current_platform(system or platform.system())
     package_version = package_version or importlib.metadata.version
@@ -110,12 +116,24 @@ def build_skill_compatibility_report(
             "A compatible report does not establish that a skill is safe or authorized to execute.",
         ],
     }
-    declared_platforms = source.get("platforms")
-    if declared_platforms is None:
-        declared_platforms = upstream.get("platforms")
-    compatibility_note = source.get("compatibility")
-    if compatibility_note is None:
-        compatibility_note = upstream.get("compatibility")
+    if "platforms" in source:
+        declared_platforms = source["platforms"]
+        platforms_declared = True
+    elif "platforms" in upstream:
+        declared_platforms = upstream["platforms"]
+        platforms_declared = True
+    else:
+        declared_platforms = None
+        platforms_declared = False
+    if "compatibility" in source:
+        compatibility_note = source["compatibility"]
+        compatibility_declared = True
+    elif "compatibility" in upstream:
+        compatibility_note = upstream["compatibility"]
+        compatibility_declared = True
+    else:
+        compatibility_note = None
+        compatibility_declared = False
     agent_frontmatter = upstream.get("agent_skills_frontmatter")
     if not isinstance(agent_frontmatter, Mapping):
         agent_frontmatter = {}
@@ -125,10 +143,10 @@ def build_skill_compatibility_report(
     }.intersection(agent_frontmatter)
     record_source = source.get("source")
     dependency_inventory = record_source.get("dependency_manifest_inventory") if isinstance(record_source, Mapping) else None
-    if requirements is None and declared_platforms is None and compatibility_note is None and not unsupported_agent_fields and dependency_inventory is None:
+    if not requirements_declared and not platforms_declared and not compatibility_declared and not unsupported_agent_fields and dependency_inventory is None:
         report["summary"] = "No structured runtime requirements were declared."
         return report
-    if requirements is None:
+    if not requirements_declared:
         requirements = {}
     if not isinstance(requirements, Mapping):
         report["overall"] = "unknown"
@@ -171,7 +189,7 @@ def build_skill_compatibility_report(
     platforms = requirements.get("platforms")
     if platforms is None:
         platforms = declared_platforms
-    if "platforms" in requirements or platforms is not None:
+    if "platforms" in requirements or platforms_declared:
         if (not isinstance(platforms, list) or not platforms or len(platforms) > 8
                 or any(not isinstance(item, str) or item not in _PLATFORMS for item in platforms)):
             report["checks"].append({
@@ -271,7 +289,7 @@ def build_skill_compatibility_report(
                     "detail": "Command is available on PATH." if present else "Command is not available on PATH.",
                 })
 
-    if compatibility_note is not None:
+    if compatibility_declared:
         if isinstance(compatibility_note, str) and 0 < len(compatibility_note) <= 500:
             report["checks"].append({
                 "kind": "compatibility_note",
