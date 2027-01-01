@@ -235,10 +235,10 @@ class SkillManifestInspectorTests(unittest.TestCase):
 
     def test_pyproject_preserves_python_runtime_and_build_requirements_as_unresolved(self):
         raw = (
-            b'[build-system]\\nrequires = ["setuptools>=69", "wheel>=0.43"]\\n'
-            b'build-backend = "setuptools.build_meta"\\n'
-            b'[project]\\nrequires-python = ">=3.10,<4"\\n'
-            b'dependencies = ["requests>=2"]\\n'
+            b'[build-system]\nrequires = ["setuptools>=69", "wheel>=0.43"]\n'
+            b'build-backend = "setuptools.build_meta"\n'
+            b'[project]\nrequires-python = ">=3.10,<4"\n'
+            b'dependencies = ["requests>=2"]\n'
         )
         item, sha = entry("skills/demo/pyproject.toml", raw)
         result, calls = self.inspect([item], {sha: raw})
