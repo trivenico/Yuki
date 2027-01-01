@@ -1,4 +1,5 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from pathlib import Path
@@ -451,6 +452,51 @@ class TaskRuntimeTests(unittest.TestCase):
         again = self.runtime.retry_failed(actor_id="alice", task_id=task.task_id,
                                           expected_version=failed.version)
         self.assertEqual(again.task_id, retried.task_id)
+
+    def test_concurrent_retry_requests_share_one_audited_retry(self):
+        task = self.create("retry-concurrent-source")
+        claimed = self.claim(task)
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            worker_id="worker-a", error_code="provider_error",
+        )
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            retries = list(pool.map(
+                lambda _: self.runtime.retry_failed(
+                    actor_id="alice", task_id=task.task_id,
+                    expected_version=failed.version,
+                ),
+                range(16),
+            ))
+        self.assertEqual(len({item.task_id for item in retries}), 1)
+        events = self.store.list_task_events(retries[0].task_id)
+        self.assertEqual([event.kind for event in events], ["task.created"])
+        self.assertEqual(events[0].payload["retry_of"], task.task_id)
+        self.assertEqual(events[0].payload["source_version"], failed.version)
+
+    def test_retry_creation_and_provenance_roll_back_together(self):
+        task = self.create("retry-atomic-source")
+        claimed = self.claim(task)
+        failed = self.runtime.fail(
+            actor_id="alice", task_id=task.task_id, expected_version=claimed.version,
+            worker_id="worker-a", error_code="provider_error",
+        )
+        retry_key = f"retry:{task.task_id}:{failed.version}"
+        with self.store._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_retry_created_event BEFORE INSERT ON task_events
+                WHEN NEW.kind='task.created'
+                BEGIN SELECT RAISE(ABORT, 'injected retry audit failure'); END
+            """)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.runtime.retry_failed(
+                actor_id="alice", task_id=task.task_id,
+                expected_version=failed.version,
+            )
+        with self.store._connect() as db:
+            self.assertIsNone(db.execute(
+                "SELECT 1 FROM workflow_runs WHERE idempotency_key=?", (retry_key,),
+            ).fetchone())
 
     def test_retry_rejects_stale_version_and_requires_fresh_approval(self):
         protected_steps = [{"name": "protected", "action": "emit", "argument": "work",
