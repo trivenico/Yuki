@@ -20,6 +20,11 @@ _COMMAND_RE = re.compile(r"^[A-Za-z0-9_.+-]{1,128}$")
 _PLATFORMS = {"linux", "windows", "macos"}
 
 
+def _display_untrusted_name(value: Any) -> str:
+    """Bound diagnostic echoes of names originating in untrusted metadata."""
+    return value[:128] if isinstance(value, str) else "<non-string>"
+
+
 def _version(value: str) -> tuple[int, ...] | None:
     if not isinstance(value, str) or len(value) > 64 or not _VERSION_RE.fullmatch(value):
         return None
@@ -234,7 +239,7 @@ def build_skill_compatibility_report(
             ):
                 if not isinstance(name, str) or not _PACKAGE_RE.fullmatch(name):
                     report["checks"].append({
-                        "kind": "package", "name": name if isinstance(name, str) else "<non-string>",
+                        "kind": "package", "name": _display_untrusted_name(name),
                         "status": "unknown", "detail": "Invalid distribution name.",
                     })
                     continue
@@ -274,7 +279,7 @@ def build_skill_compatibility_report(
             for name in commands:
                 if not isinstance(name, str) or not _COMMAND_RE.fullmatch(name):
                     report["checks"].append({
-                        "kind": "command", "name": name if isinstance(name, str) else "<non-string>",
+                        "kind": "command", "name": _display_untrusted_name(name),
                         "status": "unknown", "detail": "Invalid command name.",
                     })
                     continue

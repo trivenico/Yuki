@@ -380,6 +380,20 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["overall"], "unknown")
 
 
+    def test_oversized_invalid_dependency_names_are_bounded_in_report(self):
+        oversized = "bad name " + ("x" * 5000)
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {
+                "packages": {oversized: ">=1.0"},
+                "commands": [oversized],
+            }},
+            package_version=lambda _name: "1.0",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        for item in report["checks"]:
+            self.assertEqual(item["status"], "unknown")
+            self.assertLessEqual(len(item["name"]), 128)
+
     def test_non_string_requirement_names_are_never_stringified(self):
         class HostileKey:
             def __str__(self):
