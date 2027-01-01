@@ -64,7 +64,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
     def worker(self, handlers, **kwargs):
         return SpecialistTaskWorker(
-            self.runtime, worker_id="worker-a", service_actor_id="worker-service",
+            self.runtime, worker_id="worker-a", service_actor_id="worker-service", owner_id_provider=lambda: "alice",
             handlers=handlers, owner_id_provider=kwargs.pop("owner_id_provider", lambda: "alice"), **kwargs,
         )
 
@@ -307,7 +307,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         import time
         task_id = self.create_task()
         worker = SpecialistTaskWorker(
-            self.runtime, worker_id="long-worker", service_actor_id="worker-service",
+            self.runtime, worker_id="long-worker", service_actor_id="worker-service", owner_id_provider=lambda: "alice",
             handlers={"code-review": lambda _: (time.sleep(2.2) or "finished")},
             lease_seconds=2, lease_renew_interval=0.3,
         )
@@ -332,7 +332,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="recovery-race-worker",
-            service_actor_id="worker-service",
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice",
             handlers={"code-review": slow_handler},
             lease_seconds=2, lease_renew_interval=0.2,
         )
@@ -379,12 +379,12 @@ class SpecialistWorkerTests(unittest.TestCase):
     def test_worker_lease_configuration_is_bounded(self):
         with self.assertRaises(ValueError):
             SpecialistTaskWorker(
-                self.runtime, worker_id="worker", service_actor_id="worker-service",
+                self.runtime, worker_id="worker", service_actor_id="worker-service", owner_id_provider=lambda: "alice",
                 handlers={"code-review": lambda _: "ok"}, lease_seconds=1,
             )
         with self.assertRaises(ValueError):
             SpecialistTaskWorker(
-                self.runtime, worker_id="worker", service_actor_id="worker-service",
+                self.runtime, worker_id="worker", service_actor_id="worker-service", owner_id_provider=lambda: "alice",
                 handlers={"code-review": lambda _: "ok"},
                 lease_seconds=10, lease_renew_interval=5,
             )
@@ -438,7 +438,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         try:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id="blocked-renewal-worker",
-                service_actor_id="worker-service",
+                service_actor_id="worker-service", owner_id_provider=lambda: "alice",
                 handlers={"code-review": lambda _: (attempted.wait(timeout=5) or "finished")},
                 lease_seconds=2, lease_renew_interval=0.05,
                 heartbeat_join_timeout=0.1,
@@ -473,7 +473,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         try:
             worker = SpecialistTaskWorker(
                 self.runtime, worker_id="renewal-outage-worker",
-                service_actor_id="worker-service",
+                service_actor_id="worker-service", owner_id_provider=lambda: "alice",
                 handlers={"code-review": lambda _: (attempted.wait(timeout=5) or "finished")},
                 lease_seconds=2, lease_renew_interval=0.05,
             )
@@ -580,7 +580,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         blocking = BlockingHandler()
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="drain-timeout-worker",
-            service_actor_id="worker-service", handlers={"code-review": blocking},
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice", handlers={"code-review": blocking},
             shutdown_drain_timeout=0.05,
         )
         task_id = self.create_task()
@@ -840,7 +840,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="shutdown-heartbeat-worker",
-            service_actor_id="worker-service", handlers={"code-review": slow_handler},
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice", handlers={"code-review": slow_handler},
             lease_seconds=2, lease_renew_interval=0.05, shutdown_event=shutdown,
         )
         outcome = {}
@@ -897,7 +897,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         handler = BlockingHandler()
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="parallel-close-worker",
-            service_actor_id="worker-service", handlers={"code-review": handler},
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice", handlers={"code-review": handler},
         )
         execution = {}
         execution_thread = Thread(
@@ -975,7 +975,7 @@ class SpecialistWorkerTests(unittest.TestCase):
 
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="shutdown-worker",
-            service_actor_id="worker-service", handlers={"code-review": slow_handler},
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice", handlers={"code-review": slow_handler},
             shutdown_event=shutdown,
         )
 
@@ -1009,7 +1009,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         shutdown.set()
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="stopped-worker",
-            service_actor_id="worker-service", handlers={"code-review": lambda _: "no"},
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice", handlers={"code-review": lambda _: "no"},
             shutdown_event=shutdown,
         )
         self.assertIsNone(worker.run_once())
@@ -1029,7 +1029,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         self.store.claim_next = claim_then_shutdown
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="claim-race-worker",
-            service_actor_id="worker-service",
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice",
             handlers={"code-review": lambda argument: handler_calls.append(argument) or "must not run"},
             shutdown_event=shutdown,
         )
@@ -1047,7 +1047,7 @@ class SpecialistWorkerTests(unittest.TestCase):
         shutdown.set()
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="stopped-pool-worker",
-            service_actor_id="worker-service", handlers={"code-review": lambda _: "no"},
+            service_actor_id="worker-service", owner_id_provider=lambda: "alice", handlers={"code-review": lambda _: "no"},
             shutdown_event=shutdown,
         )
         self.assertEqual(worker.run_concurrently(max_workers=2, max_tasks=2), ())
