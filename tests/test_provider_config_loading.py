@@ -52,6 +52,12 @@ class ProviderConfigLoadingTests(unittest.TestCase):
         self.assertEqual(config["openai_model"], "gpt-4.1-mini")
         self.assertEqual(config["provider_timeout_seconds"], 45)
 
+    def test_agent_allowlist_defaults_empty_and_loads_explicit_names(self):
+        default = self._load("workspace: ./workspace\n")
+        self.assertEqual(default["agent_allowlist"], [])
+        configured = self._load("agent_allowlist: [researcher, coder]\n")
+        self.assertEqual(configured["agent_allowlist"], ["researcher", "coder"])
+
     def test_yaml_provider_and_timeout_are_loaded(self):
         config = self._load(
             "provider: ollama\nprovider_timeout_seconds: 22\nollama_model: local-test\n"
