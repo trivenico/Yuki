@@ -77,11 +77,12 @@ class WorkerFleetAuditStoreTests(unittest.TestCase):
     def test_rejects_unknown_events_unbounded_payload_and_naive_timestamps(self):
         with self.assertRaisesRegex(ValueError, "event_invalid"):
             self.store.append(operation="restart", outcome="started", payload={})
-        with self.assertRaisesRegex(ValueError, "payload_too_large"):
+        with self.assertRaises(ValueError) as raised:
             self.store.append(
                 operation="start", outcome="started",
                 payload={"data": "x" * 33_000},
             )
+        self.assertEqual(str(raised.exception), "worker_fleet_audit_payload_too_large")
         with self.assertRaisesRegex(ValueError, "timestamp_must_be_aware"):
             self.store.append(
                 operation="start", outcome="started", payload={},
