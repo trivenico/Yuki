@@ -76,7 +76,7 @@ class DistributedModelScheduler:
         if not isinstance(device_id, str) or not _DEVICE_ID.fullmatch(device_id):
             raise ValueError("invalid_device_id")
         status = item.get("status")
-        if status not in {"idle", "busy", "degraded"}:
+        if not isinstance(status, str) or status not in {"idle", "busy", "degraded"}:
             raise ValueError("invalid_device_status")
         if type(item.get("online")) is not bool:
             raise ValueError("invalid_device_online")

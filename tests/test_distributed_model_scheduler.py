@@ -106,6 +106,17 @@ class DistributedModelSchedulerTests(unittest.TestCase):
             result.rejected[0]["reason"], "insufficient_or_unknown_cpu"
         )
 
+    def test_unhashable_device_status_is_rejected_as_invalid_input(self):
+        for status in ([], {}, {"state": "idle"}):
+            with self.subTest(status=status):
+                record = device("malformed-status")
+                record["status"] = status
+                with self.assertRaisesRegex(ValueError, "invalid_device_status"):
+                    self.scheduler.plan(
+                        ModelRequirements("org/model", 1000),
+                        [record],
+                    )
+
     def test_duplicate_and_malformed_devices_are_rejected(self):
         requirements = ModelRequirements("org/model", 1000)
         with self.assertRaisesRegex(ValueError, "duplicate_device_id"):
