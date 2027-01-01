@@ -68,6 +68,14 @@ class SpecialistWorkerTests(unittest.TestCase):
             handlers=handlers, owner_id_provider=kwargs.pop("owner_id_provider", lambda: "alice"), **kwargs,
         )
 
+    def test_worker_requires_an_authenticated_owner_identity_provider(self):
+        with self.assertRaises(TypeError):
+            SpecialistTaskWorker(
+                self.runtime, worker_id="missing-owner",
+                service_actor_id="worker-service",
+                handlers={"code-review": lambda _: "must not run"},
+            )
+
     def test_registered_handler_executes_and_persists_bounded_result(self):
         task_id = self.create_task()
         result = self.worker({"code-review": lambda text: "reviewed: " + text}).run_once()
