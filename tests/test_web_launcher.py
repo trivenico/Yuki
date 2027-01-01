@@ -154,6 +154,32 @@ class WebLauncherTests(unittest.TestCase):
             app.close()
             self.assertTrue(provider.closed)
 
+    def test_invalid_admin_bootstrap_closes_auth_resources(self):
+        class Auth:
+            def __init__(self, _path):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth = Auth(directory)
+            with patch.object(run_web, "load_config", return_value={
+                "workspace": directory, "storage_backend": "sqlite",
+                "provider": "openai",
+            }), patch.object(
+                run_web, "desktop_data_root", return_value=Path(directory) / ".yuki"
+            ), patch.object(run_web, "BuiltInAuthService", return_value=auth), patch.dict(
+                "os.environ", {
+                    "YUKI_BOOTSTRAP_ADMIN_USERNAME": "partial-owner",
+                    "YUKI_BOOTSTRAP_ADMIN_PASSWORD": "",
+                }, clear=False
+            ), patch.object(run_web, "create_provider") as create_provider:
+                with self.assertRaisesRegex(RuntimeError, "Set both YUKI_BOOTSTRAP_ADMIN"):
+                    run_web.create_app()
+            self.assertTrue(auth.closed)
+            create_provider.assert_not_called()
+
     def test_startup_failure_closes_provider_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             provider = _Provider()
