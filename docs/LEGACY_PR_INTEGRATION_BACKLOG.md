@@ -5327,3 +5327,11 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 
 - Extended the existing Rust PCAP guard CI job to run formatting, unit tests, and Clippy with warnings denied on Ubuntu, Windows, and macOS. The maturin extension build, Python/Rust differential tests, and informational benchmark remain on Ubuntu to avoid duplicating wheel/toolchain setup across runners.
 - This adds compile/test coverage across the supported desktop OS families; it does not establish release acceptance, performance benefit, or enable the optional Rust parser by default. Python remains the authoritative fallback until the full acceptance evidence is recorded.
+
+
+## Conversational persona integration — 2027-01-01
+
+- Updated `companion/persona.py` with a consistent natural conversational voice: warm, perceptive, context-aware, concise for ordinary chat, and structured only when useful. It explicitly avoids help-desk scripts, repetitive AI disclaimers, invented memory, false human/sentience claims, dependency-building, and claims of unconfirmed actions.
+- The existing canonical `ConversationService` already composes `DEFAULT_PERSONA.system_guidance()` into its system context; no parallel conversation engine was introduced. CLI chat now presents a natural Yuki greeting and simple `You:` / `Yuki:` turn labels.
+- Added focused persona regression tests and `docs/YUKI_CONVERSATIONAL_PERSONA.md`. Persona remains presentation-only and cannot grant tools or permissions. Exact-head CI is required; no local test execution is claimed.
+- PR #423's older ephemeral session implementation is not merged wholesale: main already has a more capable durable, owner-scoped conversation service with generation leases and consent-aware memory. The stale PR needs selective reconciliation against that implementation.

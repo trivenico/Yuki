@@ -282,10 +282,10 @@ def run_local_chat() -> int:
     runtime = build_yuki_application_runtime()
     try:
         conversation = runtime.conversations.create(owner_id=runtime.owner_id)
-        print("Yuki is ready. Use /memory context status|enable|disable to manage memory; /quit exits.")
+        print("Yuki: Hai! I’m here. Talk to me naturally, or use /memory context status|enable|disable to manage memory. /quit exits.")
         while True:
             try:
-                user_text = input("You > ")
+                user_text = input("You: ")
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
@@ -304,7 +304,7 @@ def run_local_chat() -> int:
                 tools=[],
             )
             conversation["version"] = result["version"]
-            print("Yuki > " + result["answer"])
+            print("Yuki: " + result["answer"])
     finally:
         runtime.close()
     return 0
