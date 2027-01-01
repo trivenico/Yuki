@@ -7,11 +7,18 @@ from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 from providers.ollama import OllamaProvider
+from providers.offline import OfflineProvider
 
 
 class ProviderFactoryTests(unittest.TestCase):
     def test_default_factory_uses_real_openai_provider(self):
         self.assertIsInstance(create_provider({}), OpenAICompatibleProvider)
+
+    def test_offline_provider_is_available_without_model_or_network(self):
+        provider = create_provider({"provider": "offline"}, environ={})
+        self.assertIsInstance(provider, OfflineProvider)
+        self.assertTrue(provider.is_available())
+        self.assertIn("deterministic offline mode", provider.generate("hello").lower())
 
     def test_local_provider_requires_model_configuration(self):
         with self.assertRaisesRegex(ValueError, "model"):

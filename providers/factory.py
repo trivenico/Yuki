@@ -8,6 +8,7 @@ from core.authorization import Principal
 from providers.gemini_cli import GeminiCLIProvider
 from providers.hybrid import HybridProvider
 from providers.mock import MockProvider
+from providers.offline import OfflineProvider
 from providers.ollama import OllamaProvider
 from providers.openai_compatible import OpenAICompatibleProvider
 
@@ -36,7 +37,7 @@ def create_provider(
     # Reject unsupported provider names before constructing any adapter. In
     # particular, an invalid selection must not instantiate Ollama (which may
     # fail first because its model is unset and obscure the actual config error).
-    if selected not in {"mock", "openai", "gemini", "ollama", "hybrid"}:
+    if selected not in {"mock", "offline", "openai", "gemini", "ollama", "hybrid"}:
         raise ValueError("provider must be one of: openai, ollama, gemini, hybrid (mock is test-only).")
     cloud_auth = (cloud_authorization_gateway, cloud_principal, cloud_policy_revision)
     if any(value is not None for value in cloud_auth) and not all(value is not None for value in cloud_auth):
@@ -47,6 +48,8 @@ def create_provider(
         raise ValueError("cloud authorization dependencies are only valid for the hybrid provider.")
     if selected == "mock":
         return MockProvider()
+    if selected == "offline":
+        return OfflineProvider()
     if selected == "openai":
         model = str(env.get("YUKI_OPENAI_MODEL", cfg.get("openai_model", "gpt-4.1-mini"))).strip()
         return OpenAICompatibleProvider(

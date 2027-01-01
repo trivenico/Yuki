@@ -75,6 +75,10 @@ class ProviderConfigLoadingTests(unittest.TestCase):
         self.assertEqual(config["openai_model"], "env-model")
         self.assertEqual(config["provider_timeout_seconds"], 12.5)
 
+    def test_offline_provider_can_be_selected_without_model_configuration(self):
+        config = self._load("provider: offline\n")
+        self.assertEqual(config["provider"], "offline")
+
     def test_unknown_provider_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "provider must be one of"):
             self._load("provider: automatic-fallback\n")
