@@ -91,6 +91,36 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         )
         self.assertEqual(report["overall"], "unknown")
 
+    def test_manifest_overflow_keeps_known_incompatibilities_visible(self):
+        declarations = [
+            {"ecosystem": "python", "name": "missing-package", "specifier": ">=1.0"}
+        ] + [
+            {"ecosystem": "python", "name": "requests", "specifier": ""}
+            for _ in range(32)
+        ]
+        def installed(name):
+            if name == "missing-package":
+                raise PackageNotFoundError
+            return "2.31.0"
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": {
+                "status": "partial", "declarations": declarations,
+            }}},
+            package_version=installed,
+        )
+        self.assertEqual(report["overall"], "incompatible")
+        self.assertTrue(any(
+            item["kind"] == "manifest_package"
+            and item["name"] == "missing-package"
+            and item["status"] == "incompatible"
+            for item in report["checks"]
+        ))
+        self.assertTrue(any(
+            item["kind"] == "dependency_manifest_declarations"
+            and item["status"] == "unknown"
+            for item in report["checks"]
+        ))
+
     def test_manifest_package_without_numeric_version_is_unknown(self):
         report = build_skill_compatibility_report(
             {"source": {"dependency_manifest_inventory": {

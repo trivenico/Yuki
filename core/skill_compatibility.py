@@ -363,10 +363,9 @@ def build_skill_compatibility_report(
                 report["checks"].append({
                     "kind": "dependency_manifest_declarations",
                     "status": "unknown",
-                    "detail": "Too many dependency declarations for bounded assessment.",
+                    "detail": "Too many dependency declarations; only the first 32 were assessed.",
                 })
-            else:
-                for declaration in declarations:
+            for declaration in declarations[:32]:
                     if not isinstance(declaration, Mapping):
                         report["checks"].append({
                             "kind": "manifest_package",
