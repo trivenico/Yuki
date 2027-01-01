@@ -1,5 +1,7 @@
 # Local Yuki MVP quick start
 
+For the recommended authenticated desktop-first path on one personal laptop, see [Laptop-first Yuki setup](LAPTOP_FIRST_RUN.md). The terminal chat entry point still has a shared authenticated-session integration gap tracked in issue #347; use the authenticated desktop client for personal interactive sessions until that is closed.
+
 This guide covers the current Python-based local MVP. It does not describe Yuki as production-ready or claim that optional integrations are already configured.
 
 ## Requirements
