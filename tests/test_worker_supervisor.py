@@ -81,11 +81,12 @@ class WorkerSupervisorTests(unittest.TestCase):
                 with lock:
                     active -= 1
 
+        owner_provider_calls = []
         worker = SpecialistTaskWorker(
             self.runtime, worker_id="parallel-worker",
             service_actor_id="worker-service",
             handlers={"report-agent": concurrent_handler},
-            owner_id_provider=lambda: "alice",
+            owner_id_provider=lambda: owner_provider_calls.append("alice") or "alice",
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
@@ -93,6 +94,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(report.processed_count, 2)
         self.assertEqual(report.succeeded_count, 2)
         self.assertEqual(peak, 2)
+        self.assertEqual(owner_provider_calls, ["alice"])
 
     def test_cycle_recovers_expired_leases_without_replay(self):
         task_id = self.create_task("expired")
