@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from providers.model_evaluation import EvaluationError, HuggingFaceChatClient, evaluate_model
 
 
@@ -14,6 +15,7 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=5, help="Maximum cases to run (1-20)")
     parser.add_argument("--timeout", type=float, default=20, help="Per-request timeout (1-30 seconds)")
     parser.add_argument("--output", help="Optional new JSON report path (must not already exist)")
+    parser.add_argument("--system-prompt-file", help="Optional UTF-8 system prompt file (maximum 16,000 characters)")
     args = parser.parse_args(argv)
     try:
         with open(args.benchmark, "r", encoding="utf-8") as handle:
@@ -22,9 +24,19 @@ def main(argv=None):
             raise ValueError("benchmark JSON must be an object with a cases list")
         token = os.environ.get("HF_TOKEN", "")
         client = HuggingFaceChatClient(token, timeout=args.timeout)
-        report = evaluate_model(args.model, benchmark["cases"],
-                                lambda prompt: client.generate(args.model, prompt),
-                                max_cases=args.limit)
+        system_prompt = None
+        if args.system_prompt_file:
+            with Path(args.system_prompt_file).open("r", encoding="utf-8") as prompt_file:
+                system_prompt = prompt_file.read(16_001)
+        report = evaluate_model(
+            args.model,
+            benchmark["cases"],
+            lambda prompt, system=None: client.generate(
+                args.model, prompt, system_prompt=system
+            ),
+            max_cases=args.limit,
+            system_prompt=system_prompt,
+        )
     except (OSError, json.JSONDecodeError, ValueError, EvaluationError) as exc:
         print(f"model evaluation failed: {exc}", file=sys.stderr)
         return 2

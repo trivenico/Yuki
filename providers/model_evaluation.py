@@ -62,6 +62,26 @@ def validate_cases(cases, *, max_cases=5):
     return validated
 
 
+def validate_system_prompt(system_prompt):
+    """Validate optional system instructions without persisting their contents."""
+    if system_prompt is None:
+        return None
+    if (
+        not isinstance(system_prompt, str)
+        or not system_prompt.strip()
+        or len(system_prompt) > 16_000
+        or "\x00" in system_prompt
+    ):
+        raise ValueError("system prompt must be non-empty text up to 16000 characters")
+    try:
+        encoded = system_prompt.strip().encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("system prompt must be valid UTF-8 text") from exc
+    if len(encoded) > 64_000:
+        raise ValueError("system prompt exceeds the UTF-8 byte limit")
+    return system_prompt.strip()
+
+
 def score_response(response, expected_terms):
     """Case-insensitive expected-term coverage; a narrow proxy, not general quality."""
     if not isinstance(response, str):
@@ -86,14 +106,19 @@ class HuggingFaceChatClient:
         self.timeout = timeout
         self._opener = opener or urllib.request.build_opener(_RejectRedirects())
 
-    def generate(self, model_id, prompt):
+    def generate(self, model_id, prompt, *, system_prompt=None):
         if not isinstance(model_id, str) or not _MODEL_ID.fullmatch(model_id):
             raise ValueError("model_id must be an organization/model identifier")
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > _MAX_PROMPT_CHARS:
             raise ValueError("prompt must be non-empty and at most 8000 characters")
+        system_prompt = validate_system_prompt(system_prompt)
+        messages = []
+        if system_prompt is not None:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
         payload = json.dumps({
             "model": model_id,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": messages,
             "stream": False,
             "max_tokens": 512,
         }).encode("utf-8")
@@ -121,16 +146,26 @@ class HuggingFaceChatClient:
         return text[:20_000]
 
 
-def evaluate_model(model_id, cases, generate, *, max_cases=5):
-    """Run a caller-supplied bounded benchmark; generate(prompt) performs inference."""
+def evaluate_model(model_id, cases, generate, *, max_cases=5, system_prompt=None):
+    """Run a bounded benchmark; optionally pass one shared system prompt.
+
+    Existing one-argument generate(prompt) callbacks remain supported when no
+    system prompt is supplied. With a system prompt, callbacks receive
+    generate(prompt, system_prompt).
+    """
     if not isinstance(model_id, str) or not _MODEL_ID.fullmatch(model_id):
         raise ValueError("model_id must be an organization/model identifier")
+    system_prompt = validate_system_prompt(system_prompt)
     validated = validate_cases(cases, max_cases=max_cases)
     results = []
     for case in validated:
         started = time.monotonic()
         try:
-            response = generate(case["prompt"])
+            response = (
+                generate(case["prompt"], system_prompt)
+                if system_prompt is not None
+                else generate(case["prompt"])
+            )
             error = None
         except Exception:
             # Do not serialize exception strings; providers may include sensitive details.
@@ -150,6 +185,11 @@ def evaluate_model(model_id, cases, generate, *, max_cases=5):
         "schema_version": 1,
         "model_id": model_id,
         "source": "huggingface_inference_router",
+        "system_prompt_applied": system_prompt is not None,
+        "system_prompt_sha256": (
+            __import__("hashlib").sha256(system_prompt.encode("utf-8")).hexdigest()
+            if system_prompt is not None else None
+        ),
         "case_count": len(results),
         "successful_cases": sum(item["status"] == "ok" for item in results),
         "failed_cases": sum(item["status"] == "error" for item in results),

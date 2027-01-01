@@ -1,6 +1,6 @@
 import json
 import unittest
-from providers.model_evaluation import EvaluationError, HuggingFaceChatClient, evaluate_model, score_response, validate_cases
+from providers.model_evaluation import EvaluationError, HuggingFaceChatClient, evaluate_model, score_response, validate_cases, validate_system_prompt
 
 class Response:
     def __init__(self, data): self.data = data
@@ -23,6 +23,45 @@ class ModelEvaluationTests(unittest.TestCase):
             [{"id":"a","prompt":"x"*9000}],
         ]:
             with self.assertRaises(ValueError): validate_cases(cases)
+
+    def test_system_prompt_validation_rejects_invalid_and_unencodable_text(self):
+        self.assertEqual(validate_system_prompt("  You are Yuki.  "), "You are Yuki.")
+        self.assertIsNone(validate_system_prompt(None))
+        for value in ("", "x" * 16_001, "unsafe\\x00text", 123, "bad-" + chr(0xD800)):
+            with self.subTest(value=type(value).__name__):
+                with self.assertRaises(ValueError):
+                    validate_system_prompt(value)
+
+    def test_system_prompt_is_shared_across_cases_and_report_contains_only_digest(self):
+        seen = []
+        prompt = "You are Yuki. Never invent actions."
+        def generate(user_prompt, system_prompt):
+            seen.append((user_prompt, system_prompt))
+            return "safe response"
+        report = evaluate_model(
+            "org/model",
+            [{"id": "one", "prompt": "first"}, {"id": "two", "prompt": "second"}],
+            generate,
+            system_prompt=prompt,
+        )
+        self.assertEqual(seen, [("first", prompt), ("second", prompt)])
+        self.assertTrue(report["system_prompt_applied"])
+        import hashlib
+        self.assertEqual(
+            report["system_prompt_sha256"],
+            hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+        )
+        self.assertNotIn(prompt, json.dumps(report))
+
+    def test_http_client_places_system_message_before_user_message(self):
+        opener = Opener(json.dumps({"choices": [{"message": {"content": "hello"}}]}).encode())
+        client = HuggingFaceChatClient("hf_test_token", opener=opener)
+        client.generate("org/model", "user request", system_prompt="system rules")
+        payload = json.loads(opener.request.data.decode("utf-8"))
+        self.assertEqual(payload["messages"], [
+            {"role": "system", "content": "system rules"},
+            {"role": "user", "content": "user request"},
+        ])
 
     def test_latency_distribution_statistics(self):
         from providers.evaluation_stats import compute_stats
