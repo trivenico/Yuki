@@ -330,3 +330,29 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
         )
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
+
+
+class DynamicProjectMetadataTests(unittest.TestCase):
+    def test_pyproject_dynamic_dependency_metadata_is_reported_unknown(self):
+        raw = (
+            b'[build-system]\nrequires = ["setuptools>=69"]\n'
+            b'build-backend = "setuptools.build_meta"\n'
+            b'[project]\nname = "dynamic-demo"\n'
+            b'dynamic = ["dependencies", "optional-dependencies"]\n'
+            b'[tool.example]\n'
+        )
+        item, sha = entry("skills/demo/pyproject.toml", raw)
+        result, calls = SkillManifestInspectorTests().inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(calls, [sha])
+        self.assertTrue(any(item["group"] == "build-system" for item in result["declarations"]))
+        self.assertEqual(result["manifests"][0]["status"], "unknown")
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+    def test_malformed_pyproject_dynamic_field_is_reported_unknown(self):
+        raw = b'[project]\nname = "dynamic-demo"\ndynamic = "dependencies"\n'
+        item, sha = entry("skills/demo/pyproject.toml", raw)
+        result, _ = SkillManifestInspectorTests().inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["declarations"], [])

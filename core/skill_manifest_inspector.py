@@ -204,7 +204,16 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
     if not isinstance(project, dict):
         return {"status": "unknown", "declarations": [], "detail": "project metadata must be a table"}
     declarations = []
-    unknown = False
+    # PEP 621 allows build backends to provide dependency metadata dynamically.
+    # A static scan cannot safely infer those requirements, so retain any
+    # discoverable declarations but never classify this manifest as complete.
+    dynamic = project.get("dynamic", [])
+    unknown = (
+        not isinstance(dynamic, list)
+        or len(dynamic) > 32
+        or any(not isinstance(field, str) or not field or len(field) > 64 for field in dynamic)
+        or bool(dynamic)
+    )
     requires_python = project.get("requires-python")
     if requires_python is not None:
         if not isinstance(requires_python, str) or not requires_python or len(requires_python) > 160:
