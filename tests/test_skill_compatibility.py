@@ -41,6 +41,56 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertFalse(report["execution_performed"])
         self.assertFalse(report["dependency_installation_performed"])
 
+    def test_partial_manifest_inventory_assesses_direct_python_packages(self):
+        inventory = {
+            "status": "partial",
+            "detail": "Lockfile and transitive dependencies remain unresolved.",
+            "declarations": [
+                {"ecosystem": "python", "name": "requests", "specifier": ">=2.0"},
+                {"ecosystem": "python", "name": "missing-package", "specifier": ">=1.0"},
+                {"ecosystem": "npm", "name": "left-pad", "specifier": "^1.0.0"},
+            ],
+        }
+        def installed(name):
+            if name == "requests":
+                return "2.31.0"
+            raise PackageNotFoundError
+
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": inventory}},
+            package_version=installed,
+        )
+        checks = [item for item in report["checks"] if item["kind"] != "dependency_manifest_inventory"]
+        self.assertEqual(
+            [(item["kind"], item["name"], item["status"]) for item in checks],
+            [
+                ("manifest_package", "requests", "compatible"),
+                ("manifest_package", "missing-package", "incompatible"),
+                ("manifest_dependency", "left-pad", "unknown"),
+            ],
+        )
+        self.assertEqual(report["overall"], "incompatible")
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
+    def test_partial_manifest_inventory_caps_declaration_assessment(self):
+        inventory = {
+            "status": "partial",
+            "declarations": [
+                {"ecosystem": "python", "name": "requests", "specifier": ""}
+                for _ in range(33)
+            ],
+        }
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": inventory}},
+            package_version=lambda _name: "2.31.0",
+        )
+        self.assertIn(
+            "Too many dependency declarations for bounded assessment.",
+            [item["detail"] for item in report["checks"]],
+        )
+        self.assertEqual(report["overall"], "unknown")
+
     def test_missing_declaration_is_not_misreported_as_compatible(self):
         report = build_skill_compatibility_report({})
         self.assertEqual(report["overall"], "not_declared")
