@@ -339,8 +339,23 @@ def build_skill_compatibility_report(
     if dependency_inventory_declared:
         if isinstance(dependency_inventory, Mapping):
             inventory_status = dependency_inventory.get("status")
-            inventory_detail = dependency_inventory.get("detail")
-            declarations = dependency_inventory.get("declarations")
+            assessment = dependency_inventory.get("assessment")
+            if "assessment" in dependency_inventory:
+                # The pinned importer stores the bounded inspector result under
+                # "assessment". Do not fall back to an outer declaration list
+                # when this explicitly supplied nested assessment is malformed.
+                if isinstance(assessment, Mapping):
+                    inventory_detail = assessment.get("detail")
+                    declarations = assessment.get("declarations")
+                    if not isinstance(inventory_status, str):
+                        inventory_status = assessment.get("status")
+                else:
+                    inventory_detail = None
+                    declarations = None
+            else:
+                # Accept the earlier flat inventory shape for persisted records.
+                inventory_detail = dependency_inventory.get("detail")
+                declarations = dependency_inventory.get("declarations")
         else:
             inventory_status = None
             inventory_detail = None
@@ -376,7 +391,7 @@ def build_skill_compatibility_report(
                 ecosystem = declaration.get("ecosystem")
                 name = declaration.get("name")
                 specifier = declaration.get("specifier")
-                if ecosystem != "python":
+                if ecosystem not in {"python", "python-pep508"}:
                     report["checks"].append({
                         "kind": "manifest_dependency",
                         "name": _display_untrusted_name(name),

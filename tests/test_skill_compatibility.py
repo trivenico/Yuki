@@ -73,6 +73,53 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertFalse(report["execution_performed"])
         self.assertFalse(report["dependency_installation_performed"])
 
+    def test_nested_importer_assessment_checks_pep508_python_declarations(self):
+        inventory = {
+            "status": "partial",
+            "detail": "Pinned repository inventory.",
+            "assessment": {
+                "schema_version": 1,
+                "status": "partial",
+                "detail": "PEP 508 markers and transitive dependencies remain unresolved.",
+                "declarations": [
+                    {"ecosystem": "python-pep508", "name": "PyYAML", "specifier": ">=6.0"},
+                    {"ecosystem": "python-pep508", "name": "missing-dist", "specifier": ">=1.0"},
+                ],
+                "execution_performed": False,
+                "dependency_installation_performed": False,
+            },
+        }
+        def installed(name):
+            if name.lower() == "pyyaml":
+                return "6.0.2"
+            raise PackageNotFoundError
+
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": inventory}},
+            package_version=installed,
+        )
+        checks = [item for item in report["checks"] if item["kind"] == "manifest_package"]
+        self.assertEqual(
+            [(item["name"], item["status"]) for item in checks],
+            [("PyYAML", "compatible"), ("missing-dist", "incompatible")],
+        )
+        self.assertEqual(report["overall"], "incompatible")
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
+    def test_malformed_nested_assessment_does_not_fall_back_to_outer_declarations(self):
+        report = build_skill_compatibility_report({
+            "source": {"dependency_manifest_inventory": {
+                "status": "partial",
+                "assessment": None,
+                "declarations": [
+                    {"ecosystem": "python", "name": "missing-dist", "specifier": ">=1.0"}
+                ],
+            }}
+        }, package_version=lambda _name: (_ for _ in ()).throw(PackageNotFoundError()))
+        self.assertEqual(report["overall"], "unknown")
+        self.assertFalse(any(item["kind"] == "manifest_package" for item in report["checks"]))
+
     def test_partial_manifest_inventory_caps_declaration_assessment(self):
         inventory = {
             "status": "partial",
