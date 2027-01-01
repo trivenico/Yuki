@@ -170,6 +170,61 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
         self.assertTrue(any(x["reason"] == "manifest_count_limit" for x in result["unresolved"]))
 
+    def test_invalid_blob_metadata_is_rejected_without_fetch(self):
+        calls = []
+        entries = [
+            {"path": "skills/demo/requirements.txt", "type": "blob", "mode": "100644",
+             "sha": "A" * 40, "size": 10},
+            {"path": "skills/demo/package.json", "type": "blob", "mode": "100644",
+             "sha": "b" * 40, "size": True},
+        ]
+        result = inspect_dependency_manifests(
+            entries, skill_directory="skills/demo",
+            fetch_blob=lambda sha, size: calls.append((sha, size)) or b"x" * size,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            {item["reason"] for item in result["unresolved"]},
+            {"invalid_blob_metadata"},
+        )
+
+    def test_blob_size_mismatch_fails_closed(self):
+        item, _sha = entry("skills/demo/requirements.txt", b"requests>=2")
+        result = inspect_dependency_manifests(
+            [item], skill_directory="skills/demo",
+            fetch_blob=lambda _sha, _size: b"short",
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["manifests"], [])
+        self.assertEqual(result["declarations"], [])
+        self.assertEqual(
+            result["unresolved"][0]["reason"],
+            "blob_fetch_or_verification_failed",
+        )
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+    def test_aggregate_manifest_byte_limit_stops_further_fetches(self):
+        raw = b"requests>=2"
+        first, first_sha = entry("skills/demo/requirements-a.txt", raw)
+        second, second_sha = entry("skills/demo/requirements-b.txt", raw)
+        # Keep the public per-file limit intact while exercising aggregate
+        # accounting without allocating a multi-megabyte test fixture.
+        from unittest.mock import patch
+        from core import skill_manifest_inspector
+        with patch.object(skill_manifest_inspector, "MAX_TOTAL_BYTES", len(raw)):
+            calls = []
+            blobs = {first_sha: raw, second_sha: raw}
+            result = inspect_dependency_manifests(
+                [second, first], skill_directory="skills/demo",
+                fetch_blob=lambda sha, size: calls.append(sha) or blobs[sha],
+            )
+        self.assertEqual(calls, [first_sha])
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["bytes_inspected"], len(raw))
+        self.assertEqual(result["unresolved"][0]["reason"], "aggregate_size_limit")
+
     def test_executable_and_symlink_entries_are_not_fetched(self):
         executable, _ = entry("skills/demo/requirements.txt", b"x==1.0", mode="100755")
         symlink, _ = entry("skills/demo/vendor/requirements-dev.txt", b"x==1.0", mode="120000")
