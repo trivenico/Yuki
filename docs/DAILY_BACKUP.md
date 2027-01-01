@@ -1,65 +1,21 @@
-# Daily backup scripts
+# Daily Backup and Restore
 
-These scripts make timestamped archives of Yuki's **local data directory**. They do not upload data, install software, encrypt archives, or guarantee that an application-specific database is transactionally consistent. Stop Yuki before backing up if its JSON files may be changing.
+Yuki's backup scripts create local archives of selected application data. Treat every archive as sensitive: it can contain private memory, settings, task history and credentials metadata.
 
-## Linux / macOS
+## Restore
 
-From the repository root:
-
-```sh
-sh scripts/daily_backup.sh
-```
-
-Defaults:
-- Source: `YUKI_HOME` if set, otherwise `./YukiData`
-- Destination: `YUKI_BACKUP_DIR` if set, otherwise `./BACKUP/YukiData`
-- Retention: 14 days
-
-Override source and destination with positional arguments:
+Stop Yuki before creating or restoring backups. Restore into a new, non-existent directory:
 
 ```sh
-sh scripts/daily_backup.sh "/media/my-ssd/YukiData" "/media/backup-drive/YukiBackups"
+python scripts/restore_backup.py "/path/to/yuki-data-YYYYMMDD_HHMMSS.tar.gz" "/path/to/new-restore-directory"
 ```
 
-Optional retention setting: `YUKI_BACKUP_RETENTION_DAYS=30`.
+On Windows, pass the ZIP archive instead. The restore utility rejects absolute paths, traversal, links, special files, duplicate members and oversized archives. It stages extraction in a temporary sibling directory and publishes it atomically without replacing an existing destination. Linux uses `renameat2(RENAME_NOREPLACE)`; Windows uses non-overwriting `os.rename`. Other platforms fail closed until an equivalent atomic primitive is implemented.
 
-The script requires standard `tar`, `find`, and shell utilities. It validates the archive before publishing it and deletes only matching Yuki archive files older than the configured retention period.
+Review restored files and configuration before pointing Yuki at them.
 
-## Windows
+## Operational limitations
 
-Double-click `scripts/daily_backup.bat` or run it from Command Prompt:
+The restore utility validates archive structure; it does not authenticate archive origin, verify a cryptographic signature, decrypt backups, or prove that running SQLite databases were captured consistently. Stop Yuki before backup creation. Encryption, authenticated manifests, database-aware online snapshots, retention policy and automated restore drills remain separate production requirements.
 
-```bat
-scripts\daily_backup.bat
-```
-
-You can pass source and destination directories:
-
-```bat
-scripts\daily_backup.bat "E:\YukiData" "F:\YukiBackups"
-```
-
-Defaults and environment overrides match the Unix script: `YUKI_HOME`, `YUKI_BACKUP_DIR`, and `YUKI_BACKUP_RETENTION_DAYS`. The script uses the Windows-provided PowerShell `Compress-Archive` command and does not install packages.
-
-## Schedule it daily
-
-Scheduling is intentionally **not automatic**.
-
-- Linux/macOS: use your user crontab or OS scheduler to run the script once daily. Use absolute paths and log output to a private file. Example cron entry (edit paths for your machine):
-
-  ```cron
-  0 3 * * * /bin/sh "/absolute/path/to/Yuki/scripts/daily_backup.sh" >> "$HOME/yuki-backup.log" 2>&1
-  ```
-
-- Windows: create a Task Scheduler task that runs `cmd.exe` with arguments `/c "C:\absolute\path\to\Yuki\scripts\daily_backup.bat"`. Set the correct working directory and choose a time when the SSD is connected and unlocked.
-
-Neither scheduler can back up an SSD that is disconnected. Test a manual backup and restore before scheduling unattended runs.
-
-## Security and restore
-
-- Prefer an encrypted SSD/backup volume. These scripts create archives but do not encrypt them.
-- Keep at least one separate backup copy; do not use the same physical drive as the only backup.
-- Never store backups in the Git repository; `BACKUP/` is ignored by Git.
-- Archives may contain sensitive memories, health/habit data, reminders and other private records. Protect access and remove old backups securely according to your device's storage policy.
-- Test restoration into a **new empty directory** before relying on backups. On Unix, inspect with `tar -tzf backup.tar.gz` and extract with `tar -xzf backup.tar.gz -C /path/to/restore`. On Windows, use File Explorer or PowerShell `Expand-Archive` into a new folder.
-- These scripts archive files as they are found. Stop Yuki first to avoid copying files while they are being updated. They do not perform database-aware snapshots.
+Keep at least one backup on a separate physical device. Do not store backups in the Git repository.
