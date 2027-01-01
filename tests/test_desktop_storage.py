@@ -43,6 +43,22 @@ class DesktopStorageTests(unittest.TestCase):
             with self.assertRaisesRegex(DesktopStorageError, "symbolic link"):
                 prepare_private_desktop_root(link)
 
+    def test_rejects_symlink_in_existing_parent_chain(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks are unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            target = base / "target"
+            target.mkdir()
+            link = base / "linked-parent"
+            try:
+                link.symlink_to(target, target_is_directory=True)
+            except OSError:
+                self.skipTest("symlink creation is not permitted")
+            with self.assertRaisesRegex(DesktopStorageError, "path contains"):
+                prepare_private_desktop_root(link / ".yuki")
+            self.assertFalse((target / ".yuki").exists())
+
     def test_rejects_non_directory_root(self):
         with tempfile.TemporaryDirectory() as directory:
             file_path = Path(directory) / "not-a-directory"
