@@ -38,13 +38,21 @@ class SkillPackTests(unittest.TestCase):
 
     def test_skill_markdown_preserves_and_validates_dependency_metadata(self):
         raw = (
-            b"---\\nname: root_helper\\ndescription: Root helper\\n"
-            b"skill_version: 1.2.0\\n"
-            b"dependencies:\\n  skills:\\n    - id: writer_helper\\n      version: \">=1.0,<2.0\"\\n"
-            b"  python:\\n    - name: PyYAML\\n      version: \">=6.0,<7.0\"\\n"
-            b"python_compatibility: \">=3.10,<3.14\"\\n"
-            b"---\\nUse only as bounded task guidance.\\n"
-        )
+            "---\n"
+            "name: root_helper\n"
+            "description: Root helper\n"
+            "skill_version: 1.2.0\n"
+            "dependencies:\n"
+            "  skills:\n"
+            "    - id: writer_helper\n"
+            "      version: \">=1.0,<2.0\"\n"
+            "  python:\n"
+            "    - name: PyYAML\n"
+            "      version: \">=6.0,<7.0\"\n"
+            "python_compatibility: \">=3.10,<3.14\"\n"
+            "---\n"
+            "Use only as bounded task guidance.\n"
+        ).encode("utf-8")
         manifest = read_skill_pack_bytes(raw, ".md")
         self.assertEqual(manifest["dependencies"]["python"][0]["name"], "pyyaml")
         self.assertEqual(manifest["skill_version"], "1.2.0")
