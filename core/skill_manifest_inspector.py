@@ -213,7 +213,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
             unresolved.append({"path": path, "reason": "aggregate_size_limit"})
             break
         total += size
-        if name not in {"requirements.txt", "package.json", "pyproject.toml"} and not (name.startswith("requirements-") and name.endswith(".txt")):
+        if name not in {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg"} and not (name.startswith("requirements-") and name.endswith(".txt")):
             unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_manifest_format"})
             continue
         try:
