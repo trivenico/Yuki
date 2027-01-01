@@ -26,7 +26,7 @@ class SafeBrowser:
             if not isinstance(value, str) or not value or len(value) > 253:
                 raise ValueError("browser allow-list entries must be bounded hostnames.")
             host = value.lower().rstrip(".")
-            if host != value.lower().rstrip(".") or any(
+            if any(
                 char in host for char in ("/", "\\", ":", "@", "*", " ")
             ):
                 raise ValueError("browser allow-list entries must be exact hostnames.")

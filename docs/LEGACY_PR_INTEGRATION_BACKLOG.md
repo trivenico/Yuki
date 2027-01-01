@@ -5355,3 +5355,10 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - Dashboard values come from existing authenticated provider, OAuth connection, and conversation APIs. Manual refresh is provided; sign-out clears displayed session values. No new backend authority or background actions were introduced.
 - The dashboard explicitly disclaims background microphone/camera capture and does not imply host, worker, or sensor health. PR #1383 was closed as superseded after the useful UI delta was ported.
 - Exact-head CI was not yet available at the time of this entry. No local browser tests were run and no validation pass is claimed.
+
+## Browser reader hardening — 2027-01-01
+
+- Hardened `automation/browser.py` on main (commit `18e3374d464228a41fc7e49e0d2e46b88ed76bc9`): validate constructor policy and bounded timeouts, enforce HTTPS/443 and exact allow-listed hosts, reject unresolved/private DNS answers, repeat validation for every intercepted request (including redirects and subresources), and close Playwright context/browser in a `finally` path.
+- Added `tests/test_browser.py` (commit `211615df244293cf21839e315f4b0f185b8d8dcd`) for allow-list/URL/DNS policy and resource cleanup.
+- This remains a read-only browser reader, not arbitrary browser interaction. DNS validation cannot pin Chromium's actual socket destination; production deployments still require network-layer egress enforcement against rebinding and private destinations.
+- GitHub Actions results have not yet been observed for the exact latest head; no test pass is claimed.
