@@ -1,5 +1,6 @@
 """Security tests for bounded, read-only dependency manifest inspection."""
 import hashlib
+import json
 import unittest
 from core.skill_manifest_inspector import inspect_dependency_manifests
 
@@ -68,6 +69,16 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertEqual([x["name"] for x in result["declarations"]], ["requests", "package", "pytest"])
         self.assertEqual(result["declarations"][2]["group"], "test")
         self.assertTrue(all(x["blob_sha"] == sha for x in result["declarations"]))
+        self.assertFalse(result["execution_performed"])
+
+    def test_package_json_truncated_aggregate_inventory_is_unknown(self):
+        packages = {f"dependency-{index}": "^1.0.0" for index in range(257)}
+        raw = json.dumps({"dependencies": packages}).encode("utf-8")
+        item, sha = entry("skills/demo/package.json", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(len(result["declarations"]), 256)
+        self.assertEqual(calls, [sha])
         self.assertFalse(result["execution_performed"])
 
     def test_setup_cfg_inventories_runtime_build_and_extra_requirements(self):
