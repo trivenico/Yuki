@@ -366,6 +366,39 @@ class DurableSkillWorkerTests(unittest.TestCase):
             thread.join(timeout=2)
             self.engine.heartbeat = original_heartbeat
 
+    def test_heartbeat_loss_takes_precedence_when_invocation_also_raises(self):
+        import threading
+
+        heartbeat_failed = threading.Event()
+
+        def lose_heartbeat(task_id, worker_id, *, lease_generation, lease_seconds=60):
+            heartbeat_failed.set()
+            raise RuntimeError("simulated lease renewal failure")
+
+        class RaisingRuntime:
+            def invoke(self, _skill_name, _argument):
+                self.assertion = heartbeat_failed.wait(timeout=2)
+                if not self.assertion:
+                    raise AssertionError("heartbeat did not run")
+                raise RuntimeError("invocation failed after lease loss")
+
+        task = self.submit("read_demo", "lease-loss-and-error", key="heartbeat-loss-and-error")
+        self.approvals.approve("read_demo", "lease-loss-and-error")
+        original_heartbeat = self.engine.heartbeat
+        self.engine.heartbeat = lose_heartbeat
+        try:
+            worker = DurableSkillWorker(
+                self.engine, RaisingRuntime(), worker_id="heartbeat-error-worker",
+                lease_seconds=2, heartbeat_interval_seconds=0.05,
+            )
+            result = worker.run_once()
+        finally:
+            self.engine.heartbeat = original_heartbeat
+
+        self.assertEqual(result["status"], "lease_lost_outcome_unknown")
+        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(self.engine.get_task(task["id"])["state"], "running")
+
     def test_heartbeat_loss_never_reports_side_effecting_invocation_as_success(self):
         import threading
         import time

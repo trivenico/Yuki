@@ -69,8 +69,15 @@ class DurableSkillWorker:
             daemon=True,
         )
         heartbeat_thread.start()
+        invocation_error: BaseException | None = None
+        result = None
         try:
             result = self.runtime.invoke(skill_name, argument)
+        except BaseException as error:
+            # Defer propagating invocation errors until the heartbeat thread is
+            # joined and its lease status is known. A simultaneous lease loss
+            # takes precedence: the invocation outcome is then unreconciled.
+            invocation_error = error
         finally:
             stop.set()
             heartbeat_thread.join(timeout=max(1.0, self.heartbeat_interval_seconds + 0.5))
@@ -81,6 +88,8 @@ class DurableSkillWorker:
             raise _LeaseHeartbeatError("task lease heartbeat did not stop cleanly")
         if heartbeat_errors:
             raise _LeaseHeartbeatError("task lease heartbeat failed") from heartbeat_errors[0]
+        if invocation_error is not None:
+            raise invocation_error
         return result
 
     def run_once(self) -> dict[str, Any]:
