@@ -406,10 +406,14 @@ class SkillPackTests(unittest.TestCase):
             read_skill_pack(duplicate)
         alias = self.root / "alias.md"
         alias.write_text(
-            "---\nname: alias_helper\ndescription: Alias\nmetadata: &meta {}\ncopy: *meta\n---\nBody\n",
+            "---\n"
+            "name: alias_helper\n"
+            "description: Alias\n"
+            "metadata: {first: &shared [safe], second: *shared}\n"
+            "---\nBody\n",
             encoding="utf-8",
         )
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "YAML anchors and aliases are not supported"):
             read_skill_pack(alias)
 
     def test_agent_skills_markdown_rejects_unknown_frontmatter_fields(self):
