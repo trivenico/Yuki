@@ -110,10 +110,8 @@ def build_skill_compatibility_report(
         and len(candidate_python) in {2, 3}
         and all(type(part) is int and 0 <= part <= 999 for part in candidate_python)
     ):
-        environment_python = candidate_python
         environment_python_text = ".".join(str(part) for part in candidate_python)
     else:
-        environment_python = None
         environment_python_text = "unknown"
     environment_platform = _current_platform(
         platform.system() if system is None else system
