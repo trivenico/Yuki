@@ -260,6 +260,7 @@ def build_local_worker_runtime(
         worker_id="yuki-local-worker",
         service_actor_id=WORKER_SERVICE_ACTOR,
         handlers=handlers,
+        owner_id_provider=lambda: owner_actor_id,
         activation_registry=activation_registry,
     )
     learning_reconciliation_worker = LearningReconciliationWorker(
