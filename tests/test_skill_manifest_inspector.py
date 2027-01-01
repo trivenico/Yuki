@@ -60,10 +60,10 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertFalse(result["execution_performed"])
 
     def test_pyproject_toml_dependency_inventory_is_explicitly_unresolved(self):
-        raw = b'[project]\\ndependencies = ["requests>=2", "package @ https://example.invalid/pkg"]\\n[project.optional-dependencies]\\ntest = ["pytest>=8"]\\n'
+        raw = b'[project]\ndependencies = ["requests>=2", "package @ https://example.invalid/pkg"]\n[project.optional-dependencies]\ntest = ["pytest>=8"]\n'
         item, sha = entry("skills/demo/pyproject.toml", raw)
         result, calls = self.inspect([item], {sha: raw})
-        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["status"], "partial")
         self.assertEqual(calls, [sha])
         self.assertEqual([x["name"] for x in result["declarations"]], ["requests", "package", "pytest"])
         self.assertEqual(result["declarations"][2]["group"], "test")
@@ -71,7 +71,7 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertFalse(result["execution_performed"])
 
     def test_malformed_or_duplicate_pyproject_toml_fails_closed(self):
-        for raw in (b"[project\\ndependencies=[]", b"[project]\\ndependencies=[]\\ndependencies=[]"):
+        for raw in (b"[project\ndependencies=[]", b"[project]\ndependencies=[]\ndependencies=[]"):
             item, sha = entry("skills/demo/pyproject.toml", raw)
             result, _ = self.inspect([item], {sha: raw})
             self.assertEqual(result["status"], "unknown")
