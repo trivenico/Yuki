@@ -1842,5 +1842,38 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         self.assertEqual(self.jobs.list_jobs("another-owner"), [])
 
 
+    def test_reservation_operation_boundaries_reject_unencodable_text(self):
+        jobs = InferenceJobService(
+            self.database, self.pairing, cipher=self._reservation_test_cipher()
+        )
+        operation = self._begin_reservation_operation(
+            jobs, "owner", self.job.job_id,
+            device_id=self.device.device.device_id,
+            idempotency_key="reject-unencodable-journal-boundaries",
+            operation_kind="cancel",
+        )
+        invalid_owner = "owner-" + chr(0xD800)
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            jobs.record_reservation_operation_outcome(
+                invalid_owner, operation.operation_id,
+                lease_token="a" * 43,
+                reservation_id="0000000000000000000000000000000e",
+                fencing_token=14,
+            )
+        with self.assertRaisesRegex(ValueError, "invalid_owner"):
+            jobs.transition_reservation_operation(
+                invalid_owner, operation.operation_id, state="abandoned",
+            )
+        with self.assertRaisesRegex(ValueError, "invalid_completion_result"):
+            jobs.transition_reservation_operation(
+                "owner", operation.operation_id, state="abandoned",
+                completion_result=chr(0xD800),
+            )
+        persisted = jobs.get_reservation_operation("owner", operation.operation_id)
+        self.assertEqual(persisted.state, "pending")
+        self.assertIsNone(persisted.reservation_id)
+        self.assertIsNone(persisted.completion_result)
+
+
 if __name__ == "__main__":
     unittest.main()

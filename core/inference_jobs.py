@@ -534,7 +534,8 @@ class InferenceJobService:
   or retries that call.
   """
   if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)):
    raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
    raise ValueError("invalid_reservation_operation_id")
@@ -610,7 +611,8 @@ class InferenceJobService:
   or stale expected states are rejected.
   """
   if self._cipher is None: raise RuntimeError("inference_payload_cipher_required")
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)):
    raise ValueError("invalid_owner")
   if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
    raise ValueError("invalid_reservation_operation_id")
@@ -620,7 +622,7 @@ class InferenceJobService:
    raise ValueError("invalid_reservation_id")
   if fencing_token is not None and (type(fencing_token)!=int or fencing_token<=0):
    raise ValueError("invalid_reservation_fencing_token")
-  if completion_result is not None and (not isinstance(completion_result,str) or len(completion_result.encode("utf-8"))>256000):
+  if completion_result is not None and (not isinstance(completion_result,str) or not _is_utf8_bounded(completion_result,256000)):
    raise ValueError("invalid_completion_result")
   if target_status is not None and (not isinstance(target_status,str) or target_status not in {"succeeded","failed"}):
    raise ValueError("invalid_reservation_target_status")
