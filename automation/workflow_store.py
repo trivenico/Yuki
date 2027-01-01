@@ -566,11 +566,13 @@ class WorkflowRunStore:
         else:
             lease_owner = None
 
-        now_dt = datetime.now(timezone.utc)
-        now = now_dt.isoformat()
-        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat() if to_state == "running" else None
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Lease validity and new lease expiry must use time sampled only
+            # after acquiring the SQLite write lock.
+            now_dt = datetime.now(timezone.utc)
+            now = now_dt.isoformat()
+            lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat() if to_state == "running" else None
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
@@ -700,9 +702,9 @@ class WorkflowRunStore:
         if type(expected_version) is not int or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer.")
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
-        now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = _now()
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")
@@ -741,11 +743,11 @@ class WorkflowRunStore:
             or len(owner_id) > 256 or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)
         ):
             raise ValueError("owner_id must be non-empty bounded text.")
-        now_dt = datetime.now(timezone.utc)
-        now = now_dt.isoformat()
         changed: list[WorkflowRun] = []
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            now_dt = datetime.now(timezone.utc)
+            now = now_dt.isoformat()
             if owner_id is None:
                 rows = db.execute(
                     "SELECT * FROM workflow_runs WHERE state='running' "
@@ -821,9 +823,11 @@ class WorkflowRunStore:
         ):
             raise ValueError("error_code must be a bounded machine-readable code.")
         result_json = None if result is None else _bounded_json(result, _MAX_RESULT_BYTES, "result")
-        now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # Re-evaluate lease expiry after the write lock is acquired; a
+            # caller may have waited long enough for the worker lease to expire.
+            now = _now()
             row = db.execute("SELECT * FROM workflow_runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
                 raise KeyError("workflow run not found.")

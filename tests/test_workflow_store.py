@@ -294,6 +294,61 @@ class WorkflowRunStoreTests(unittest.TestCase):
         self.assertEqual(unchanged.version, claimed.version)
         self.assertEqual(unchanged.lease_owner, "worker-lock-wait")
 
+    def test_terminal_transition_rechecks_lease_after_waiting_for_write_lock(self):
+        queued = self.create(key="terminal-after-lock-wait")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+        claimed = self.store.claim_next(worker_id="worker-terminal-lock-wait", lease_seconds=1)
+        self.assertEqual(claimed.run_id, approved.run_id)
+
+        lock = sqlite3.connect(self.store.database_path, timeout=5.0)
+        lock.execute("BEGIN IMMEDIATE")
+        clock_called = threading.Event()
+        real_now = __import__("automation.workflow_store", fromlist=["_now"])._now
+
+        def observed_now():
+            clock_called.set()
+            return real_now()
+
+        outcome = []
+
+        def complete():
+            try:
+                with patch("automation.workflow_store._now", observed_now):
+                    outcome.append(self.store.transition_with_event(
+                        claimed.run_id, expected_version=claimed.version,
+                        to_state="succeeded", event_kind="task.completed",
+                        actor_id="worker-terminal-lock-wait",
+                        event_payload={"state_version": claimed.version + 1},
+                        result={"ok": True},
+                        expected_lease_owner="worker-terminal-lock-wait",
+                    ))
+            except BaseException as exc:
+                outcome.append(exc)
+
+        worker = threading.Thread(target=complete)
+        try:
+            worker.start()
+            # A correct implementation cannot sample the clock before the
+            # SQLite write lock is released.
+            clock_called.wait(timeout=0.5)
+            time.sleep(1.1)
+        finally:
+            lock.rollback()
+            lock.close()
+            worker.join(timeout=5)
+
+        self.assertFalse(worker.is_alive(), "terminal transition did not leave SQLite lock wait")
+        self.assertEqual(len(outcome), 1)
+        self.assertIsInstance(outcome[0], WorkflowConflict)
+        unchanged = self.store.get(claimed.run_id)
+        self.assertEqual(unchanged.state, "running")
+        self.assertEqual(unchanged.version, claimed.version)
+        self.assertEqual(unchanged.lease_owner, "worker-terminal-lock-wait")
+        self.assertEqual(self.store.list_task_events(claimed.run_id), [])
+
     def test_terminal_event_transition_requires_live_matching_lease_atomically(self):
         queued = self.create(key="terminal-lease-fence")
         approved = self.store.approve(
