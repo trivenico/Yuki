@@ -266,6 +266,11 @@ def create_app():
             auth, skill_proposal_store, skill_promotion_gate,
         )
         startup_resources.append(skill_proposal_service)
+        # The API runtime builder owns rollback once invoked: it closes the
+        # supplied resources on validation, application-composition, and wrapper
+        # construction failures. Mark transfer before the call to avoid closing
+        # non-idempotent resources a second time in this launcher's exception path.
+        ownership_transferred = True
         runtime = build_conversation_runtime(
             config, auth_service=auth, agent_loop=agent_loop,
             provider_catalog=provider_manager.catalog,
@@ -289,9 +294,6 @@ def create_app():
             skill_proposal_service=skill_proposal_service,
             owned_resources=tuple(startup_resources),
         )
-        # Transfer ownership only after composition succeeds. If the runtime
-        # builder raises, the launcher remains responsible for closing providers.
-        ownership_transferred = True
         return runtime
     except Exception:
         if not ownership_transferred:
