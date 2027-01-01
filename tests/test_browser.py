@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 from automation.browser import BrowserAutomationError, SafeBrowser
@@ -64,6 +65,25 @@ class SafeBrowserTests(unittest.TestCase):
 
             def goto(self, _url, wait_until):
                 self.assert_wait = wait_until
+
+                class Route:
+                    def __init__(self, url):
+                        self.request = types.SimpleNamespace(url=url)
+                        self.continued = mock.Mock()
+                        self.aborted = mock.Mock()
+
+                    def continue_(self):
+                        self.continued()
+
+                    def abort(self):
+                        self.aborted()
+
+                allowed = Route("https://example.com/script.js")
+                blocked = Route("https://not-allowed.example/script.js")
+                self.guard(allowed)
+                self.guard(blocked)
+                self.allowed_route = allowed
+                self.blocked_route = blocked
                 return types.SimpleNamespace(status=200)
 
             def title(self):
@@ -75,7 +95,7 @@ class SafeBrowserTests(unittest.TestCase):
         page = Page()
         context = types.SimpleNamespace(
             new_page=lambda: page,
-            close=unittest.mock.Mock(),
+            close=mock.Mock(),
         )
         browser = types.SimpleNamespace(
             new_context=lambda **_kwargs: context,
@@ -113,6 +133,8 @@ class SafeBrowserTests(unittest.TestCase):
 
         self.assertEqual(result["status"], 200)
         self.assertEqual(result["interaction"], "read-only")
+        page.allowed_route.continued.assert_called_once()
+        page.blocked_route.aborted.assert_called_once()
         context_close.assert_called_once()
         browser_close.assert_called_once()
         self.assertEqual(lifecycle, ["context.close", "browser.close", "playwright.stop"])
