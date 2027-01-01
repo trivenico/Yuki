@@ -117,6 +117,23 @@ class ResourceProfileTests(unittest.TestCase):
             self.assertIn(limit, mapped)
             self.assertEqual(_detect_cgroup_memory_limit_bytes(mapped), 384 * 1024 ** 2)
 
+    def test_cgroup_namespace_root_maps_to_mount_root(self):
+        cgroup = "0::/\n"
+        mountinfo = (
+            "29 23 0:26 /docker/container-123 /sys/fs/cgroup "
+            "rw - cgroup2 cgroup rw,memory\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            mount = Path(directory) / "cgroup"
+            limit = mount / "memory.max"
+            limit.write_text(str(320 * 1024 ** 2), encoding="ascii")
+            mapped = _cgroup_memory_limit_paths(
+                cgroup,
+                mountinfo.replace("/sys/fs/cgroup", str(mount)),
+            )
+            self.assertIn(limit, mapped)
+            self.assertEqual(_detect_cgroup_memory_limit_bytes(mapped), 320 * 1024 ** 2)
+
     def test_cgroup_path_traversal_is_ignored(self):
         cgroup = "0::/../../outside\\n"
         mountinfo = (

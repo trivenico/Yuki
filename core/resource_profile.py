@@ -76,7 +76,11 @@ def _cgroup_memory_limit_paths(cgroup_text: str, mountinfo_text: str) -> tuple[P
             continue
 
         root = root.rstrip("/") or "/"
-        if root == "/":
+        if member_path == "/":
+            # In a cgroup namespace, procfs reports the namespace root even
+            # when mountinfo exposes a non-root host cgroup mount root.
+            relative = ""
+        elif root == "/":
             relative = member_path.lstrip("/")
         elif member_path == root:
             relative = ""
