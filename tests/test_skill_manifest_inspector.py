@@ -70,6 +70,24 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertTrue(all(x["blob_sha"] == sha for x in result["declarations"]))
         self.assertFalse(result["execution_performed"])
 
+    def test_setup_cfg_inventories_runtime_build_and_extra_requirements(self):
+        raw = b"[options]\ninstall_requires =\n    requests>=2\nsetup_requires =\n    wheel>=0.40\n[options.extras_require]\ntest =\n    pytest>=8\n"
+        item, sha = entry("skills/demo/setup.cfg", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(calls, [sha])
+        self.assertEqual([x["name"] for x in result["declarations"]], ["requests", "wheel", "pytest"])
+        self.assertEqual([x["group"] for x in result["declarations"]], ["runtime", "build", "extra:test"])
+        self.assertTrue(all(x["blob_sha"] == sha for x in result["declarations"]))
+        self.assertFalse(result["execution_performed"])
+
+    def test_malformed_or_duplicate_setup_cfg_fails_closed(self):
+        for raw in (b"[options\ninstall_requires = requests", b"[options]\ninstall_requires = requests\ninstall_requires = evil"):
+            item, sha = entry("skills/demo/setup.cfg", raw)
+            result, _ = self.inspect([item], {sha: raw})
+            self.assertEqual(result["status"], "unknown")
+            self.assertEqual(result["declarations"], [])
+
     def test_malformed_or_duplicate_pyproject_toml_fails_closed(self):
         for raw in (b"[project\ndependencies=[]", b"[project]\ndependencies=[]\ndependencies=[]"):
             item, sha = entry("skills/demo/pyproject.toml", raw)
