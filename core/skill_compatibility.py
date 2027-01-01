@@ -186,8 +186,9 @@ def build_skill_compatibility_report(
             "detail": detail,
         })
 
-    platforms = requirements.get("platforms")
-    if platforms is None:
+    if "platforms" in requirements:
+        platforms = requirements["platforms"]
+    else:
         platforms = declared_platforms
     if "platforms" in requirements or platforms_declared:
         if (not isinstance(platforms, list) or not platforms or len(platforms) > 8
