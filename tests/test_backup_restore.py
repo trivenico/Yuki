@@ -48,8 +48,8 @@ class SafeBackupRestoreTests(unittest.TestCase):
     def test_encrypted_zip_is_reported_as_restore_error(self):
         archive = self._zip("encrypted.zip", [("state.txt", "private")])
         data = bytearray(archive.read_bytes())
-        local_header = data.find(b"PK\\x03\\x04")
-        central_header = data.find(b"PK\\x01\\x02")
+        local_header = data.find(bytes.fromhex("504b0304"))
+        central_header = data.find(bytes.fromhex("504b0102"))
         self.assertGreaterEqual(local_header, 0)
         self.assertGreaterEqual(central_header, 0)
         local_flags = int.from_bytes(data[local_header + 6:local_header + 8], "little")
