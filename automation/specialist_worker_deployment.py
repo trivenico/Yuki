@@ -44,6 +44,7 @@ def build_specialist_worker_deployment(
     worker_id: str,
     service_actor_id: str,
     handlers: Mapping[str, Callable[[str], str]],
+    owner_id_provider: Callable[[], str | None],
     activation_registry: AgentActivationRegistry,
     agent_health_store: AgentHealthStore,
     process_adapter,
@@ -79,6 +80,7 @@ def build_specialist_worker_deployment(
         worker_id=worker_id,
         service_actor_id=service_actor_id,
         handlers=handlers,
+        owner_id_provider=owner_id_provider,
         lease_seconds=lease_seconds,
         activation_registry=activation_registry,
     )
