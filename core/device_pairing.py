@@ -21,7 +21,17 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 
 _NAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
 _DEVICE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,256}$")
+
 _MAX_RATE_LIMIT_SUBJECTS_PER_ACTION = 10000
+
+
+def _is_utf8_bounded(value: str, maximum: int) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return len(value.encode("utf-8")) <= maximum
+    except UnicodeEncodeError:
+        return False
 
 
 def _now():
@@ -127,13 +137,13 @@ class DevicePairingService:
 
     @staticmethod
     def _owner(owner_id):
-        if not isinstance(owner_id, str) or not 1 <= len(owner_id) <= 128 or not owner_id.strip():
+        if not isinstance(owner_id, str) or not 1 <= len(owner_id) <= 128 or not owner_id.strip() or not _is_utf8_bounded(owner_id, 128):
             raise ValueError("owner_id must be non-empty text of at most 128 characters")
         return owner_id
 
     @staticmethod
     def _name(name):
-        if not isinstance(name, str) or not _NAME_RE.fullmatch(name.strip()):
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name.strip()) or not _is_utf8_bounded(name.strip(), 320):
             raise ValueError("device name must contain 1-80 printable characters")
         return name.strip()
 
@@ -148,7 +158,7 @@ class DevicePairingService:
     def _consume_rate_limit(db, action: str, subject: str, *, limit: int,
                             window_seconds: int, now: datetime) -> None:
         """Consume one persistent fixed-window attempt inside the caller's transaction."""
-        if not isinstance(subject, str) or not subject or len(subject) > 512:
+        if not isinstance(subject, str) or not subject or len(subject) > 512 or not _is_utf8_bounded(subject, 2048):
             raise ValueError("invalid_pairing_rate_limit_subject")
         subject_hash = hashlib.sha256(
             (action + "\x00" + subject).encode("utf-8")

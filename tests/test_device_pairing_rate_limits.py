@@ -74,3 +74,24 @@ def test_rate_limit_subject_capacity_fails_closed_without_eviction(tmp_path, mon
 
     with pytest.raises(PairingRateLimited):
         service.create_pairing_challenge("owner-1")
+
+
+@pytest.mark.parametrize("owner_id", ["owner-" + chr(0xD800), "é" * 65])
+def test_pairing_challenge_rejects_unencodable_or_oversized_owner_before_sqlite(tmp_path, owner_id):
+    service = DevicePairingService(tmp_path / "pairing.sqlite3")
+    with pytest.raises(ValueError):
+        service.create_pairing_challenge(owner_id)
+    with service._connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM device_pairing_challenges").fetchone()[0] == 0
+
+
+def test_pairing_rejects_unencodable_device_name_and_rate_limit_subject(tmp_path):
+    service = DevicePairingService(tmp_path / "pairing.sqlite3")
+    challenge = service.create_pairing_challenge("owner-1")
+    with pytest.raises(ValueError):
+        service.pair_device(challenge.code, "worker-" + chr(0xD800))
+    with pytest.raises(ValueError, match="invalid_pairing_rate_limit_subject"):
+        service.pair_device(challenge.code, "worker", rate_limit_key="source-" + chr(0xD800))
+    # Validation failures must not consume the one-time pairing challenge.
+    credential = service.pair_device(challenge.code, "worker", rate_limit_key="192.0.2.30")
+    assert credential.device.owner_id == "owner-1"
