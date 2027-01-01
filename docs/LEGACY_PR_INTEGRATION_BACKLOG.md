@@ -5255,3 +5255,10 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - PR #1385's reusable desktop wake-word bridge was ported to main as `voice/desktop_wakeword.py` with focused lifecycle tests and documentation (`d03cd8a`, `fb2ffee`, `6f4d036`). It is explicitly opt-in, does not open the microphone on construction/enable, dispatches wake events through the supplied UI dispatcher, revokes queued events on disable/close, and never transcribes or invokes tools. The desktop UI, OS microphone permission UX, global mute indicator, shutdown/logout wiring and real hardware acceptance remain incomplete. PR #1385 closed as superseded, not merged.
 - PR #1386's failed-model-load/no-microphone regression and PR #1387's symlink/oversized model and prediction-key regressions were selectively ported to `tests/test_openwakeword_detector.py` in `021c407`. Both stale PRs closed as superseded, not merged.
 - The wake-word branch stack was not merged wholesale; only reviewed files and tests were ported. Exact-head CI and physical microphone testing remain required.
+
+
+## Consent-gated learning PR reconciliation — 2027-01-01
+
+- PR #1595 was selectively reconciled and closed as superseded (not merged). Main already contains the owner-scoped consented preference store/service/API, advisory-only strategy recommendations, replay-safe event handling, consent-revocation erasure, reconciliation supervisor, maintenance leases, and their integration/store/supervisor tests.
+- The PR's added API test file included a feedback payload contract that does not match the current API (`rating`, `corrected`, `consent_epoch`, and `source_event_id` are required); it was not copied. The distinct malformed preference-event newline regression was ported into `tests/test_learning_api.py` (`057f724`, fixture correction `3676715`). The branch was 186 commits ahead of its integration base and 2,496 behind main, so wholesale merge was unsafe.
+- Current main's CI was queued at reconciliation time; no test-pass claim is made for the new regression.
