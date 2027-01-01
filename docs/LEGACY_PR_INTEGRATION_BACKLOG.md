@@ -5375,3 +5375,10 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - Added a regression test proving the built-in file skill continues to enumerate the originally opened workspace directory if its configured pathname is subsequently renamed and replaced with a symlink to another directory.
 - This exercises the pinned-root descriptor property rather than merely checking that an initial symlink is rejected.
 - The test is skipped where the required descriptor-relative primitives are unavailable. Exact-head CI is required to establish platform results.
+
+## Skill registry resource lifecycle — 2027-01-01
+
+- SkillRegistry.close() now releases registered skill resources in reverse registration order, attempts all close hooks, and is idempotent.
+- Registry context-manager support makes explicit ownership scopes possible; registration after close is rejected.
+- This is an ownership primitive, not proof that every CLI/API/desktop host currently owns or closes a registry. Runtime composition must be audited before claiming end-to-end shutdown integration.
+- Added focused lifecycle unit tests. Exact-head CI is required for platform execution evidence.

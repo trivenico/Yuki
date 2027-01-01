@@ -57,6 +57,7 @@ from core.skill_packs import load_installed_skill_packs
 class SkillRegistry:
     def __init__(self, skills: Iterable[Skill] = ()):
         self._skills = {}
+        self._closed = False
         self._trusted_builtin_names = frozenset()
         self.skill_pack_load_errors = []
         for skill in skills:
@@ -66,6 +67,8 @@ class SkillRegistry:
         self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
+        if self._closed:
+            raise RuntimeError("Cannot register skills after the registry is closed.")
         name = getattr(skill, "name", None)
         if not isinstance(name, str) or not name or not name.replace("_", "").replace("-", "").isalnum():
             raise ValueError("Skill name must be a simple identifier.")
@@ -94,6 +97,46 @@ class SkillRegistry:
     def trusted_builtin_instances(self):
         """Exact constructor-time first-party objects; late registrations are excluded."""
         return dict(self._trusted_builtin_instances)
+
+    @property
+    def closed(self):
+        return self._closed
+
+    def close(self):
+        """Close owned skill resources in reverse registration order.
+
+        Every close hook is attempted even if an earlier one fails. Callers
+        should invoke this from the host that owns the registry; the registry
+        is not implicitly closed by garbage collection or by a skill call.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        first_error = None
+        seen = set()
+        for skill in reversed(tuple(self._skills.values())):
+            identity = id(skill)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            close = getattr(skill, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as exc:
+                    if first_error is None:
+                        first_error = exc
+        if first_error is not None:
+            raise RuntimeError("One or more skill resources failed to close.") from first_error
+
+    def __enter__(self):
+        if self._closed:
+            raise RuntimeError("Skill registry is closed.")
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close()
+        return False
 
     def __len__(self):
         return len(self._skills)

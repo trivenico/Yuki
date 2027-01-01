@@ -1,0 +1,76 @@
+import unittest
+from unittest.mock import Mock
+
+from skills.registry import SkillRegistry
+
+
+class SkillRegistryLifecycleTests(unittest.TestCase):
+    def test_close_releases_owned_skills_in_reverse_registration_order(self):
+        calls = []
+
+        class ResourceSkill:
+            def __init__(self, name):
+                self.name = name
+                self.description = name
+                self.risk = "low"
+            def execute(self, argument=""):
+                return None
+            def close(self):
+                calls.append(self.name)
+
+        registry = SkillRegistry((ResourceSkill("first"), ResourceSkill("second")))
+        registry.close()
+        self.assertEqual(calls, ["second", "first"])
+        self.assertTrue(registry.closed)
+
+    def test_close_is_idempotent(self):
+        skill = Mock()
+        skill.name = "resource"
+        skill.description = "resource"
+        skill.risk = "low"
+        skill.execute.return_value = None
+        registry = SkillRegistry((skill,))
+        registry.close()
+        registry.close()
+        skill.close.assert_called_once_with()
+
+    def test_close_attempts_remaining_resources_after_failure(self):
+        calls = []
+        class ResourceSkill:
+            def __init__(self, name, fail=False):
+                self.name, self.description, self.risk, self.fail = name, name, "low", fail
+            def execute(self, argument=""):
+                return None
+            def close(self):
+                calls.append(self.name)
+                if self.fail:
+                    raise OSError("close failed")
+
+        registry = SkillRegistry((ResourceSkill("first"), ResourceSkill("second", True)))
+        with self.assertRaisesRegex(RuntimeError, "failed to close"):
+            registry.close()
+        self.assertEqual(calls, ["second", "first"])
+        self.assertTrue(registry.closed)
+
+    def test_closed_registry_rejects_new_skills(self):
+        registry = SkillRegistry()
+        registry.close()
+        skill = Mock()
+        skill.name = "late"
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            registry.register(skill)
+
+    def test_context_manager_closes_registry(self):
+        skill = Mock()
+        skill.name = "resource"
+        skill.description = "resource"
+        skill.risk = "low"
+        skill.execute.return_value = None
+        with SkillRegistry((skill,)) as registry:
+            self.assertFalse(registry.closed)
+        self.assertTrue(registry.closed)
+        skill.close.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()
