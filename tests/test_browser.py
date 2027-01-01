@@ -88,6 +88,8 @@ class SafeBrowserTests(unittest.TestCase):
         lifecycle = []
         original_context_close = context.close
         original_browser_close = browser.close
+        context_close = context.close
+        browser_close = browser.close
         context.close = lambda: (lifecycle.append("context.close"), original_context_close())[1]
         browser.close = lambda: (lifecycle.append("browser.close"), original_browser_close())[1]
 
@@ -111,8 +113,8 @@ class SafeBrowserTests(unittest.TestCase):
 
         self.assertEqual(result["status"], 200)
         self.assertEqual(result["interaction"], "read-only")
-        context.close.assert_called_once()
-        browser.close.assert_called_once()
+        context_close.assert_called_once()
+        browser_close.assert_called_once()
         self.assertEqual(lifecycle, ["context.close", "browser.close", "playwright.stop"])
 
     @patch("automation.browser.socket.getaddrinfo", return_value=PUBLIC_DNS)
