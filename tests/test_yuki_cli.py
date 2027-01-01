@@ -1192,6 +1192,52 @@ class YukiCliTests(unittest.TestCase):
         self.assertEqual(args.min_samples, 7)
         self.assertEqual(args.failure_threshold, 0.5)
 
+    def test_installed_skill_dependency_plan_cli_is_read_only(self):
+        from core.skill_packs import install_skill_pack
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source_a = root / "root.json"
+            source_b = root / "writer.json"
+            source_a.write_text(json.dumps({
+                "schema_version": 1, "name": "root_helper",
+                "description": "Root helper", "instructions": "Use as guidance.",
+                "risk": "high", "dependencies": {
+                    "skills": [{"id": "writer_helper", "version": ">=1.0"}],
+                },
+            }), encoding="utf-8")
+            source_b.write_text(json.dumps({
+                "schema_version": 1, "name": "writer_helper",
+                "description": "Writer helper", "instructions": "Use as guidance.",
+                "risk": "high",
+            }), encoding="utf-8")
+            installed = root / "installed"
+            install_skill_pack(source_a, installed)
+            install_skill_pack(source_b, installed)
+            before = {p.name: p.read_bytes() for p in installed.glob("*.json")}
+            output = []
+            from unittest.mock import patch
+            with patch("core.skill_packs.installed_skill_directory", return_value=installed):
+                code = run_cli(
+                    ["skills", "packs", "dependencies", "root_helper"],
+                    config_loader=lambda: self.fail("dependency planning must not load config"),
+                    provider_factory=lambda *_args: self.fail("dependency planning must not initialize a provider"),
+                    output_fn=output.append,
+                )
+            self.assertEqual(code, 0)
+            report = json.loads(output[0])
+            self.assertTrue(report["ready"])
+            self.assertEqual(report["installation_order"], ["writer_helper", "root_helper"])
+            self.assertFalse(report["package_installation_performed"])
+            self.assertEqual(before, {p.name: p.read_bytes() for p in installed.glob("*.json")})
+
+    def test_installed_skill_dependency_plan_cli_parser_is_exposed(self):
+        args = build_parser().parse_args([
+            "skills", "packs", "dependencies", "root_helper",
+        ])
+        self.assertEqual(args.skill_command, "packs")
+        self.assertEqual(args.pack_command, "dependencies")
+        self.assertEqual(args.skill_name, "root_helper")
+
     def test_intelligence_status_command_is_read_only_and_does_not_initialize_provider(self):
         output = []
         code = run_cli(

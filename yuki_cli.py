@@ -105,6 +105,13 @@ def build_parser() -> argparse.ArgumentParser:
         subcommand = external_commands.add_parser(command)
         subcommand.add_argument("skill_id")
 
+    packs = skill_commands.add_parser("packs", help="Inspect installed data-only skill packs")
+    pack_commands = packs.add_subparsers(dest="pack_command", required=True)
+    dependency_plan = pack_commands.add_parser(
+        "dependencies", help="Plan installed skill dependencies without installing or executing anything"
+    )
+    dependency_plan.add_argument("skill_name")
+
     agents = sub.add_parser("agents", help="Inspect registered Yuki specialist profiles")
     agent_commands = agents.add_subparsers(dest="agent_command", required=True)
     catalog = agent_commands.add_parser("catalog", help="Inspect the built-in specialist catalog")
@@ -1012,6 +1019,16 @@ def run_cli(
         }
         _write_json(report, output_fn)
         return 2 if blocking_reasons else 0
+
+    if args.command == "skills" and args.skill_command == "packs":
+        try:
+            from core.skill_dependency_manager import plan_installed_skill_pack_dependencies
+            plan = plan_installed_skill_pack_dependencies(args.skill_name)
+            _write_json(plan.as_dict(), output_fn)
+            return 0 if plan.ready else 3
+        except Exception as exc:
+            output_fn(f"Yuki skill dependency planning failed ({type(exc).__name__}).")
+            return 4
 
     if args.command == "skills" and args.skill_command == "external":
         return _run_external_skill_command(args, config_loader=config_loader,
