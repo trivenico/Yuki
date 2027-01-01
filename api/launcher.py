@@ -74,7 +74,16 @@ def create_app():
             if str(exc) != "Initial administrator already exists.":
                 raise
 
-    provider = create_provider(config)
+    try:
+        provider = create_provider(config)
+    except BaseException as startup_error:
+        try:
+            ResourceLifecycle((auth,), stop_on_error=True).close()
+        except Exception as cleanup_error:
+            raise RuntimeError(
+                "Web startup failed and authentication resources could not be closed safely."
+            ) from cleanup_error
+        raise
     try:
         adapter = ProviderAgentAdapter(provider)
         provider_manager = ProviderRuntimeManager(
@@ -82,7 +91,7 @@ def create_app():
         )
     except Exception:
         try:
-            ResourceLifecycle((provider,), stop_on_error=True).close()
+            ResourceLifecycle((auth, provider), stop_on_error=True).close()
         except Exception as cleanup_error:
             raise RuntimeError(
                 "Web startup failed and the initial provider could not be closed safely."
