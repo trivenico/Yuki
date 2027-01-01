@@ -51,11 +51,15 @@ class TrustedBuiltinInvocationPolicyTests(unittest.TestCase):
         self.events = []
 
     def runtime(self, registry):
+        def audit(action, status):
+            self.events.append((action, status))
+            return True
+
         return ApprovedSkillRuntime(
             registry,
             self.store,
             invocation_approvals=self.approvals,
-            audit=lambda action, status: self.events.append((action, status)),
+            audit=audit,
             require_audit=True,
         )
 
@@ -65,6 +69,7 @@ class TrustedBuiltinInvocationPolicyTests(unittest.TestCase):
         result = runtime.invoke(skill.name, "hello")
         self.assertTrue(result.ok)
         self.assertEqual(result.message, "read:hello")
+        self.assertIn(("skill:invoke", "execution_started"), self.events)
 
     def test_high_risk_builtin_requires_exact_one_shot_approval(self):
         skill = HighRiskSkill()
@@ -104,8 +109,6 @@ class TrustedBuiltinInvocationPolicyTests(unittest.TestCase):
         original = HighRiskSkill()
         replacement = HighRiskSkill()
         registry = Registry(original)
-        registry.trusted_builtin_names = frozenset({original.name})
-        registry.trusted_builtin_instances = {original.name: original}
         runtime = self.runtime(registry)
 
         registry.items[original.name] = replacement
