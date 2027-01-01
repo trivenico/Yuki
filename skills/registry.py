@@ -66,6 +66,7 @@ class SkillRegistry:
             self.register(skill)
         # Constructor-time objects are the only implicit first-party trust set.
         # Later registrations never inherit trust from a reused skill name.
+        self._trusted_builtin_names = frozenset(self._skills)
         self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):

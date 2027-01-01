@@ -117,5 +117,29 @@ class SkillRegistryLifecycleTests(unittest.TestCase):
         self.assertIsNone(registry.get("resource"))
 
 
+    def test_constructor_skills_are_the_implicit_trust_snapshot(self):
+        class ResourceSkill:
+            def __init__(self, name):
+                self.name = name
+                self.description = name
+                self.risk = "low"
+            def execute(self, argument=""):
+                return None
+
+        builtin = ResourceSkill("builtin")
+        installed_pack = ResourceSkill("installed_pack")
+        registry = SkillRegistry((builtin,))
+        self.assertEqual(registry.trusted_builtin_names, frozenset({"builtin"}))
+        self.assertEqual(registry.trusted_builtin_instances, {"builtin": builtin})
+
+        registry.register(installed_pack)
+        self.assertEqual(registry.names(), ("builtin", "installed_pack"))
+        self.assertEqual(registry.trusted_builtin_names, frozenset({"builtin"}))
+        self.assertEqual(registry.trusted_builtin_instances, {"builtin": builtin})
+        registry.close()
+        self.assertEqual(registry.trusted_builtin_instances, {})
+
+
+
 if __name__ == "__main__":
     unittest.main()
