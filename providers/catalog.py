@@ -13,6 +13,8 @@ _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 _CATALOG = (
     {"name":"ollama","label":"Ollama","auth":"local_runtime","privacy":"local_or_configured_endpoint","implemented":True,
      "capabilities":["text","local_inference"],"model_env":"YUKI_OLLAMA_MODEL","key_env":None},
+    {"name":"llama_cpp","label":"llama.cpp","auth":"local_runtime","privacy":"loopback_only","implemented":True,
+     "capabilities":["text","local_inference","structured_tool_proposals"],"model_env":"YUKI_LLAMA_CPP_MODEL","key_env":None},
     {"name":"gemini","label":"Gemini CLI","auth":"official_cli_login","privacy":"cloud_provider",
      "implemented":True,"capabilities":["text","official_cli"],"model_env":"YUKI_GEMINI_MODEL","key_env":None},
     {"name":"hybrid","label":"Hybrid local/cloud","auth":"local_runtime_and_optional_api_key","privacy":"task_policy",
@@ -60,6 +62,8 @@ def build_provider_catalog(*, config=None, environ=None, provider_manager=None):
         model = _model(env.get(model_env, "")) if model_env else None
         if item["name"] == "ollama":
             model = _model(env.get("YUKI_OLLAMA_MODEL", cfg.get("ollama_model", "")))
+        elif item["name"] == "llama_cpp":
+            model = _model(env.get("YUKI_LLAMA_CPP_MODEL", cfg.get("llama_cpp_model", "")))
         elif item["name"] == "gemini":
             model = _model(env.get("YUKI_GEMINI_MODEL", ""))
         elif item["name"] == "openai":
@@ -83,6 +87,32 @@ def build_provider_catalog(*, config=None, environ=None, provider_manager=None):
             reason = "api_key_and_model_configured" if ready else (
                 "api_key_not_configured" if not configured_key else "model_not_configured"
             )
+        elif item["name"] == "llama_cpp":
+            ready = bool(model)
+            reason = "model_configured_runtime_not_probed" if ready else "model_not_configured"
+            try:
+                endpoint = str(env.get("YUKI_LLAMA_CPP_BASE_URL", cfg.get(
+                    "llama_cpp_base_url", "http://127.0.0.1:8080/v1"
+                ))).strip()
+                parsed = urlsplit(endpoint)
+                host = parsed.hostname
+                address = ipaddress.ip_address(host) if host else None
+                port = parsed.port
+                valid = (
+                    parsed.scheme.lower() == "http" and address is not None
+                    and address.is_loopback and (port is None or port > 0)
+                    and not parsed.username and not parsed.password
+                    and not parsed.query and not parsed.fragment
+                    and parsed.path in {"", "/", "/v1"}
+                )
+                item["privacy"] = "loopback_only" if valid else "unknown"
+                if not valid:
+                    ready = False
+                    reason = "endpoint_not_loopback"
+            except (TypeError, ValueError):
+                item["privacy"] = "unknown"
+                ready = False
+                reason = "endpoint_invalid"
         elif item["name"] == "ollama":
             ready = bool(model)
             reason = "model_configured_runtime_not_probed" if ready else "model_not_configured"

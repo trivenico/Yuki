@@ -34,6 +34,32 @@ class ProviderCatalogTests(unittest.TestCase):
         self.assertFalse(item["ready"])
         self.assertIsNone(item["configured_model"])
 
+    def test_llama_cpp_catalog_requires_model_and_reports_loopback_only(self):
+        item = next(x for x in build_provider_catalog(
+            config={"llama_cpp_base_url": "http://127.0.0.1:8080/v1"},
+            environ={"YUKI_LLAMA_CPP_MODEL": "local-model"}) if x["name"] == "llama_cpp")
+        self.assertTrue(item["implemented"])
+        self.assertTrue(item["ready"])
+        self.assertEqual(item["privacy"], "loopback_only")
+        self.assertEqual(item["configured_model"], "local-model")
+        self.assertFalse(item["credential_configured"])
+
+    def test_llama_cpp_catalog_fails_closed_for_remote_or_invalid_endpoint(self):
+        for endpoint in ("http://example.com:8080/v1", "https://127.0.0.1:8080/v1",
+                         "http://127.0.0.1:0/v1", "http://127.0.0.1:8080/v1?x=1"):
+            with self.subTest(endpoint=endpoint):
+                item = next(x for x in build_provider_catalog(
+                    config={"llama_cpp_base_url": endpoint},
+                    environ={"YUKI_LLAMA_CPP_MODEL": "local-model"}) if x["name"] == "llama_cpp")
+                self.assertFalse(item["ready"])
+                self.assertEqual(item["privacy"], "unknown")
+                self.assertEqual(item["status"], "endpoint_not_loopback")
+
+    def test_llama_cpp_catalog_does_not_claim_runtime_reachability(self):
+        item = next(x for x in build_provider_catalog(
+            environ={"YUKI_LLAMA_CPP_MODEL": "local-model"}) if x["name"] == "llama_cpp")
+        self.assertEqual(item["status"], "model_configured_runtime_not_probed")
+
     @patch("providers.catalog.shutil_which", return_value="/usr/bin/gemini")
     def test_gemini_cli_readiness_does_not_claim_auth_verified(self, _):
         item = next(x for x in build_provider_catalog(environ={}) if x["name"] == "gemini")
