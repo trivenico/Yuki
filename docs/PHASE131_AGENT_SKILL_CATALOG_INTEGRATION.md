@@ -16,6 +16,13 @@
 4. Execute the registered skill and inspect its result.
 5. If no suitable skill exists, stop and ask for a more specific task or an explicit skill choice.
 
+## External skill compatibility inventory
+
+- Pinned GitHub skill imports inventory bounded dependency manifests and selected runtime markers from the exact immutable tree.
+- Python project metadata preserves `project.requires-python` and `build-system.requires`; package.json preserves Node/npm/pnpm/yarn engine constraints and the declared package manager.
+- These declarations are reported as unresolved where PEP 440, npm semver, package-manager or dynamic build semantics are not implemented. An inventory is not a dependency lock, environment resolver, or proof of compatibility.
+- The importer never runs setup hooks, package scripts, container builds, or installers. Unknown or partial inventories remain explicitly incomplete.
+
 ## Security boundaries
 
 - The catalog does not import code or change registry membership.
