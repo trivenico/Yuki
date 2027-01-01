@@ -100,6 +100,31 @@ class SkillDependencyManagerTests(unittest.TestCase):
         self.assertTrue(any("invalid version" in error for error in plan.errors))
         self.assertTrue(any("Current Python version" in error for error in plan.errors))
 
+    def test_unrelated_prerelease_packages_do_not_block_skill_plan(self):
+        manifests = [self.manifest(
+            "root", dependencies={"python": [{"name": "requests", "version": ">=2.0"}]},
+        )]
+        plan = plan_skill_dependencies(
+            manifests, "root",
+            python_packages={"requests": "2.31.0", "unrelated-preview": "3.0.0rc1"},
+        )
+        self.assertTrue(plan.ready)
+
+    def test_required_prerelease_package_version_fails_closed(self):
+        manifests = [self.manifest(
+            "root", dependencies={"python": [{"name": "requests", "version": ">=2.0"}]},
+        )]
+        plan = plan_skill_dependencies(
+            manifests, "root", python_packages={"requests": "3.0.0rc1"},
+        )
+        self.assertFalse(plan.ready)
+        self.assertEqual(plan.missing_python, ())
+        self.assertTrue(any("unsupported installed version" in item for item in plan.incompatible_python))
+
+    def test_skill_version_metadata_is_bounded(self):
+        with self.assertRaisesRegex(ValueError, "dependency metadata"):
+            validate_skill_pack(self.manifest("root", skill_version="1" * 1000))
+
     def test_bounds_manifest_inventory(self):
         manifests = (self.manifest(f"skill_{index}") for index in range(501))
         plan = plan_skill_dependencies(manifests, "skill_0", python_packages={})

@@ -132,6 +132,8 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
     )
     skill_version = value.get("skill_version", "1.0.0")
     try:
+        if not isinstance(skill_version, str) or len(skill_version) > 64:
+            raise DependencyDeclarationError("Skill version must be a bounded numeric version.")
         _version_tuple(skill_version)
         dependencies = validate_skill_dependencies(value.get("dependencies"))
         python_compatibility = value.get("python_compatibility")

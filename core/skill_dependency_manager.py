@@ -212,25 +212,32 @@ def plan_skill_dependencies(
         order.append(identifier)
 
     visit(skill_id)
-    available: dict[str, str] = {}
+    available: dict[str, Any] = {}
     raw_inventory = python_packages if python_packages is not None else installed_python_distributions()
     if not isinstance(raw_inventory, Mapping):
         errors.append("Python package inventory must be a mapping of package names to versions.")
         raw_inventory = {}
+    required_packages = set(package_requirements)
     for package_name, package_version in raw_inventory.items():
         if not isinstance(package_name, str) or not _PACKAGE_RE.fullmatch(package_name):
             errors.append("Python package inventory contains an invalid package name.")
             continue
-        try:
-            _version_tuple(package_version)
-        except DependencyDeclarationError:
-            errors.append(f"Python package inventory contains an invalid version for {package_name}.")
-            continue
-        available[normalize_package_name(package_name)] = package_version
+        normalized_name = normalize_package_name(package_name)
+        # Unrelated installed distributions do not affect this skill's dependency closure.
+        if normalized_name in required_packages:
+            available[normalized_name] = package_version
     for package, requirements in sorted(package_requirements.items()):
         installed = available.get(package)
         if installed is None:
             missing_python.add(package)
+            continue
+        try:
+            _version_tuple(installed)
+        except (DependencyDeclarationError, TypeError):
+            incompatible_python.add(
+                f"{package} has an unsupported installed version required by "
+                + ", ".join(sorted({owner for owner, _ in requirements}))
+            )
             continue
         for owner, constraint in requirements:
             if not version_satisfies(installed, constraint):
