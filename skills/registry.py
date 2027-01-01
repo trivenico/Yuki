@@ -70,7 +70,7 @@ class SkillRegistry:
 
     def register(self, skill):
         if self._closing_started:
-            raise RuntimeError("Cannot register skills after registry shutdown has started.")
+            raise RuntimeError("Cannot register skills: registry shutdown has started and the registry is closed to registration.")
         name = getattr(skill, "name", None)
         if not isinstance(name, str) or not name or not name.replace("_", "").replace("-", "").isalnum():
             raise ValueError("Skill name must be a simple identifier.")
