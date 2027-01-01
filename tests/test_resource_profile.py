@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core.resource_profile import (
+    _cgroup_memory_limit_paths,
     _detect_cgroup_memory_limit_bytes,
     build_resource_profile,
     detect_total_memory_bytes,
@@ -79,6 +80,49 @@ class ResourceProfileTests(unittest.TestCase):
     def test_memory_detection_returns_positive_value_or_none(self):
         value = detect_total_memory_bytes()
         self.assertTrue(value is None or (type(value) is int and value > 0))
+
+    def test_nested_cgroup_v2_mount_is_resolved(self):
+        cgroup = "0::/user.slice/user-1000.slice/session-4.scope\\n"
+        mountinfo = (
+            "29 23 0:26 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime "
+            "- cgroup2 cgroup rw,memory\\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            mount = Path(directory) / "cgroup"
+            limit = mount / "user.slice/user-1000.slice/session-4.scope/memory.max"
+            limit.parent.mkdir(parents=True)
+            limit.write_text(str(640 * 1024 ** 2), encoding="ascii")
+            mapped = _cgroup_memory_limit_paths(
+                cgroup,
+                mountinfo.replace("/sys/fs/cgroup", str(mount)),
+            )
+            self.assertIn(limit, mapped)
+            self.assertEqual(_detect_cgroup_memory_limit_bytes(mapped), 640 * 1024 ** 2)
+
+    def test_nested_cgroup_v1_memory_mount_is_resolved(self):
+        cgroup = "5:cpu,memory:/docker/container-123\\n"
+        mountinfo = (
+            "30 23 0:27 / /sys/fs/cgroup/memory rw,nosuid,nodev "
+            "- cgroup cgroup rw,cpu,memory\\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            mount = Path(directory) / "memory"
+            limit = mount / "docker/container-123/memory.limit_in_bytes"
+            limit.parent.mkdir(parents=True)
+            limit.write_text(str(384 * 1024 ** 2), encoding="ascii")
+            mapped = _cgroup_memory_limit_paths(
+                cgroup,
+                mountinfo.replace("/sys/fs/cgroup/memory", str(mount)),
+            )
+            self.assertIn(limit, mapped)
+            self.assertEqual(_detect_cgroup_memory_limit_bytes(mapped), 384 * 1024 ** 2)
+
+    def test_cgroup_path_traversal_is_ignored(self):
+        cgroup = "0::/../../outside\\n"
+        mountinfo = (
+            "29 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup rw,memory\\n"
+        )
+        self.assertEqual(_cgroup_memory_limit_paths(cgroup, mountinfo), ())
 
 
 if __name__ == "__main__":
