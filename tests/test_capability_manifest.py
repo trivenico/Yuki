@@ -35,6 +35,17 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertTrue(any("No write" in item for item in
                             contracts["specialist-read-tools"].limitations))
 
+    def test_skill_dependency_planning_is_registered_as_experimental(self):
+        from core.capability_manifest import capability_manifest
+
+        contracts = {item.capability_id: item for item in capability_manifest()}
+        contract = contracts["skill-dependency-planning"]
+        self.assertEqual(contract.status, "experimental")
+        self.assertIn("core/skill_packs.py", contract.entrypoints)
+        self.assertIn("yuki_cli.py", contract.entrypoints)
+        self.assertTrue(any("not full PEP 440" in item for item in contract.limitations))
+        self.assertTrue(any("does not grant permission" in item for item in contract.limitations))
+
     def test_implemented_capability_requires_test_evidence(self):
         contract = CapabilityContract(
             capability_id="test-capability", name="Example", status="implemented",

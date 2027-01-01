@@ -282,6 +282,22 @@ DEFAULT_CAPABILITIES: tuple[CapabilityContract, ...] = (
         ("An end-to-end interruptible voice conversation and always-on listener are not verified.",),
     ),
 
+    CapabilityContract(
+        "skill-dependency-planning", "Read-only skill dependency compatibility planning", "experimental",
+        "Validates bounded skill and Python dependency declarations, computes installed-skill dependency "
+        "closure, and reports missing, incompatible, or cyclic dependencies without installing packages.",
+        ("core/skill_dependency_manager.py", "core/skill_packs.py", "yuki_cli.py"),
+        ("installed declarative skill packs", "current Python distribution inventory"),
+        ("skills:read", "dependencies:inspect"),
+        ("read-only skill and package metadata inspection",), ("local",), "medium",
+        ("tests/test_skill_dependency_manager.py", "tests/test_skill_pack_installation.py",
+         "tests/test_yuki_cli.py"),
+        ("No package installation, environment creation, lockfile generation, or skill execution.",
+         "Version constraints support a bounded numeric subset, not full PEP 440.",
+         "Python dependencies are checked against installed distributions only; no package-index resolution occurs.",
+         "Dependency planning does not grant permission to execute a skill."),
+    ),
+
 )
 
 
