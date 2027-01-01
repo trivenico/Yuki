@@ -5362,3 +5362,10 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - Added `tests/test_browser.py` (commit `211615df244293cf21839e315f4b0f185b8d8dcd`, extended through `3277a7a229b504a325f087ed8a9fb60acd7dd8c9`) for allow-list/URL/DNS policy and resource cleanup.
 - This remains a read-only browser reader, not arbitrary browser interaction. DNS validation cannot pin Chromium's actual socket destination; production deployments still require network-layer egress enforcement against rebinding and private destinations.
 - GitHub Actions results have not yet been observed for the exact latest head; no test pass is claimed.
+
+## Built-in file skill hardening — 2027-01-01
+
+- Replaced path-resolution-based listing in `skills/file_skill.py` with a pinned workspace directory descriptor and descriptor-relative `O_NOFOLLOW` traversal. Symlink entries, traversal, sensitive directories/names and non-regular filesystem objects are excluded.
+- Listing remains metadata-only, capped at 100 entries, and fails closed when the platform lacks the required descriptor-relative primitives. It does not read file contents or perform writes.
+- Added `tests/test_file_skill.py` for nested paths, traversal, sensitive paths, symlinks, unsupported platforms and result bounds.
+- This does not provide create/move/copy/delete or general file management. Exact-head CI and platform test results must be checked before claiming validation.

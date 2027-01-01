@@ -32,7 +32,7 @@ Keep `main.py` as the lightweight lazy dispatcher. Compose capabilities through 
 - `ui/desktop/`: permission previews, activity timeline, per-action approval, stop/pause and recovery UI.
 - `tests/desktop_automation/`: contract, authorization, race, cancellation, path traversal, symlink, origin, redirect, download and platform integration tests.
 
-Platform adapters should be capability-probed and fail closed. Start with Windows UI Automation and Linux AT-SPI; do not claim support for platforms or applications that have not passed integration tests. The current `automation/browser.py` is a read-only HTTPS allow-list page reader, and `skills/file_skill.py` only lists workspace directories. Neither is a general browser or file-management implementation.
+Platform adapters should be capability-probed and fail closed. Start with Windows UI Automation and Linux AT-SPI; do not claim support for platforms or applications that have not passed integration tests. The current `automation/browser.py` is a read-only HTTPS allow-list page reader. `skills/file_skill.py` provides bounded metadata-only directory listing using a pinned workspace descriptor and no-follow traversal where supported; it fails closed where secure descriptor-relative access is unavailable. Neither is a general browser or file-management implementation.
 
 ## Delivery gates
 
