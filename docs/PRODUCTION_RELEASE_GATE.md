@@ -4,12 +4,14 @@ Run `python main.py release gate` to print a read-only inventory of required
 release evidence. The command exits with status 3 while the gate is blocked.
 It does not start providers, workers, tools, network probes, or model inference.
 
-The twelve requirements cover exact-head CI and supported platforms; independent
+The fourteen requirements cover exact-head CI and supported platforms; independent
 security review; authentication and authorization; data deletion, retention,
 backup and restore; secrets and key lifecycle; Knowledge Core workspace/source
-trust; tool and skill governance; worker supervision; sandbox isolation;
+trust; tool and skill governance; worker supervision; authenticated reservation-backed inference admission; reproducible intelligence capability evaluation; sandbox isolation;
 observability and incident response; software supply-chain integrity; and
 fresh-install, upgrade, migration, rollback and restore acceptance.
+
+The inference-admission requirement remains blocked until the host-authorized pre-claim coordinator, durable idempotent reservation journal, exact fencing-generation binding, crash/cancellation/revocation reconciliation, and concurrency acceptance are implemented and verified. The intelligence-evaluation requirement remains blocked until versioned held-out evaluations, baselines, provenance, regression checks, calibration, resource/latency measurements, and human-reviewed promotion evidence exist.
 
 Every requirement is deliberately marked `not_verified`. The inventory does
 not accept user-editable flags or infer completion from configuration, source
