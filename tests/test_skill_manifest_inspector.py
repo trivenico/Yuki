@@ -233,6 +233,59 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+    def test_pyproject_preserves_python_runtime_and_build_requirements_as_unresolved(self):
+        raw = (
+            b'[build-system]\\nrequires = ["setuptools>=69", "wheel>=0.43"]\\n'
+            b'build-backend = "setuptools.build_meta"\\n'
+            b'[project]\\nrequires-python = ">=3.10,<4"\\n'
+            b'dependencies = ["requests>=2"]\\n'
+        )
+        item, sha = entry("skills/demo/pyproject.toml", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(calls, [sha])
+        runtime = [x for x in result["declarations"] if x["ecosystem"] == "python-runtime"]
+        self.assertEqual(runtime, [{
+            "ecosystem": "python-runtime", "name": "python",
+            "specifier": ">=3.10,<4", "group": "runtime",
+            "source_path": item["path"], "blob_sha": sha,
+        }])
+        build = [x for x in result["declarations"] if x["group"] == "build-system"]
+        self.assertEqual([x["name"] for x in build], ["setuptools", "wheel"])
+        self.assertTrue(all(x["blob_sha"] == sha for x in result["declarations"]))
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+    def test_package_json_preserves_node_engines_and_package_manager_as_unresolved(self):
+        raw = (
+            b'{"engines":{"node":">=20 <23","npm":">=10"},'
+            b'"packageManager":"pnpm@9.1.0",'
+            b'"dependencies":{"react":"^18.2.0"}}'
+        )
+        item, sha = entry("skills/demo/package.json", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(calls, [sha])
+        declarations = result["declarations"]
+        self.assertIn({
+            "ecosystem": "node-runtime", "name": "node",
+            "specifier": ">=20 <23", "group": "engines",
+            "source_path": item["path"], "blob_sha": sha,
+        }, declarations)
+        self.assertIn({
+            "ecosystem": "npm-runtime", "name": "npm",
+            "specifier": ">=10", "group": "engines",
+            "source_path": item["path"], "blob_sha": sha,
+        }, declarations)
+        self.assertIn({
+            "ecosystem": "javascript-package-manager", "name": "packageManager",
+            "specifier": "pnpm@9.1.0", "group": "package-manager",
+            "source_path": item["path"], "blob_sha": sha,
+        }, declarations)
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
