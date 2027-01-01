@@ -107,14 +107,16 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             operation_kind="reserve",
             lease_token=claimed.lease_token,
         )
-        with self.assertRaisesRegex(ValueError, "invalid_reservation_secret"):
-            jobs.record_reservation_operation_outcome(
-                self.owner_id, operation.operation_id,
-                lease_token=claimed.lease_token,
-                reservation_id="00000000000000000000000000000041",
-                fencing_token=41,
-                reservation_secret="\ud800",
-            )
+        for invalid_secret in ("\ud800", "x" * 4097):
+            with self.subTest(secret_length=len(invalid_secret)):
+                with self.assertRaisesRegex(ValueError, "invalid_reservation_secret"):
+                    jobs.record_reservation_operation_outcome(
+                        self.owner_id, operation.operation_id,
+                        lease_token=claimed.lease_token,
+                        reservation_id="00000000000000000000000000000041",
+                        fencing_token=41,
+                        reservation_secret=invalid_secret,
+                    )
         pending = jobs.get_reservation_operation(self.owner_id, operation.operation_id)
         self.assertEqual(pending.state, "pending")
         self.assertIsNone(pending.reservation_id)
