@@ -63,6 +63,19 @@ def _parse_requirements(raw: bytes) -> dict[str, Any]:
     return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "simple numeric Python constraints only; includes, markers, transitive and native requirements are unresolved"}
 
 
+def _simple_pep508_requirement(raw: str) -> tuple[str, str] | None:
+    """Accept only a package name plus the inspector's narrow numeric specifier."""
+    if not isinstance(raw, str) or not raw or len(raw) > 512:
+        return None
+    match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_.-]{0,127})(.*)", raw)
+    if not match:
+        return None
+    name, specifier = match.groups()
+    if not _NAME.fullmatch(name) or (specifier and not _SPEC.fullmatch(specifier)):
+        return None
+    return name, specifier
+
+
 def _reject_json_constant(value: str) -> None:
     raise ValueError("non_standard_json_constant")
 
@@ -113,11 +126,12 @@ def _parse_setup_cfg(raw: bytes) -> dict[str, Any]:
                 if len(requirement) > 512:
                     unknown = True
                     continue
-                match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", requirement)
-                if not match:
+                parsed = _simple_pep508_requirement(requirement)
+                if parsed is None:
                     unknown = True
                     continue
-                declarations.append({"ecosystem": "python-pep508", "name": match.group(1), "specifier": requirement, "group": group})
+                package_name, specifier = parsed
+                declarations.append({"ecosystem": "python-pep508", "name": package_name, "specifier": specifier, "group": group})
     if parser.has_section("options.extras_require"):
         for group, value in parser.items("options.extras_require", raw=True):
             lines = [line.strip() for line in value.splitlines() if line.strip()]
@@ -128,11 +142,12 @@ def _parse_setup_cfg(raw: bytes) -> dict[str, Any]:
                 if len(requirement) > 512:
                     unknown = True
                     continue
-                match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", requirement)
-                if not match:
+                parsed = _simple_pep508_requirement(requirement)
+                if parsed is None:
                     unknown = True
                     continue
-                declarations.append({"ecosystem": "python-pep508", "name": match.group(1), "specifier": requirement, "group": "extra:" + group})
+                package_name, specifier = parsed
+                declarations.append({"ecosystem": "python-pep508", "name": package_name, "specifier": specifier, "group": "extra:" + group})
     if len(declarations) > 256:
         unknown = True
     return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "setuptools requirement strings are inventoried only; PEP 508 markers, direct URLs, dynamic setup.py metadata and resolution are not evaluated"}
@@ -171,14 +186,15 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
             if not isinstance(raw_requirement, str) or not raw_requirement or len(raw_requirement) > 512:
                 unknown = True
                 continue
-            match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", raw_requirement)
-            if not match:
+            parsed = _simple_pep508_requirement(raw_requirement)
+            if parsed is None:
                 unknown = True
                 continue
+            package_name, specifier = parsed
             declarations.append({
                 "ecosystem": "python-pep508",
-                "name": match.group(1),
-                "specifier": raw_requirement,
+                "name": package_name,
+                "specifier": specifier,
                 "group": group,
             })
     if len(declarations) > 256:

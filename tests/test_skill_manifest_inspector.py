@@ -64,10 +64,10 @@ class SkillManifestInspectorTests(unittest.TestCase):
         raw = b'[project]\ndependencies = ["requests>=2", "package @ https://example.invalid/pkg"]\n[project.optional-dependencies]\ntest = ["pytest>=8"]\n'
         item, sha = entry("skills/demo/pyproject.toml", raw)
         result, calls = self.inspect([item], {sha: raw})
-        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["status"], "unknown")
         self.assertEqual(calls, [sha])
-        self.assertEqual([x["name"] for x in result["declarations"]], ["requests", "package", "pytest"])
-        self.assertEqual(result["declarations"][2]["group"], "test")
+        self.assertEqual([x["name"] for x in result["declarations"]], ["requests", "pytest"])
+        self.assertEqual(result["declarations"][1]["group"], "test")
         self.assertTrue(all(x["blob_sha"] == sha for x in result["declarations"]))
         self.assertFalse(result["execution_performed"])
 
@@ -98,6 +98,24 @@ class SkillManifestInspectorTests(unittest.TestCase):
         result, _ = self.inspect([item], {sha: raw})
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["declarations"], [])
+        self.assertFalse(result["execution_performed"])
+
+    def test_setup_cfg_direct_urls_and_markers_are_unknown(self):
+        raw = b"[options]\ninstall_requires =\n    package @ https://example.invalid/pkg\n    requests>=2; python_version<'3.12'\n"
+        item, sha = entry("skills/demo/setup.cfg", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["declarations"], [])
+        self.assertEqual(calls, [sha])
+        self.assertFalse(result["execution_performed"])
+
+    def test_pyproject_markers_and_direct_urls_are_unknown(self):
+        raw = b"[project]\ndependencies=['requests>=2; python_version<3.12', 'package @ https://example.invalid/pkg']\n"
+        item, sha = entry("skills/demo/pyproject.toml", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["declarations"], [])
+        self.assertEqual(calls, [sha])
         self.assertFalse(result["execution_performed"])
 
     def test_malformed_or_duplicate_setup_cfg_fails_closed(self):
