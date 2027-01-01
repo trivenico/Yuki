@@ -50,7 +50,7 @@ class SkillDependencyManagerTests(unittest.TestCase):
 
     def test_manifest_rejects_invalid_dependency_metadata(self):
         with self.assertRaisesRegex(ValueError, "dependency metadata"):
-            validate_skill_manifest(self.manifest("release_notes", dependencies={"python": ["requests"]}))
+            validate_skill_pack(self.manifest("release_notes", dependencies={"python": ["requests"]}))
 
     def test_plans_transitive_skill_dependencies_in_dependency_order(self):
         manifests = [

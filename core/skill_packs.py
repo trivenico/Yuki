@@ -126,6 +126,19 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
         raise ValueError("Skill pack instructions must be 1-12000 characters.")
     if not isinstance(risk, str) or risk not in ALLOWED_RISKS:
         raise ValueError("Skill pack risk must be low, medium, or high.")
+    from core.skill_dependency_manager import (
+        DependencyDeclarationError, validate_skill_dependencies,
+        validate_version_specifier, _version_tuple,
+    )
+    skill_version = value.get("skill_version", "1.0.0")
+    try:
+        _version_tuple(skill_version)
+        dependencies = validate_skill_dependencies(value.get("dependencies"))
+        python_compatibility = value.get("python_compatibility")
+        if python_compatibility is not None:
+            python_compatibility = validate_version_specifier(python_compatibility)
+    except (DependencyDeclarationError, TypeError) as exc:
+        raise ValueError("Skill pack dependency metadata is invalid.") from exc
     result = {
         "schema_version": 1,
         "name": name,
@@ -142,6 +155,10 @@ def validate_skill_pack(value: Any) -> dict[str, Any]:
             if not isinstance(item, str) or len(item) > limit:
                 raise ValueError(f"Skill pack {key} metadata is invalid.")
             result[key] = item.strip()
+    result["skill_version"] = skill_version
+    result["dependencies"] = dependencies
+    if python_compatibility is not None:
+        result["python_compatibility"] = python_compatibility
     if "platforms" in value:
         platforms = value["platforms"]
         if (
