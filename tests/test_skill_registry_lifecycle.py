@@ -71,6 +71,43 @@ class SkillRegistryLifecycleTests(unittest.TestCase):
         self.assertTrue(registry.closed)
         skill.close.assert_called_once_with()
 
+    def test_failed_close_is_retryable_without_reclosing_successful_resources(self):
+        calls = []
+        class ResourceSkill:
+            def __init__(self, name, failures=0):
+                self.name, self.description, self.risk = name, name, "low"
+                self.failures = failures
+            def execute(self, argument=""):
+                return None
+            def close(self):
+                calls.append(self.name)
+                if self.failures:
+                    self.failures -= 1
+                    raise OSError("transient close failure")
+
+        first = ResourceSkill("first")
+        flaky = ResourceSkill("flaky", failures=1)
+        registry = SkillRegistry((first, flaky))
+        with self.assertRaises(RuntimeError):
+            registry.close()
+        self.assertFalse(registry.closed)
+        self.assertIsNone(registry.get("first"))
+        with self.assertRaisesRegex(RuntimeError, "shutdown has started"):
+            registry.register(ResourceSkill("late"))
+        registry.close()
+        self.assertTrue(registry.closed)
+        self.assertEqual(calls, ["flaky", "first", "flaky"])
+
+    def test_closed_registry_does_not_return_skills_for_invocation(self):
+        skill = Mock()
+        skill.name = "resource"
+        skill.description = "resource"
+        skill.risk = "low"
+        skill.execute.return_value = None
+        registry = SkillRegistry((skill,))
+        registry.close()
+        self.assertIsNone(registry.get("resource"))
+
 
 if __name__ == "__main__":
     unittest.main()

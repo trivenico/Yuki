@@ -58,6 +58,8 @@ class SkillRegistry:
     def __init__(self, skills: Iterable[Skill] = ()):
         self._skills = {}
         self._closed = False
+        self._closing_started = False
+        self._closed_skill_ids = set()
         self._trusted_builtin_names = frozenset()
         self.skill_pack_load_errors = []
         for skill in skills:
@@ -67,8 +69,8 @@ class SkillRegistry:
         self._trusted_builtin_instances = dict(self._skills)
 
     def register(self, skill):
-        if self._closed:
-            raise RuntimeError("Cannot register skills after the registry is closed.")
+        if self._closing_started:
+            raise RuntimeError("Cannot register skills after registry shutdown has started.")
         name = getattr(skill, "name", None)
         if not isinstance(name, str) or not name or not name.replace("_", "").replace("-", "").isalnum():
             raise ValueError("Skill name must be a simple identifier.")
@@ -79,6 +81,8 @@ class SkillRegistry:
         self._skills[name] = skill
 
     def get(self, name):
+        if self._closed or self._closing_started:
+            return None
         return self._skills.get(name)
 
     def names(self):
@@ -105,33 +109,31 @@ class SkillRegistry:
     def close(self):
         """Close owned skill resources in reverse registration order.
 
-        Every close hook is attempted even if an earlier one fails. Callers
-        should invoke this from the host that owns the registry; the registry
-        is not implicitly closed by garbage collection or by a skill call.
+        Successful close hooks are remembered; failed hooks remain retryable.
+        Registration and invocation are blocked as soon as shutdown starts.
         """
         if self._closed:
             return
-        self._closed = True
-        first_error = None
-        seen = set()
+        self._closing_started = True
+        errors = []
         for skill in reversed(tuple(self._skills.values())):
             identity = id(skill)
-            if identity in seen:
+            if identity in self._closed_skill_ids:
                 continue
-            seen.add(identity)
             close = getattr(skill, "close", None)
-            if callable(close):
-                try:
+            try:
+                if callable(close):
                     close()
-                except Exception as exc:
-                    if first_error is None:
-                        first_error = exc
-        if first_error is not None:
-            raise RuntimeError("One or more skill resources failed to close.") from first_error
+                self._closed_skill_ids.add(identity)
+            except Exception as exc:
+                errors.append(exc)
+        if errors:
+            raise RuntimeError("One or more skill resources failed to close.") from errors[0]
+        self._closed = True
 
     def __enter__(self):
-        if self._closed:
-            raise RuntimeError("Skill registry is closed.")
+        if self._closing_started:
+            raise RuntimeError("Skill registry is closing or closed.")
         return self
 
     def __exit__(self, exc_type, exc, traceback):

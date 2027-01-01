@@ -5382,3 +5382,7 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - Registry context-manager support makes explicit ownership scopes possible; registration after close is rejected.
 - This is an ownership primitive, not proof that every CLI/API/desktop host currently owns or closes a registry. Runtime composition must be audited before claiming end-to-end shutdown integration.
 - Added focused lifecycle unit tests. Exact-head CI is required for platform execution evidence.
+
+### Registry shutdown retry semantics
+
+A follow-up tightened the lifecycle contract: registry lookups now fail closed as soon as shutdown starts, successful resource closes are not repeated, and failed close hooks can be retried. Registration remains blocked after shutdown begins, including after a partial failure. Regression tests cover the retry path and invocation fencing.
