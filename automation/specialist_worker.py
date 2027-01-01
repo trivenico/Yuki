@@ -12,6 +12,8 @@ from time import monotonic
 from typing import Callable, Mapping
 from uuid import uuid4
 
+_USE_WORKER_OWNER = object()
+
 from automation.agent_activation import AgentActivationRegistry
 from automation.specialist_result import SpecialistResult
 from automation.task_runtime import TaskRuntime, TaskRecord
@@ -375,7 +377,7 @@ class SpecialistTaskWorker:
         service_actor_id: str,
         handlers: Mapping[str, Callable[[str], str]],
         activation_registry: AgentActivationRegistry | None = None,
-        owner_id_provider: Callable[[], str | None] | None = None,
+        owner_id_provider: Callable[[], str | None],
         lease_seconds: int = 60,
         lease_renew_interval: float = 20.0,
         heartbeat_join_timeout: float = 5.0,
@@ -393,7 +395,7 @@ class SpecialistTaskWorker:
             raise ValueError("at least one explicit specialist handler is required.")
         if activation_registry is not None and not isinstance(activation_registry, AgentActivationRegistry):
             raise TypeError("activation_registry must be an AgentActivationRegistry")
-        if owner_id_provider is not None and not callable(owner_id_provider):
+        if not callable(owner_id_provider):
             raise TypeError("owner_id_provider must be callable.")
         validated = {}
         for agent_id, handler in handlers.items():
@@ -507,7 +509,7 @@ class SpecialistTaskWorker:
                 _execution_state=self._execution_state,
             )
             while permits.acquire(blocking=False):
-                result = worker.run_once()
+                result = worker.run_once(owner_id=self.owner_id_provider())
                 if result is None:
                     permits.release()
                     return
@@ -520,28 +522,27 @@ class SpecialistTaskWorker:
                 future.result()
         return tuple(results)
 
-    def run_once(self) -> TaskRecord | None:
-        """Claim and execute at most one task; returns None if no approved task is ready."""
+    def run_once(self, *, owner_id=_USE_WORKER_OWNER) -> TaskRecord | None:
+        """Claim one task for one authenticated owner; never claim cross-owner work."""
         if not self._execution_state.enter(self.shutdown_event):
             return None
         try:
-            return self._run_once()
+            return self._run_once(owner_id=owner_id)
         finally:
             self._execution_state.leave()
 
-    def _run_once(self) -> TaskRecord | None:
+    def _run_once(self, *, owner_id=_USE_WORKER_OWNER) -> TaskRecord | None:
         """Run a task while holding a shared active-execution slot."""
         if self.shutdown_event.is_set():
             return None
-        owner_id = None
-        if self.owner_id_provider is not None:
+        if owner_id is _USE_WORKER_OWNER:
             owner_id = self.owner_id_provider()
-            if owner_id is None:
-                return None
-            if (not isinstance(owner_id, str) or not owner_id.strip()
-                    or len(owner_id) > 256
-                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
-                raise ValueError("worker owner identity is invalid.")
+        if owner_id is None:
+            return None
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 256
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
+            raise ValueError("worker owner identity is invalid.")
         claimed = self.runtime.store.claim_next(
             worker_id=self.worker_id, lease_seconds=self.lease_seconds,
             require_owner=True, owner_id=owner_id,
