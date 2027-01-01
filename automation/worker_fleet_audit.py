@@ -104,9 +104,17 @@ class WorkerFleetAuditStore:
             raise ValueError("worker_fleet_audit_event_invalid")
         if type(payload) is not dict:
             raise ValueError("worker_fleet_audit_payload_invalid")
-        detached = validate_agent_result(
-            payload, max_bytes=_MAX_PAYLOAD_BYTES, max_depth=6, max_nodes=500,
-        )
+        try:
+            detached = validate_agent_result(
+                payload, max_bytes=_MAX_PAYLOAD_BYTES, max_depth=6, max_nodes=500,
+            )
+        except ValueError as exc:
+            # Keep the audit API's stable, machine-readable capacity error even
+            # when the shared validator rejects an oversized string/key before
+            # canonical serialization reaches the explicit byte-count check.
+            if "exceeds the size limit" in str(exc):
+                raise ValueError("worker_fleet_audit_payload_too_large") from exc
+            raise
         payload_json = self._canonical(detached)
         if len(payload_json.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
             raise ValueError("worker_fleet_audit_payload_too_large")
