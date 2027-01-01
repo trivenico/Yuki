@@ -93,18 +93,16 @@ class WorkerSupervisor:
                 recovered_task_ids=(), processed_count=0, succeeded_count=0,
                 failed_count=0, idle=True, recovery_batch_full=False,
             )
-        owner_id = None
-        if self.worker.owner_id_provider is not None:
-            owner_id = self.worker.owner_id_provider()
-            if owner_id is None:
-                return WorkerCycleReport(
-                    recovered_task_ids=(), processed_count=0, succeeded_count=0,
-                    failed_count=0, idle=True, recovery_batch_full=False,
-                )
-            if (not isinstance(owner_id, str) or not owner_id.strip()
-                    or len(owner_id) > 256
-                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
-                raise ValueError("worker owner identity is invalid.")
+        owner_id = self.worker.owner_id_provider()
+        if owner_id is None:
+            return WorkerCycleReport(
+                recovered_task_ids=(), processed_count=0, succeeded_count=0,
+                failed_count=0, idle=True, recovery_batch_full=False,
+            )
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 256
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
+            raise ValueError("worker owner identity is invalid.")
         recovered = self.runtime.recover_expired(
             actor_id=self.worker.service_actor_id,
             limit=self.recovery_limit, owner_id=owner_id,
@@ -122,7 +120,7 @@ class WorkerSupervisor:
         if self.max_workers == 1:
             results = []
             for _ in range(self.max_tasks_per_cycle):
-                result = self.worker.run_once()
+                result = self.worker.run_once(owner_id=owner_id)
                 if result is None:
                     break
                 results.append(result)
