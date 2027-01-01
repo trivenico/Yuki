@@ -212,6 +212,22 @@ class SkillCompatibilityReportTests(unittest.TestCase):
             "detail": "Platform declaration is malformed or contains unsupported values.",
         }])
 
+    def test_explicit_empty_platform_is_unknown_not_host_fallback(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"platforms": ["linux", "windows"]}},
+            system="",
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+
+    def test_malformed_platform_input_is_reported_unknown(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"platforms": ["linux"]}},
+            system=None if False else [],
+        )
+        self.assertEqual(report["overall"], "unknown")
+        self.assertEqual(report["checks"][0]["status"], "unknown")
+
     def test_unknown_host_platform_is_not_misreported_as_incompatible(self):
         report = build_skill_compatibility_report(
             {"runtime_requirements": {"platforms": ["linux", "windows"]}},

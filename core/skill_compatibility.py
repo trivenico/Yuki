@@ -63,6 +63,8 @@ def _matches_spec(version_value: str, spec: str) -> tuple[bool | None, str]:
 
 
 def _current_platform(system: str) -> str:
+    if not isinstance(system, str) or not system:
+        return "unknown"
     lowered = system.lower()
     if lowered.startswith("win"):
         return "windows"
@@ -97,7 +99,9 @@ def build_skill_compatibility_report(
     environment_python = (
         tuple(sys.version_info[:3]) if python_version is None else python_version
     )
-    environment_platform = _current_platform(system or platform.system())
+    environment_platform = _current_platform(
+        platform.system() if system is None else system
+    )
     package_version = package_version or importlib.metadata.version
     command_exists = command_exists or (lambda name: shutil.which(name) is not None)
 
