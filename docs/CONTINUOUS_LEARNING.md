@@ -29,7 +29,11 @@ automation.task_runtime.TaskRuntime accepts optional experience_store and learni
 
 Both permissions are independent. Local learning must be explicitly enabled before a record is written. Model-training eligibility is marked only when the second permission is also true. Missing, malformed, or failing consent checks fail closed. Ledger write failures do not reverse an already committed task transition.
 
-The integration is dependency-injected; it is not automatically enabled by the launcher or a user-facing settings screen. A host must provide a trusted owner-scoped consent source. Do not accept these flags or the service actor identity from an untrusted client.
+The canonical web launcher now composes one `OwnerLearningService` with the same durable `OwnerErasureFence` used by conversation and encrypted owner memory. It injects that service into `TaskRuntime` with the immutable owner ID from the persisted task row, and the authenticated runtime mounts `AuthenticatedLearningAPI` under `/v1/learning`. The API exposes owner-scoped consent status and explicit consent updates, structured feedback, preference feedback, summaries/insights and owner-scoped erasure. Consent remains off by default; mounting the service does not itself opt an owner in.
+
+Terminal task outcomes are recorded after the authoritative task transition as a best-effort side effect, fenced to the consent epoch observed before the transition. The authorized reconciliation path can replay durable task events idempotently when configured and explicitly invoked; this is not a transactional outbox spanning the task database and learning ledger. Learning-store failures never reverse the task result. The current desktop/CLI user-facing consent settings experience and a guaranteed cross-store delivery protocol remain production work.
+
+Do not accept consent flags, owner IDs or service actor identities from untrusted clients. The API derives owner identity from the authenticated session; task learning derives it from the immutable owner recorded in the durable task row.
 
 ## Data and safety rules
 
