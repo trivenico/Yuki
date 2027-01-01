@@ -95,6 +95,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
             service_actor_id="worker-service",
             provider_manager=FakeProviderManager(),
             agent_roles={"reviewer": "coding"},
+            owner_id_provider=lambda: "owner",
             handler_overrides={"reviewer": lambda _request: "audited read result"},
         )
         self.assertEqual(worker.handlers["reviewer"]("request"), "audited read result")
@@ -172,6 +173,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
                 service_actor_id="worker-service",
                 provider_manager=FakeProviderManager(),
                 agent_roles={"reviewer": "coding"},
+                owner_id_provider=lambda: "owner",
             )
 
     def test_registry_read_authorization_is_required(self):
