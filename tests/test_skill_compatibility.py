@@ -178,6 +178,17 @@ class SkillCompatibilityReportTests(unittest.TestCase):
             "detail": "Current platform could not be identified safely.",
         }])
 
+    def test_omitted_optional_commands_do_not_create_unknown_check(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"python": ">=3.10"}},
+            python_version=(3, 12, 1),
+        )
+        self.assertEqual(report["overall"], "compatible")
+        self.assertEqual(
+            [(item["kind"], item["status"]) for item in report["checks"]],
+            [("python", "compatible")],
+        )
+
     def test_command_lookup_failure_is_reported_unknown(self):
         def unavailable(_name):
             raise OSError("PATH lookup failed")

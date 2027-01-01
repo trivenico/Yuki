@@ -238,37 +238,38 @@ def build_skill_compatibility_report(
                     "detail": detail,
                 })
 
-    commands = requirements.get("commands")
-    if not isinstance(commands, list) or len(commands) > 32:
-        report["checks"].append({
-            "kind": "commands", "status": "unknown",
-            "detail": "Command requirements must be a bounded list.",
-        })
-    else:
-        for name in commands:
-            if not isinstance(name, str) or not _COMMAND_RE.fullmatch(name):
-                report["checks"].append({
-                    "kind": "command", "name": name if isinstance(name, str) else "<non-string>",
-                    "status": "unknown", "detail": "Invalid command name.",
-                })
-                continue
-            try:
-                present = bool(command_exists(name))
-            except Exception:
-                # Environment inspection is advisory. A broken PATH lookup
-                # must produce an explicit unknown result, never abort the
-                # entire catalog command or imply that the dependency exists.
+    if "commands" in requirements:
+        commands = requirements.get("commands")
+        if not isinstance(commands, list) or len(commands) > 32:
+            report["checks"].append({
+                "kind": "commands", "status": "unknown",
+                "detail": "Command requirements must be a bounded list.",
+            })
+        else:
+            for name in commands:
+                if not isinstance(name, str) or not _COMMAND_RE.fullmatch(name):
+                    report["checks"].append({
+                        "kind": "command", "name": name if isinstance(name, str) else "<non-string>",
+                        "status": "unknown", "detail": "Invalid command name.",
+                    })
+                    continue
+                try:
+                    present = bool(command_exists(name))
+                except Exception:
+                    # Environment inspection is advisory. A broken PATH lookup
+                    # must produce an explicit unknown result, never abort the
+                    # entire catalog command or imply that the dependency exists.
+                    report["checks"].append({
+                        "kind": "command", "name": name,
+                        "status": "unknown",
+                        "detail": "Command availability could not be assessed.",
+                    })
+                    continue
                 report["checks"].append({
                     "kind": "command", "name": name,
-                    "status": "unknown",
-                    "detail": "Command availability could not be assessed.",
+                    "status": "compatible" if present else "incompatible",
+                    "detail": "Command is available on PATH." if present else "Command is not available on PATH.",
                 })
-                continue
-            report["checks"].append({
-                "kind": "command", "name": name,
-                "status": "compatible" if present else "incompatible",
-                "detail": "Command is available on PATH." if present else "Command is not available on PATH.",
-            })
 
     if compatibility_note is not None:
         if isinstance(compatibility_note, str) and 0 < len(compatibility_note) <= 500:
