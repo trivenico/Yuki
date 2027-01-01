@@ -1,5 +1,6 @@
 """Read-only bounded inspection of pinned skill dependency manifests."""
 from __future__ import annotations
+import configparser
 import json
 import re
 
@@ -91,6 +92,42 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
 
 
 
+def _parse_setup_cfg(raw: bytes) -> dict[str, Any]:
+    """Inventory setuptools requirements without evaluating setup code."""
+    parser = configparser.ConfigParser(interpolation=None, strict=True, delimiters=("=",), empty_lines_in_values=False)
+    try:
+        parser.read_string(raw.decode("utf-8"))
+    except (UnicodeError, configparser.Error, ValueError, RecursionError):
+        return {"status": "unknown", "declarations": [], "detail": "malformed setup.cfg or duplicate options"}
+    if not parser.has_section("options"):
+        return {"status": "unknown", "declarations": [], "detail": "setuptools options section is absent"}
+    declarations, unknown = [], False
+    for option, group in (("install_requires", "runtime"), ("setup_requires", "build")):
+        if parser.has_option("options", option):
+            lines = [line.strip() for line in parser.get("options", option, raw=True).splitlines() if line.strip()]
+            if len(lines) > 256:
+                unknown = True
+            for requirement in lines[:256]:
+                if len(requirement) > 512:
+                    unknown = True
+                    continue
+                match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", requirement)
+                declarations.append({"ecosystem": "python-pep508", "name": match.group(1) if match else None, "specifier": requirement, "group": group})
+    if parser.has_section("options.extras_require"):
+        for group, value in parser.items("options.extras_require", raw=True):
+            lines = [line.strip() for line in value.splitlines() if line.strip()]
+            if len(group) > 128 or len(lines) > 256:
+                unknown = True
+                continue
+            for requirement in lines:
+                if len(requirement) > 512:
+                    unknown = True
+                    continue
+                match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", requirement)
+                declarations.append({"ecosystem": "python-pep508", "name": match.group(1) if match else None, "specifier": requirement, "group": "extra:" + group})
+    return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "setuptools requirement strings are inventoried only; PEP 508 markers, direct URLs, dynamic setup.py metadata and resolution are not evaluated"}
+
+
 def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
     """Inventory PEP 621 dependency strings without pretending to resolve them."""
     if tomllib is None:
@@ -178,7 +215,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
         except Exception:
             unresolved.append({"path": path, "blob_sha": sha, "reason": "blob_fetch_or_verification_failed"})
             continue
-        parsed = (_parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") and name.endswith(".txt") else _parse_package_json(raw) if name == "package.json" else _parse_pyproject_toml(raw))
+        parsed = (_parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") and name.endswith(".txt") else _parse_package_json(raw) if name == "package.json" else _parse_pyproject_toml(raw) if name == "pyproject.toml" else _parse_setup_cfg(raw))
         for declaration in parsed["declarations"]:
             declarations.append({**declaration, "source_path": path, "blob_sha": sha})
         manifests.append({"path": path, "blob_sha": sha, "format": name, "status": parsed["status"], "detail": parsed["detail"]})
