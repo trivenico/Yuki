@@ -62,9 +62,10 @@ def _bounded_json(value: Any, limit: int, field: str) -> str:
             value, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,
         )
-    except (TypeError, ValueError) as exc:
+        encoded_size = len(encoded.encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError) as exc:
         raise ValueError(f"{field} must be JSON-serializable.") from exc
-    if len(encoded.encode("utf-8")) > limit:
+    if encoded_size > limit:
         raise ValueError(f"{field} exceeds the {limit}-byte limit.")
     return encoded
 
