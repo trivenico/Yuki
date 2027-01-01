@@ -1,5 +1,17 @@
 # Legacy PR integration backlog
 
+## Mainline audit update — 2027-01-01
+
+**Verified main HEAD:** `bd5eb091bcb1999111f23d01b691317c4b1d7947`.
+
+- PR #1580 (desktop shared specialist worker) remains draft and is stacked on `integration/provider-health-hosted-control-plane`; its head is not based on main and GitHub reports conflicts. Keep the shared `TaskRuntime`/owner-scoped design for selective recovery, but do not merge the stack before provider-health/runtime dependencies and desktop auth/cancellation/ownership tests are reconciled.
+- PR #1614 (OpenAI SDK optional image/vision dependency bump) is conflict-free, but its exact head has 87 check-runs: 54 success, 25 failure, 7 cancelled and 1 skipped. The dependency bump is not merge-ready until the failed Windows/Linux full-suite checks are understood and optional image/vision adapter compatibility is demonstrated.
+- PR #1429 (recurring schedules) remains open with merge conflicts. Its large branch has not been proven fully superseded; compare remaining unique behavior and tests file-by-file before closing or porting. Do not merge wholesale.
+- Main's exact-head Actions snapshot returned 53 queued checks when queried. No test pass is claimed from that snapshot.
+- The current main entry point remains a lightweight lazy dispatcher. Keep application composition and business logic in modular runtime packages.
+- No new PR was created, no branch was merged, and no production-readiness claim is made. PR comments record the three reviews above.
+
+
 ## Selective security recovery — PR #1427 gate-first host preflight
 
 On 23 December 2026, selectively recovered the security-relevant portion of draft PR #1427 directly onto `main`:
