@@ -223,7 +223,7 @@ class SkillCompatibilityReportTests(unittest.TestCase):
     def test_malformed_platform_input_is_reported_unknown(self):
         report = build_skill_compatibility_report(
             {"runtime_requirements": {"platforms": ["linux"]}},
-            system=None if False else [],
+            system=[],
         )
         self.assertEqual(report["overall"], "unknown")
         self.assertEqual(report["checks"][0]["status"], "unknown")
