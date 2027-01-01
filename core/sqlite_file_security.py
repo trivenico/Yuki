@@ -49,6 +49,14 @@ def prepare_private_sqlite_path(database_path: str | Path) -> str:
     if requested.name in {"", ".", ".."}:
         raise SQLitePathSecurityError("database_path_invalid")
 
+    # The Windows implementation must validate the protected DACL and keep a
+    # no-delete-share guard handle alive for the entire SQLite connection.
+    # A pathname-only check followed by a separate SQLite open is vulnerable
+    # to ACL and file-substitution races, so do not create or open sensitive
+    # stores on Windows until the guarded connection factory is implemented.
+    if os.name == "nt":
+        raise SQLitePathSecurityError("windows_acl_guarded_sqlite_unavailable")
+
     parent_descriptor = None
     try:
         parent = requested.parent.resolve()
