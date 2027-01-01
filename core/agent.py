@@ -147,10 +147,12 @@ class YukiCoreAgent:
                     name,
                     stage="persistent_approval_unavailable",
                 )
-            if persistently_managed:
+            if persistently_managed or needs_guard_approval:
                 try:
                     # PermissionGate above is the human approval. Persist a
                     # second, exact-argument one-shot token for the runtime.
+                    # Reviewed third-party skills always require this token;
+                    # trusted built-ins require it when their risk policy does.
                     self.approved_skill_runtime.approve_invocation(name, argument)
                 except (ValueError, TypeError):
                     return AgentResponse(
@@ -159,15 +161,17 @@ class YukiCoreAgent:
                         name,
                         stage="persistent_approval_required",
                     )
-            if persistently_managed:
-                result = self.approved_skill_runtime.invoke(name, argument)
-                return AgentResponse(
-                    result.ok,
-                    result.message,
-                    name,
-                    result.data,
-                    stage="report" if result.ok else result.status,
-                )
+            # Once configured, the shared runtime is the sole dispatch path for
+            # both trusted built-ins and reviewed external skills. This keeps
+            # required audit receipts and exact-instance checks authoritative.
+            result = self.approved_skill_runtime.invoke(name, argument)
+            return AgentResponse(
+                result.ok,
+                result.message,
+                name,
+                result.data,
+                stage="report" if result.ok else result.status,
+            )
         if needs_guard_approval:
             self.invocation_approvals.approve(name, argument)
         result = invoke_registered_skill(
