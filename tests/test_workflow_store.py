@@ -462,7 +462,7 @@ class WorkflowRunStoreTests(unittest.TestCase):
 
     def test_unpaired_unicode_surrogates_are_rejected_by_bounded_json_serializer(self):
         with self.assertRaisesRegex(ValueError, "JSON-serializable"):
-            _bounded_json({"value": "\\ud800"}, 1024, "payload")
+            _bounded_json({"value": "\ud800"}, 1024, "payload")
         self.assertEqual(self.store.list_runs(), [])
 
     def test_non_finite_numbers_are_rejected_in_terminal_results(self):
