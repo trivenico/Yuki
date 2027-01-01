@@ -91,6 +91,20 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         )
         self.assertEqual(report["overall"], "unknown")
 
+    def test_manifest_package_without_numeric_version_is_unknown(self):
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": {
+                "status": "partial",
+                "declarations": [
+                    {"ecosystem": "python", "name": "requests", "specifier": ""}
+                ],
+            }}},
+            package_version=lambda _name: "2.31.0rc1",
+        )
+        check = next(item for item in report["checks"] if item["kind"] == "manifest_package")
+        self.assertEqual(check["status"], "unknown")
+        self.assertEqual(check["detail"], "installed_version_not_numeric")
+
     def test_missing_declaration_is_not_misreported_as_compatible(self):
         report = build_skill_compatibility_report({})
         self.assertEqual(report["overall"], "not_declared")

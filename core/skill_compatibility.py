@@ -424,8 +424,9 @@ def build_skill_compatibility_report(
                     if specifier:
                         matched, detail = _matches_spec(installed, specifier)
                     else:
-                        matched = _version(installed) is not None
-                        detail = "installed_version_not_numeric" if not matched else "distribution_is_installed"
+                        parsed_installed = _version(installed)
+                        matched = True if parsed_installed is not None else None
+                        detail = "installed_version_not_numeric" if matched is None else "distribution_is_installed"
                     report["checks"].append({
                         "kind": "manifest_package",
                         "name": name,
