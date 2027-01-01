@@ -253,6 +253,11 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
                 provenance = {
                     "repository": "example/skills", "path": PATH,
                     "commit": "d" * 40, "blob_sha": "e" * 40,
+                    "dependency_manifest_inventory": {
+                        "status": "not_detected", "paths": [], "truncated": False,
+                        "detail": "No dependency manifest supplied by this fixture.",
+                    },
+                    "unsupported_tree_entries": [],
                     "pack": {"license": "MIT"},
                 }
                 output = []

@@ -808,7 +808,7 @@ def run_cli(
                 if confirmation.strip() != "DELETE":
                     output_fn("Yuki: Device credential was not deleted.")
                     return 1
-                deleted = credentials.delete_token(args.device_id, confirmed=True)
+                deleted = bool(credentials.delete_token(args.device_id, confirmed=True))
                 _write_json({"deleted": deleted, "device_id": args.device_id}, output_fn)
                 return 0
             return 2

@@ -690,6 +690,7 @@ class YukiCliTests(unittest.TestCase):
         store_type.return_value.delete_token.assert_called_once_with(
             "device-123", confirmed=True,
         )
+        self.assertIs(json.loads(output[0])["deleted"], True)
 
 
     def test_operational_awareness_reads_redacted_local_task_summaries(self):
