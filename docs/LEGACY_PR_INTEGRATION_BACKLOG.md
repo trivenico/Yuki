@@ -5369,3 +5369,9 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - Listing remains metadata-only, capped at 100 entries, and fails closed when the platform lacks the required descriptor-relative primitives. It does not read file contents or perform writes.
 - Added `tests/test_file_skill.py` for nested paths, traversal, sensitive paths, symlinks, unsupported platforms and result bounds.
 - This does not provide create/move/copy/delete or general file management. Exact-head CI and platform test results must be checked before claiming validation.
+
+## Pinned workspace-root regression coverage — 2027-01-01
+
+- Added a regression test proving the built-in file skill continues to enumerate the originally opened workspace directory if its configured pathname is subsequently renamed and replaced with a symlink to another directory.
+- This exercises the pinned-root descriptor property rather than merely checking that an initial symlink is rejected.
+- The test is skipped where the required descriptor-relative primitives are unavailable. Exact-head CI is required to establish platform results.

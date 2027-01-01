@@ -63,6 +63,24 @@ class FileSkillTests(unittest.TestCase):
         result = self.skill.execute(".")
         self.assertNotIn("outside-link", [entry["name"] for entry in result.data["entries"]])
 
+    @unittest.skipUnless(file_skill.SECURE_DESCRIPTOR_ACCESS, "secure descriptor access unavailable")
+    def test_workspace_root_replacement_does_not_redirect_pinned_handle(self):
+        moved = self.root.with_name("workspace-original")
+        outside = Path(self.tmp.name) / "replacement"
+        outside.mkdir()
+        (outside / "attacker.txt").touch()
+        self.root.rename(moved)
+        try:
+            self.root.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            moved.rename(self.root)
+            self.skipTest("symlink creation unavailable")
+        result = self.skill.execute(".")
+        self.assertTrue(result.ok)
+        names = [entry["name"] for entry in result.data["entries"]]
+        self.assertIn("note.txt", names)
+        self.assertNotIn("attacker.txt", names)
+
     def test_unsupported_platform_fails_closed(self):
         with patch("skills.file_skill.SECURE_DESCRIPTOR_ACCESS", False):
             skill = FileSkill(self.root)
