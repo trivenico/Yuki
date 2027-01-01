@@ -35,6 +35,7 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.worker = SpecialistTaskWorker(
             self.runtime, worker_id="worker-1", service_actor_id="worker-service",
             handlers={"report-agent": lambda request: "Report: " + request},
+            owner_id_provider=lambda: "alice",
         )
 
     def create_task(self, key):
@@ -84,6 +85,7 @@ class WorkerSupervisorTests(unittest.TestCase):
             self.runtime, worker_id="parallel-worker",
             service_actor_id="worker-service",
             handlers={"report-agent": concurrent_handler},
+            owner_id_provider=lambda: "alice",
         )
         report = WorkerSupervisor(
             self.runtime, worker, max_tasks_per_cycle=2, max_workers=2,
@@ -174,8 +176,8 @@ class WorkerSupervisorTests(unittest.TestCase):
         self.worker.shutdown_event = shutdown
         recover_expired = self.runtime.recover_expired
 
-        def recover_then_shutdown(*, actor_id, limit):
-            recovered = recover_expired(actor_id=actor_id, limit=limit)
+        def recover_then_shutdown(*, actor_id, limit, owner_id=None):
+            recovered = recover_expired(actor_id=actor_id, limit=limit, owner_id=owner_id)
             shutdown.set()
             return recovered
 
