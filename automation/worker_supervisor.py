@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
+from threading import Lock
 from time import monotonic
 from typing import Callable
 
@@ -73,7 +74,7 @@ class WorkerSupervisor:
             raise TypeError("agent_health_store must be an AgentHealthStore.")
         self.agent_health_store = agent_health_store
         self.max_workers = max_workers
-        self._cycle_lock = __import__("threading").Lock()
+        self._cycle_lock = Lock()
 
     def run_cycle(self) -> WorkerCycleReport:
         """Run one non-overlapping cycle scoped to the worker's current owner."""
