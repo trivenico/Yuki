@@ -109,12 +109,15 @@ class SQLiteFileSecurityTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows ACL behavior only")
     def test_windows_storage_fails_closed_until_guarded_sqlite_is_available(self):
-        path = self.root / "private.sqlite3"
+        parent = self.root / "not-created" / "private"
+        path = parent / "private.sqlite3"
         with self.assertRaisesRegex(
             SQLitePathSecurityError,
             "windows_acl_guarded_sqlite_unavailable",
         ):
             prepare_private_sqlite_path(path)
+        # Fail closed before creating any part of the requested storage tree.
+        self.assertFalse(parent.exists())
         self.assertFalse(path.exists())
 
     def test_directory_is_rejected_as_database_file(self):
