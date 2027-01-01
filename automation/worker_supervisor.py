@@ -128,6 +128,7 @@ class WorkerSupervisor:
             results = list(self.worker.run_concurrently(
                 max_workers=self.max_workers,
                 max_tasks=self.max_tasks_per_cycle,
+                owner_id=owner_id,
             ))
         processed = len(results)
         succeeded = sum(result.state == "succeeded" for result in results)
