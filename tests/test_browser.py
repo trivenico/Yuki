@@ -85,11 +85,18 @@ class SafeBrowserTests(unittest.TestCase):
             launch=lambda **_kwargs: browser
         ))
 
+        lifecycle = []
+        original_context_close = context.close
+        original_browser_close = browser.close
+        context.close = lambda: (lifecycle.append("context.close"), original_context_close())[1]
+        browser.close = lambda: (lifecycle.append("browser.close"), original_browser_close())[1]
+
         class PlaywrightManager:
             def __enter__(self):
                 return playwright
 
             def __exit__(self, *_args):
+                lifecycle.append("playwright.stop")
                 return False
 
         sync_api = types.ModuleType("playwright.sync_api")
@@ -106,6 +113,7 @@ class SafeBrowserTests(unittest.TestCase):
         self.assertEqual(result["interaction"], "read-only")
         context.close.assert_called_once()
         browser.close.assert_called_once()
+        self.assertEqual(lifecycle, ["context.close", "browser.close", "playwright.stop"])
 
     @patch("automation.browser.socket.getaddrinfo", return_value=PUBLIC_DNS)
     def test_browser_resources_are_closed_when_navigation_fails(self, _dns):

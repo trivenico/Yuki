@@ -97,58 +97,61 @@ class SafeBrowser:
                 "Install requirements-browser.txt to enable Playwright."
             ) from exc
 
-        browser = None
-        context = None
         try:
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(headless=self.headless)
-                context = browser.new_context(
-                    accept_downloads=False, service_workers="block"
-                )
-                page = context.new_page()
-                page.set_default_navigation_timeout(self.timeout_ms)
+                browser = None
+                context = None
+                try:
+                    browser = playwright.chromium.launch(headless=self.headless)
+                    context = browser.new_context(
+                        accept_downloads=False, service_workers="block"
+                    )
+                    page = context.new_page()
+                    page.set_default_navigation_timeout(self.timeout_ms)
 
-                def guard_request(route):
-                    if self._validate_request(route.request.url):
-                        route.continue_()
-                    else:
-                        route.abort()
+                    def guard_request(route):
+                        if self._validate_request(route.request.url):
+                            route.continue_()
+                        else:
+                            route.abort()
 
-                page.route("**/*", guard_request)
-                response = page.goto(
-                    safe_url, wait_until="domcontentloaded"
-                )
-                final_url = page.url
-                # A final check is defense in depth; request interception is
-                # what rejects disallowed redirect hops before navigation.
-                self._validate(final_url)
-                status = response.status if response else None
-                title = page.title()[:300]
-                text = page.locator("body").inner_text(
-                    timeout=self.timeout_ms
-                )[:12000]
-                return {
-                    "url": final_url,
-                    "status": status,
-                    "title": title,
-                    "text": text,
-                    "untrusted_content": True,
-                    "interaction": "read-only",
-                }
+                    page.route("**/*", guard_request)
+                    response = page.goto(
+                        safe_url, wait_until="domcontentloaded"
+                    )
+                    final_url = page.url
+                    # A final check is defense in depth; request interception
+                    # rejects disallowed redirect hops before navigation.
+                    self._validate(final_url)
+                    status = response.status if response else None
+                    title = page.title()[:300]
+                    text = page.locator("body").inner_text(
+                        timeout=self.timeout_ms
+                    )[:12000]
+                    return {
+                        "url": final_url,
+                        "status": status,
+                        "title": title,
+                        "text": text,
+                        "untrusted_content": True,
+                        "interaction": "read-only",
+                    }
+                finally:
+                    # Close child resources while the Playwright driver is
+                    # still running; its context manager stops the driver next.
+                    if context is not None:
+                        try:
+                            context.close()
+                        except Exception:
+                            pass
+                    if browser is not None:
+                        try:
+                            browser.close()
+                        except Exception:
+                            pass
         except BrowserAutomationError:
             raise
         except Exception as exc:
             raise BrowserAutomationError(
                 f"Browser operation failed safely ({type(exc).__name__})."
             ) from exc
-        finally:
-            if context is not None:
-                try:
-                    context.close()
-                except Exception:
-                    pass
-            if browser is not None:
-                try:
-                    browser.close()
-                except Exception:
-                    pass
