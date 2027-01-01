@@ -120,6 +120,19 @@ class SkillRegistryLifecycleTests(unittest.TestCase):
         self.assertEqual(registry.trusted_builtin_names, frozenset())
         self.assertEqual(registry.trusted_builtin_instances, {})
 
+    def test_registry_length_is_zero_once_shutdown_starts(self):
+        class ResourceSkill:
+            name = "builtin"
+            description = "builtin"
+            risk = "low"
+            def execute(self, argument=""):
+                return None
+
+        registry = SkillRegistry((ResourceSkill(),))
+        self.assertEqual(len(registry), 1)
+        registry.close()
+        self.assertEqual(len(registry), 0)
+
     def test_closed_registry_does_not_return_skills_for_invocation(self):
         skill = Mock()
         skill.name = "resource"

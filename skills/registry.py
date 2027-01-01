@@ -150,6 +150,8 @@ class SkillRegistry:
         return False
 
     def __len__(self):
+        if self._closing_started or self._closed:
+            return 0
         return len(self._skills)
 
     @classmethod
