@@ -77,7 +77,7 @@ class BenchmarkEvaluationTests(unittest.TestCase):
             replace(original, category=""),
             replace(original, category=123),
             replace(original, exact_match=1),
-            replace(original, category="\\ud800"),
+            replace(original, category="\ud800"),
         ):
             with self.subTest(case=malformed):
                 candidate = replace(report, cases=(malformed,) + report.cases[1:])
