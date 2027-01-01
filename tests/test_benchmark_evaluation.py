@@ -69,6 +69,20 @@ class BenchmarkEvaluationTests(unittest.TestCase):
         with self.assertRaises(EvaluationError):
             self.evaluate([])
 
+    def test_report_validation_rejects_malformed_case_metadata(self):
+        report = self.evaluate()
+        original = report.cases[0]
+        for malformed in (
+            replace(original, case_id="contains spaces"),
+            replace(original, category=""),
+            replace(original, category=123),
+            replace(original, exact_match=1),
+            replace(original, category="\\ud800"),
+        ):
+            with self.subTest(case=malformed):
+                candidate = replace(report, cases=(malformed,) + report.cases[1:])
+                self.assertFalse(validate_benchmark_report(candidate))
+
     def test_rejects_text_that_cannot_be_encoded_as_utf8(self):
         for field in ("expected_output", "actual_output"):
             rows = self.observations()

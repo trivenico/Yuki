@@ -273,6 +273,16 @@ def validate_benchmark_report(report: BenchmarkReport) -> bool:
             return False
         if len({c.case_id for c in report.cases}) != len(report.cases):
             return False
+        for case in report.cases:
+            _identifier(case.case_id, "case_id")
+            if (not isinstance(case.category, str) or not case.category.strip()
+                or len(case.category) > MAX_CATEGORY_CHARS
+                or type(case.exact_match) is not bool):
+                return False
+            try:
+                case.category.encode("utf-8")
+            except UnicodeEncodeError:
+                return False
         if any(not re.fullmatch(r"[a-f0-9]{64}", c.expected_output_sha256) or
                not re.fullmatch(r"[a-f0-9]{64}", c.actual_output_sha256) or
                c.exact_match != (c.expected_output_sha256 == c.actual_output_sha256)
