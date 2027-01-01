@@ -95,7 +95,6 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
 
     def _reserve_and_bind(self):
         self._refresh_device_heartbeat()
-        self._refresh_device_heartbeat()
         reservation = self.reservations.reserve(
             self.session.token, self.device.device.device_id, self.job.job_id,
             memory_bytes=100, cpu_millicores=100, gpu_memory_bytes=0,
