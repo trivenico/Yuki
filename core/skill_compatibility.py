@@ -366,74 +366,74 @@ def build_skill_compatibility_report(
                     "detail": "Too many dependency declarations; only the first 32 were assessed.",
                 })
             for declaration in declarations[:32]:
-                    if not isinstance(declaration, Mapping):
-                        report["checks"].append({
-                            "kind": "manifest_package",
-                            "status": "unknown",
-                            "detail": "Dependency declaration is malformed.",
-                        })
-                        continue
-                    ecosystem = declaration.get("ecosystem")
-                    name = declaration.get("name")
-                    specifier = declaration.get("specifier")
-                    if ecosystem != "python":
-                        report["checks"].append({
-                            "kind": "manifest_dependency",
-                            "name": _display_untrusted_name(name),
-                            "status": "unknown",
-                            "detail": "Dependency ecosystem is not supported by the current assessor.",
-                        })
-                        continue
-                    if not isinstance(name, str) or not _PACKAGE_RE.fullmatch(name):
-                        report["checks"].append({
-                            "kind": "manifest_package",
-                            "name": _display_untrusted_name(name),
-                            "status": "unknown",
-                            "detail": "Invalid Python distribution name.",
-                        })
-                        continue
-                    if not isinstance(specifier, str) or len(specifier) > 160:
-                        report["checks"].append({
-                            "kind": "manifest_package",
-                            "name": name,
-                            "status": "unknown",
-                            "detail": "Python dependency specifier is malformed or unsupported.",
-                        })
-                        continue
-                    try:
-                        installed = package_version(name)
-                    except importlib.metadata.PackageNotFoundError:
-                        report["checks"].append({
-                            "kind": "manifest_package",
-                            "name": name,
-                            "declared": specifier,
-                            "status": "incompatible",
-                            "detail": "Required Python distribution is not installed.",
-                        })
-                        continue
-                    except Exception:
-                        report["checks"].append({
-                            "kind": "manifest_package",
-                            "name": name,
-                            "declared": specifier,
-                            "status": "unknown",
-                            "detail": "Installed Python distribution version could not be read.",
-                        })
-                        continue
-                    if specifier:
-                        matched, detail = _matches_spec(installed, specifier)
-                    else:
-                        parsed_installed = _version(installed)
-                        matched = True if parsed_installed is not None else None
-                        detail = "installed_version_not_numeric" if matched is None else "distribution_is_installed"
+                if not isinstance(declaration, Mapping):
+                    report["checks"].append({
+                        "kind": "manifest_package",
+                        "status": "unknown",
+                        "detail": "Dependency declaration is malformed.",
+                    })
+                    continue
+                ecosystem = declaration.get("ecosystem")
+                name = declaration.get("name")
+                specifier = declaration.get("specifier")
+                if ecosystem != "python":
+                    report["checks"].append({
+                        "kind": "manifest_dependency",
+                        "name": _display_untrusted_name(name),
+                        "status": "unknown",
+                        "detail": "Dependency ecosystem is not supported by the current assessor.",
+                    })
+                    continue
+                if not isinstance(name, str) or not _PACKAGE_RE.fullmatch(name):
+                    report["checks"].append({
+                        "kind": "manifest_package",
+                        "name": _display_untrusted_name(name),
+                        "status": "unknown",
+                        "detail": "Invalid Python distribution name.",
+                    })
+                    continue
+                if not isinstance(specifier, str) or len(specifier) > 160:
                     report["checks"].append({
                         "kind": "manifest_package",
                         "name": name,
-                        "installed": installed if isinstance(installed, str) and len(installed) <= 64 else None,
-                        "declared": specifier,
-                        "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
-                        "detail": detail,
+                        "status": "unknown",
+                        "detail": "Python dependency specifier is malformed or unsupported.",
                     })
+                    continue
+                try:
+                    installed = package_version(name)
+                except importlib.metadata.PackageNotFoundError:
+                    report["checks"].append({
+                        "kind": "manifest_package",
+                        "name": name,
+                        "declared": specifier,
+                        "status": "incompatible",
+                        "detail": "Required Python distribution is not installed.",
+                    })
+                    continue
+                except Exception:
+                    report["checks"].append({
+                        "kind": "manifest_package",
+                        "name": name,
+                        "declared": specifier,
+                        "status": "unknown",
+                        "detail": "Installed Python distribution version could not be read.",
+                    })
+                    continue
+                if specifier:
+                    matched, detail = _matches_spec(installed, specifier)
+                else:
+                    parsed_installed = _version(installed)
+                    matched = True if parsed_installed is not None else None
+                    detail = "installed_version_not_numeric" if matched is None else "distribution_is_installed"
+                report["checks"].append({
+                    "kind": "manifest_package",
+                    "name": name,
+                    "installed": installed if isinstance(installed, str) and len(installed) <= 64 else None,
+                    "declared": specifier,
+                    "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
+                    "detail": detail,
+                })
 
     if unsupported_agent_fields:
         report["checks"].append({
