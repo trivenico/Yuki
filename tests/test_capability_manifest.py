@@ -119,6 +119,19 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIsInstance(result[0]["entrypoints"], list)
 
 
+    def test_reservation_fenced_inference_contract_preserves_admission_blocker(self):
+        from core.capability_manifest import capability_manifest
+
+        contracts = {item.capability_id: item for item in capability_manifest()}
+        contract = contracts["reservation-fenced-inference"]
+        self.assertEqual(contract.status, "experimental")
+        self.assertEqual(contract.risk, "critical")
+        self.assertIn("core/device_resource_reservations.py", contract.entrypoints)
+        self.assertIn("tests/test_inference_jobs.py", contract.test_evidence)
+        self.assertTrue(any("remains fail-closed" in item for item in contract.limitations))
+        self.assertTrue(any("pre-claim reserve/bind coordinator" in item for item in contract.limitations))
+        self.assertTrue(any("no distributed atomicity" in item for item in contract.limitations))
+
     def test_recurring_automation_contract_is_experimental_and_bounded(self):
         from core.capability_manifest import capability_manifest
 

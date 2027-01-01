@@ -245,6 +245,27 @@ DEFAULT_CAPABILITIES: tuple[CapabilityContract, ...] = (
         ("No evidence of a Yuki-trained proprietary foundation model or a release-qualified model benchmark suite.",),
     ),
     CapabilityContract(
+        "reservation-fenced-inference", "Reservation-fenced device inference lifecycle", "experimental",
+        "Binds queued inference claims and worker lease transitions to an exact active device "
+        "resource reservation ID and fencing generation, with encrypted operation journaling, "
+        "durable cancellation/revocation release reconciliation, and fail-closed admission.",
+        ("core/device_resource_reservations.py", "core/inference_jobs.py",
+         "core/device_pairing.py", "api/inference.py", "api/launcher.py"),
+        ("SQLite pairing/jobs store", "separate SQLite reservation ledger",
+         "encrypted reservation-operation journal", "paired device agent"),
+        ("inference:claim", "device:revoke", "reservation:inspect"),
+        ("reservation metadata mutation, inference job lifecycle and exact-generation lease fencing",),
+        ("local",), "critical",
+        ("tests/test_inference_jobs.py", "tests/test_device_resource_reservations.py",
+         "tests/test_inference_api.py", "tests/test_inference_runtime_composition.py"),
+        ("Production POST /v1/inference/jobs remains fail-closed with reservation_bound_admission_unavailable.",
+         "An owner-authorized pre-claim reserve/bind coordinator and complete cross-database crash recovery are not implemented.",
+         "The pairing/jobs database and reservation ledger are separate SQLite stores; no distributed atomicity is claimed.",
+         "Do not enable production admission until idempotency, ambiguous provider outcomes, cancellation/revocation races, "
+         "restart recovery, bounded provider deadlines, and exact-head Windows/Linux CI are accepted."),
+    ),
+
+    CapabilityContract(
         "paired-device-inference", "Authenticated paired-device inference jobs", "experimental",
         "Provides owner-scoped device pairing and authenticated leased inference job lifecycle.",
         ("core/device_pairing.py", "core/inference_jobs.py", "api/inference.py"),
