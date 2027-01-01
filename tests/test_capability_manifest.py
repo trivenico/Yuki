@@ -119,6 +119,19 @@ class CapabilityManifestTests(unittest.TestCase):
         self.assertIsInstance(result[0]["entrypoints"], list)
 
 
+    def test_recurring_automation_contract_is_experimental_and_bounded(self):
+        from core.capability_manifest import capability_manifest
+
+        contracts = {item.capability_id: item for item in capability_manifest()}
+        contract = contracts["recurring-automation"]
+        self.assertEqual(contract.status, "experimental")
+        self.assertIn("automation/recurring_automation_store.py", contract.entrypoints)
+        self.assertIn("tests/test_recurring_automation_api.py", contract.test_evidence)
+        self.assertTrue(any("does not start a background scheduler" in item
+                            for item in contract.limitations))
+        self.assertTrue(any("do not auto-approve" in item
+                            for item in contract.limitations))
+
     def test_product_surface_inventory_is_complete_and_conservative(self):
         from core.capability_manifest import capability_manifest
 

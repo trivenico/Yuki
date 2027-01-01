@@ -283,6 +283,25 @@ DEFAULT_CAPABILITIES: tuple[CapabilityContract, ...] = (
     ),
 
     CapabilityContract(
+        "recurring-automation", "Owner-scoped recurring workflow schedules", "experimental",
+        "Stores owner-scoped daily, weekly, and monthly schedules, materializes bounded due "
+        "occurrences, and hands them to the durable workflow queue through an idempotent dispatcher.",
+        ("automation/recurrence.py", "automation/recurring_automation_store.py",
+         "automation/recurring_automation_worker.py", "automation/recurring_dispatcher.py",
+         "api/recurring_automation.py"),
+        ("SQLite", "OwnerErasureFence", "durable workflow store", "authenticated owner session"),
+        ("automation:schedule:read", "automation:schedule:write", "workflow:enqueue"),
+        ("schedule metadata persistence and durable workflow enqueue",), ("local", "hosted"), "high",
+        ("tests/test_recurrence.py", "tests/test_recurring_automation_store.py",
+         "tests/test_recurring_automation_worker.py", "tests/test_recurring_automation_api.py",
+         "tests/test_recurring_dispatcher.py"),
+        ("The standard launcher exposes schedule management but does not start a background scheduler.",
+         "The maintenance worker requires explicit trusted owner enumeration and authorization from its host.",
+         "Recurring occurrences enqueue workflows; they do not auto-approve or execute workflow actions.",
+         "Multi-host scheduling, distributed leases, and production deployment acceptance are not established."),
+    ),
+
+    CapabilityContract(
         "skill-dependency-planning", "Read-only skill dependency compatibility planning", "experimental",
         "Validates bounded skill and Python dependency declarations, computes installed-skill dependency "
         "closure, and reports missing, incompatible, or cyclic dependencies without installing packages.",
