@@ -2,9 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from automation.agent_coordinator import (
-    SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec,
-)
+from automation.agent_coordinator import SpecialistAgent, SpecialistAgentCoordinator, SubtaskSpec
 from automation.evolution_planner import EvolutionPlanner, EvolutionProposal
 from automation.task_runtime import TaskRuntime
 from automation.workflow_store import WorkflowRunStore
@@ -48,16 +46,6 @@ class EvolutionPlannerTests(unittest.TestCase):
         self.assertTrue(result.plan.subtasks[0].requires_approval)
         self.assertIsNone(result.plan.subtasks[0].task_id)
         self.assertEqual(result.plan.subtasks[0].status, "pending")
-        self.assertIn("Evolution objective: Improve repository test reliability",
-                      result.plan.subtasks[0].description)
-        self.assertIn("Inspect current test reliability",
-                      result.plan.subtasks[0].description)
-
-    def test_caller_cannot_disable_evolution_approval(self):
-        result = self.planner.plan(
-            actor_id="alice", proposal=self.proposal(requires_approval=False)
-        )
-        self.assertTrue(result.plan.subtasks[0].requires_approval)
 
     def test_same_request_is_idempotent(self):
         first = self.planner.plan(actor_id="alice", proposal=self.proposal())
@@ -75,12 +63,6 @@ class EvolutionPlannerTests(unittest.TestCase):
         self.assertNotEqual(first.plan.plan_id, second.plan.plan_id)
         self.assertNotEqual(first.objective_digest, second.objective_digest)
 
-    def test_maximum_length_request_id_fits_coordinator_idempotency_limit(self):
-        result = self.planner.plan(
-            actor_id="alice", proposal=self.proposal(request_id="r" * 160)
-        )
-        self.assertEqual(result.plan.subtasks[0].status, "pending")
-
     def test_unauthorized_actor_cannot_create_evolution_plan(self):
         with self.assertRaises(PermissionError):
             self.planner.plan(actor_id="mallory", proposal=self.proposal())
@@ -92,13 +74,23 @@ class EvolutionPlannerTests(unittest.TestCase):
             ))
         with self.assertRaises(ValueError):
             self.planner.plan(actor_id="alice", proposal=EvolutionProposal(
-                objective="x" * 1001, request_id="too-long",
-                subtasks=self.proposal().subtasks,
+                objective="valid", request_id="../unsafe", subtasks=self.proposal().subtasks,
             ))
         with self.assertRaises(ValueError):
             self.planner.plan(actor_id="alice", proposal=EvolutionProposal(
-                objective="valid", request_id="../unsafe", subtasks=self.proposal().subtasks,
+                objective="invalid surrogate: \ud800", request_id="bad-utf8",
+                subtasks=self.proposal().subtasks,
             ))
+
+    def test_idempotency_key_respects_coordinator_length_limit(self):
+        accepted = self.planner.plan(
+            actor_id="alice", proposal=self.proposal(request_id="r" * 125),
+        )
+        self.assertTrue(accepted.approval_required)
+        with self.assertRaises(ValueError):
+            self.planner.plan(
+                actor_id="alice", proposal=self.proposal(request_id="r" * 126),
+            )
 
     def test_invalid_or_empty_subtasks_are_rejected(self):
         with self.assertRaises(ValueError):

@@ -1,7 +1,7 @@
 """Approval-first planning boundary for supervised Yuki self-evolution.
 
-The planner persists bounded proposals through the existing specialist
-coordinator. It never dispatches tasks or grants approvals.
+This layer accepts a structured proposal and delegates capability routing and
+durable idempotency to SpecialistAgentCoordinator. It never dispatches tasks.
 """
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from automation.agent_coordinator import (
     SubtaskSpec,
 )
 
-_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$")
-_MAX_OBJECTIVE = 1000
+_IDEMPOTENCY_PREFIX = "evolution:"
+_MAX_OBJECTIVE = 4000
 _MAX_SUBTASKS = 20
+_MAX_REQUEST_ID = 200 - len(_IDEMPOTENCY_PREFIX) - 1 - 64
+_REQUEST_ID = re.compile(rf"^[A-Za-z0-9][A-Za-z0-9_.:-]{{0,{_MAX_REQUEST_ID - 1}}}$")
 
 
 @dataclass(frozen=True)
@@ -52,21 +54,23 @@ class EvolutionPlanner:
         objective = proposal.objective.strip()
         if not objective or len(objective) > _MAX_OBJECTIVE or "\x00" in objective:
             raise ValueError("objective must be non-empty bounded text without NUL bytes.")
+        try:
+            objective.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError("objective must be valid UTF-8 text.") from exc
         if not isinstance(proposal.request_id, str) or not _REQUEST_ID.fullmatch(proposal.request_id):
-            raise ValueError("request_id must be a bounded stable identifier.")
+            raise ValueError(f"request_id must be a bounded stable identifier of at most {_MAX_REQUEST_ID} characters.")
         if not isinstance(proposal.subtasks, tuple) or not 1 <= len(proposal.subtasks) <= _MAX_SUBTASKS:
             raise ValueError(f"subtasks must be a tuple containing 1-{_MAX_SUBTASKS} entries.")
-
         normalized = []
         for item in proposal.subtasks:
             if not isinstance(item, SubtaskSpec):
                 raise ValueError("all subtasks must be SubtaskSpec values.")
-            description = f"Evolution objective: {objective}\n\n{item.description.strip()}"
-            if len(description) > 2000:
-                raise ValueError("objective and subtask description exceed the coordinator limit.")
+            # Evolution is never silently dispatched as unattended work. Approval
+            # remains mandatory even if a caller supplied a weaker subtask flag.
             normalized.append(SubtaskSpec(
                 subtask_id=item.subtask_id,
-                description=description,
+                description=item.description,
                 required_capabilities=item.required_capabilities,
                 depends_on=item.depends_on,
                 requires_approval=True,
@@ -76,22 +80,20 @@ class EvolutionPlanner:
 
     def plan(self, *, actor_id: str, proposal: EvolutionProposal) -> EvolutionPlan:
         objective, subtasks = self._validate(proposal)
-        objective_digest = hashlib.sha256(objective.encode("utf-8")).hexdigest()
-        # The coordinator caps idempotency keys at 200 characters. Hash the
-        # composite identity so even a maximum-length request ID remains valid.
-        identity = hashlib.sha256(
-            ("yuki-evolution\0" + proposal.request_id + "\0" + objective_digest).encode("utf-8")
-        ).hexdigest()
+        digest = hashlib.sha256(objective.encode("utf-8")).hexdigest()
+        # The key is sized to SpecialistAgentCoordinator's 200-character limit.
+        # A changed objective cannot retrieve an unrelated old plan.
+        idempotency_key = f"{_IDEMPOTENCY_PREFIX}{proposal.request_id}:{digest}"
         plan = self.coordinator.submit(
             actor_id=actor_id,
-            idempotency_key=f"evolution:{identity}",
+            idempotency_key=idempotency_key,
             subtasks=subtasks,
         )
         if any(not item.requires_approval for item in plan.subtasks):
             raise RuntimeError("coordinator returned an evolution task without approval.")
         return EvolutionPlan(
             plan=plan,
-            objective_digest=objective_digest,
+            objective_digest=digest,
             approval_required=True,
             dispatch_started=False,
         )
