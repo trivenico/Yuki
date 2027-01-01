@@ -73,9 +73,18 @@ class WorkerSupervisor:
             raise TypeError("agent_health_store must be an AgentHealthStore.")
         self.agent_health_store = agent_health_store
         self.max_workers = max_workers
+        self._cycle_lock = __import__("threading").Lock()
 
     def run_cycle(self) -> WorkerCycleReport:
-        """Recover expired leases and process at most the configured number of tasks."""
+        """Run one non-overlapping cycle scoped to the worker's current owner."""
+        if not self._cycle_lock.acquire(blocking=False):
+            raise RuntimeError("a worker cycle is already running.")
+        try:
+            return self._run_cycle()
+        finally:
+            self._cycle_lock.release()
+
+    def _run_cycle(self) -> WorkerCycleReport:
         # A shutting-down host must not begin another recovery or dispatch cycle.
         # In-flight work is left to the lease-expiry recovery path on next startup.
         if self.worker.shutdown_event.is_set():
@@ -83,9 +92,21 @@ class WorkerSupervisor:
                 recovered_task_ids=(), processed_count=0, succeeded_count=0,
                 failed_count=0, idle=True, recovery_batch_full=False,
             )
+        owner_id = None
+        if self.worker.owner_id_provider is not None:
+            owner_id = self.worker.owner_id_provider()
+            if owner_id is None:
+                return WorkerCycleReport(
+                    recovered_task_ids=(), processed_count=0, succeeded_count=0,
+                    failed_count=0, idle=True, recovery_batch_full=False,
+                )
+            if (not isinstance(owner_id, str) or not owner_id.strip()
+                    or len(owner_id) > 256
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
+                raise ValueError("worker owner identity is invalid.")
         recovered = self.runtime.recover_expired(
             actor_id=self.worker.service_actor_id,
-            limit=self.recovery_limit,
+            limit=self.recovery_limit, owner_id=owner_id,
         )
         # Shutdown may arrive while the bounded recovery transaction is running.
         # Preserve the recovery journal, but never begin fresh handler execution
