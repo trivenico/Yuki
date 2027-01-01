@@ -235,3 +235,45 @@ class SkillManifestInspectorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RuntimeMarkerInspectionTests(unittest.TestCase):
+    def test_runtime_marker_and_container_files_make_compatibility_unknown(self):
+        markers = {
+            "skills/demo/.python-version": b"3.12.1\n",
+            "skills/demo/.nvmrc": b"20\n",
+            "skills/demo/.tool-versions": b"python 3.12.1\nnodejs 20.0.0\n",
+            "skills/demo/Dockerfile.production": b"FROM python:3.12-slim\n",
+            "skills/demo/compose.yaml": b"services: {}\n",
+            "skills/demo/runtime.txt": b"python-3.12.1\n",
+        }
+        entries = []
+        blobs = {}
+        for path, raw in markers.items():
+            item, sha = entry(path, raw)
+            entries.append(item)
+            blobs[sha] = raw
+
+        calls = []
+
+        def fetch(sha, size):
+            calls.append(sha)
+            return blobs[sha]
+
+        result = inspect_dependency_manifests(
+            entries,
+            skill_directory="skills/demo",
+            fetch_blob=fetch,
+        )
+
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            {item["path"] for item in result["unresolved"]},
+            set(markers),
+        )
+        self.assertTrue(
+            all(item["reason"] == "unsupported_manifest_format" for item in result["unresolved"])
+        )
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
