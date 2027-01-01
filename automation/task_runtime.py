@@ -688,14 +688,21 @@ class TaskRuntime:
             )
         return self._record(self.store.get(retried.run_id, owner_id=actor))
 
-    def recover_expired(self, *, actor_id: str, limit: int = 50) -> list[TaskRecord]:
-        """Mark expired worker leases interrupted and journal each recovery; never replay them."""
+    def recover_expired(
+        self, *, actor_id: str, limit: int = 50,
+        owner_id: str | None = None,
+    ) -> list[TaskRecord]:
+        """Mark expired leases interrupted, optionally scoped to one task owner."""
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:recover", ""):
             raise PermissionError("task recovery is not authorized.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer from 1 to 100.")
-        interrupted = self.store.recover_expired_with_events(actor_id=actor, limit=limit)
+        if owner_id is not None:
+            owner_id = self._actor(owner_id)
+        interrupted = self.store.recover_expired_with_events(
+            actor_id=actor, limit=limit, owner_id=owner_id,
+        )
         return [self._record(run) for run in interrupted]
 
     def cancel(self, *, actor_id: str, task_id: str, expected_version: int) -> TaskRecord:
