@@ -155,6 +155,39 @@ class CompanionSkillAgentTests(unittest.TestCase):
             self.assertTrue(result.ok)
             self.assertEqual(result.stage, "report")
 
+    def test_trusted_builtin_cannot_bypass_required_runtime_audit(self):
+        class TrackedTimeSkill(TimeSkill):
+            risk = "low"
+            requires_approval = False
+
+            def __init__(self):
+                self.executed = False
+
+            def execute(self, argument=""):
+                self.executed = True
+                return super().execute(argument)
+
+        with tempfile.TemporaryDirectory() as directory:
+            skill = TrackedTimeSkill()
+            registry = SkillRegistry([skill])
+            runtime = ApprovedSkillRuntime(
+                registry,
+                SkillApprovalStore(Path(directory) / "approvals.sqlite3"),
+                require_audit=True,
+                audit=lambda _action, _status: False,
+            )
+            agent = YukiCoreAgent(
+                permission_gate=PermissionGate(lambda _: True),
+                registry=registry,
+                approved_skill_runtime=runtime,
+            )
+
+            result = agent.run_skill("time")
+
+            self.assertFalse(result.ok)
+            self.assertEqual(result.stage, "audit_unavailable")
+            self.assertFalse(skill.executed)
+
     def test_agent_rejects_approved_runtime_for_different_registry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
