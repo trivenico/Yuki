@@ -101,6 +101,44 @@ def _canonical_digest(payload: dict) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+
+def wilson_score_interval(
+    successes: int,
+    trials: int,
+    *,
+    z_score: float = 1.959963984540054,
+) -> tuple[float, float]:
+    """Return a two-sided Wilson score interval for a binomial proportion.
+
+    The default is approximately 95% confidence. Inputs must represent
+    independent Bernoulli observations; this interval does not correct for
+    biased sampling, correlated cases, multiple comparisons, or an
+    unrepresentative benchmark corpus.
+    """
+    if type(trials) is not int or not 1 <= trials <= MAX_CASES:
+        raise EvaluationError("trials must be an integer between 1 and MAX_CASES")
+    if type(successes) is not int or not 0 <= successes <= trials:
+        raise EvaluationError("successes must be an integer between zero and trials")
+    if isinstance(z_score, bool) or not isinstance(z_score, (int, float)):
+        raise EvaluationError("z_score must be numeric")
+    z = float(z_score)
+    if not math.isfinite(z) or not 0.0 < z <= 5.0:
+        raise EvaluationError("z_score must be finite and in (0, 5]")
+    proportion = successes / trials
+    z_squared = z * z
+    denominator = 1.0 + z_squared / trials
+    center = (proportion + z_squared / (2.0 * trials)) / denominator
+    margin = (
+        z
+        * math.sqrt(
+            proportion * (1.0 - proportion) / trials
+            + z_squared / (4.0 * trials * trials)
+        )
+        / denominator
+    )
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
 def evaluate_benchmark(
     observations: Iterable[dict],
     *,

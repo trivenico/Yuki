@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 
 from evaluation.benchmark import (
-    EvaluationError, evaluate_benchmark, validate_benchmark_report,
+    EvaluationError, evaluate_benchmark, validate_benchmark_report, wilson_score_interval,
 )
 
 
@@ -79,6 +79,30 @@ class BenchmarkEvaluationTests(unittest.TestCase):
         rows[0]["cost_usd"] = True
         with self.assertRaises(EvaluationError):
             self.evaluate(rows)
+
+
+    def test_wilson_interval_handles_extreme_and_midrange_rates(self):
+        lower_zero, upper_zero = wilson_score_interval(0, 10)
+        lower_all, upper_all = wilson_score_interval(10, 10)
+        lower_mid, upper_mid = wilson_score_interval(5, 10)
+        self.assertEqual(lower_zero, 0.0)
+        self.assertGreater(upper_zero, 0.0)
+        self.assertLess(upper_zero, 0.3)
+        self.assertLess(lower_all, 1.0)
+        self.assertEqual(upper_all, 1.0)
+        self.assertAlmostEqual(lower_mid, 0.2366, places=3)
+        self.assertAlmostEqual(upper_mid, 0.7634, places=3)
+
+    def test_wilson_interval_rejects_invalid_counts_and_confidence(self):
+        for successes, trials in ((-1, 10), (11, 10), (True, 10), (1, True), (0, 0)):
+            with self.subTest(successes=successes, trials=trials):
+                with self.assertRaises(EvaluationError):
+                    wilson_score_interval(successes, trials)
+        for z_score in (0, -1, float("nan"), float("inf"), True, 5.1):
+            with self.subTest(z_score=z_score):
+                with self.assertRaises(EvaluationError):
+                    wilson_score_interval(1, 10, z_score=z_score)
+
 
 
 if __name__ == "__main__":
