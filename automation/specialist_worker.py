@@ -474,6 +474,7 @@ class SpecialistTaskWorker:
 
     def run_concurrently(
         self, *, max_workers: int = 4, max_tasks: int = 20,
+        owner_id=_USE_WORKER_OWNER,
     ) -> tuple[TaskRecord, ...]:
         """Execute a bounded batch using independent leased worker identities.
 
@@ -485,6 +486,14 @@ class SpecialistTaskWorker:
             raise ValueError("max_workers must be an integer from 1 to 16.")
         if type(max_tasks) is not int or not 1 <= max_tasks <= 100:
             raise ValueError("max_tasks must be an integer from 1 to 100.")
+        if owner_id is _USE_WORKER_OWNER:
+            owner_id = self.owner_id_provider()
+        if owner_id is None:
+            return ()
+        if (not isinstance(owner_id, str) or not owner_id.strip()
+                or len(owner_id) > 256
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in owner_id)):
+            raise ValueError("worker owner identity is invalid.")
         pool_token = uuid4().hex[:12]
         suffix = f".pool-{pool_token}-{max_workers - 1}"
         if len(self.worker_id) + len(suffix) > 200:
@@ -509,7 +518,7 @@ class SpecialistTaskWorker:
                 _execution_state=self._execution_state,
             )
             while permits.acquire(blocking=False):
-                result = worker.run_once(owner_id=self.owner_id_provider())
+                result = worker.run_once(owner_id=owner_id)
                 if result is None:
                     permits.release()
                     return
