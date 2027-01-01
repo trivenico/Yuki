@@ -257,7 +257,7 @@ DEFAULT_CAPABILITIES: tuple[CapabilityContract, ...] = (
         ("reservation metadata mutation, inference job lifecycle and exact-generation lease fencing",),
         ("local",), "critical",
         ("tests/test_inference_jobs.py", "tests/test_device_resource_reservations.py",
-         "tests/test_inference_api.py", "tests/test_inference_runtime_composition.py"),
+         "tests/test_inference_api.py", "tests/test_inference_runtime.py"),
         ("Production POST /v1/inference/jobs remains fail-closed with reservation_bound_admission_unavailable.",
          "An owner-authorized pre-claim reserve/bind coordinator and complete cross-database crash recovery are not implemented.",
          "The pairing/jobs database and reservation ledger are separate SQLite stores; no distributed atomicity is claimed.",
