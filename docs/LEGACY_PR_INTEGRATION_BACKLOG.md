@@ -5335,3 +5335,8 @@ No PRs were created, merged, or closed. This is a current-main reconciliation no
 - The existing canonical `ConversationService` already composes `DEFAULT_PERSONA.system_guidance()` into its system context; no parallel conversation engine was introduced. CLI chat now presents a natural Yuki greeting and simple `You:` / `Yuki:` turn labels.
 - Added focused persona regression tests and `docs/YUKI_CONVERSATIONAL_PERSONA.md`. Persona remains presentation-only and cannot grant tools or permissions. Exact-head CI is required; no local test execution is claimed.
 - PR #423's older ephemeral session implementation is not merged wholesale: main already has a more capable durable, owner-scoped conversation service with generation leases and consent-aware memory. The stale PR needs selective reconciliation against that implementation.
+
+## Persona CLI PR closure — 2027-01-01
+
+- Closed PR #423 as superseded after verifying its diff adds an ephemeral in-memory conversation loop and rewires `yuki chat` to that loop. Current main instead routes chat through the canonical durable, owner-scoped conversation runtime, which includes generation leases, consent-aware memory, and the shared provider lifecycle.
+- The persona itself is integrated through `DEFAULT_PERSONA` in the canonical conversation service. The PR's weaker duplicate session path was not merged; the closure rationale is recorded in the PR discussion (comment 8274936972).
