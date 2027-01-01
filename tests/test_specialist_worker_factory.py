@@ -186,6 +186,7 @@ class SpecialistWorkerFactoryTests(unittest.TestCase):
                 service_actor_id="worker-service",
                 provider_manager=FakeProviderManager(),
                 agent_roles={"reviewer": "coding"},
+                owner_id_provider=lambda: "owner",
             )
 
 
