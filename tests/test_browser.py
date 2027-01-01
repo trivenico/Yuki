@@ -37,6 +37,15 @@ class SafeBrowserTests(unittest.TestCase):
         with self.assertRaises(BrowserAutomationError):
             self.browser._validate("https://example.com")
 
+    def test_rejects_url_fragments_and_control_characters(self):
+        for url in (
+            "https://example.com/path#fragment",
+            "https://example.com/path\nheader",
+            "https://example.com/path\x7f",
+        ):
+            with self.subTest(url=repr(url)), self.assertRaises(BrowserAutomationError):
+                self.browser._validate(url)
+
     @patch("automation.browser.socket.getaddrinfo", side_effect=OSError("DNS unavailable"))
     def test_rejects_unresolved_hosts(self, _dns):
         with self.assertRaises(BrowserAutomationError):
@@ -97,8 +106,9 @@ class SafeBrowserTests(unittest.TestCase):
             new_page=lambda: page,
             close=mock.Mock(),
         )
+        context_options = {}
         browser = types.SimpleNamespace(
-            new_context=lambda **_kwargs: context,
+            new_context=lambda **kwargs: (context_options.update(kwargs), context)[1],
             close=unittest.mock.Mock(),
         )
         playwright = types.SimpleNamespace(chromium=types.SimpleNamespace(
