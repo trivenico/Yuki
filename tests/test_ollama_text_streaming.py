@@ -88,7 +88,7 @@ class OllamaTextStreamingTests(unittest.TestCase):
     @patch("providers.ollama.urllib.request.build_opener")
     def test_total_generated_text_is_bounded(self, build_opener):
         build_opener.return_value.open.return_value = FakeResponse(
-            b'{"response":"' + b"x" * 24_001 + b'","done":true}\\n'
+            b'{"response":"' + b"x" * 24_001 + b'","done":true}\n'
         )
         with self.assertRaisesRegex(RuntimeError, "text limit"):
             list(self.provider.stream("hello"))
