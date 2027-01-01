@@ -369,6 +369,34 @@ class BuiltInAuthService:
             self.dispatch_pending_session_revocations()
         return result.rowcount == 1
 
+    def cleanup_sessions(self, *, retention_days=30, limit=1000):
+        """Delete old expired/revoked session rows in a bounded transaction.
+
+        Session validity is checked independently by resolve_session() and
+        authorization methods, so cleanup never grants or extends access.
+        Revocation outbox rows are deliberately retained: pending host-side
+        revocations must remain deliverable even after their session row ages out.
+        """
+        if (isinstance(retention_days, bool) or not isinstance(retention_days, int)
+                or not 1 <= retention_days <= 365):
+            raise ValueError("retention_days must be between 1 and 365.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be between 1 and 10000.")
+        cutoff = _timestamp(_utcnow() - timedelta(days=retention_days))
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            result = db.execute("""
+                DELETE FROM auth_sessions
+                WHERE token_hash IN (
+                    SELECT token_hash FROM auth_sessions
+                    WHERE expires_at < ?
+                       OR (revoked_at IS NOT NULL AND revoked_at < ?)
+                    ORDER BY expires_at, token_hash
+                    LIMIT ?
+                )
+            """, (cutoff, cutoff, limit))
+            return result.rowcount
+
     def list_users(self):
         """List all accounts for administrative inventory, including disabled accounts."""
         with self._connect() as db:
