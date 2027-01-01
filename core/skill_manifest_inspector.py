@@ -18,7 +18,7 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _SPEC = re.compile(r"^(?:(?:==|!=|>=|<=|>|<)\d+(?:\.\d+){0,5})(?:,(?:==|!=|>=|<=|>|<)\d+(?:\.\d+){0,5})*$")
-_RECOGNIZED = {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock", "environment.yml", "environment.yaml", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "Gemfile", "Gemfile.lock", "composer.json", "pom.xml", "build.gradle", "build.gradle.kts", "gradle.properties"}
+_RECOGNIZED = {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg", "setup.py", "Pipfile", "Pipfile.lock", "poetry.lock", "uv.lock", "environment.yml", "environment.yaml", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "Gemfile", "Gemfile.lock", "composer.json", "pom.xml", "build.gradle", "build.gradle.kts", "gradle.properties", ".python-version", ".node-version", ".nvmrc", ".ruby-version", ".java-version", ".go-version", ".tool-versions", "runtime.txt", "Dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", "tox.ini", "Makefile", "justfile"}
 
 
 def _unique_pairs(pairs):
@@ -223,7 +223,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
         if not _safe_path(path, prefix):
             continue
         name = path.rsplit("/", 1)[-1]
-        if name in _RECOGNIZED or (name.startswith("requirements-") and name.endswith(".txt")):
+        if name in _RECOGNIZED or name.startswith("Dockerfile.") or (name.startswith("requirements-") and name.endswith(".txt")):
             candidates.append(item)
     candidates.sort(key=lambda item: item["path"])
     unresolved, manifests, declarations = [], [], []
