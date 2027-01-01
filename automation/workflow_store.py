@@ -353,13 +353,15 @@ class WorkflowRunStore:
             raise ValueError("worker_id must be non-empty bounded text.")
         if type(lease_seconds) is not int or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600.")
-        now_dt = datetime.now(timezone.utc)
-        now = now_dt.isoformat()
-        lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as db:
             # Serialize selection and claim so concurrent workers cannot claim
-            # the same queued run.
+            # the same queued run. Sample time only after the write lock is
+            # acquired; otherwise lock contention can consume the new lease
+            # before the worker has even received it.
             db.execute("BEGIN IMMEDIATE")
+            now_dt = datetime.now(timezone.utc)
+            now = now_dt.isoformat()
+            lease_expires = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
             clauses = ["state='queued'"]
             params: list[object] = []
             if require_owner:

@@ -222,6 +222,55 @@ class WorkflowRunStoreTests(unittest.TestCase):
                 renewed.run_id, worker_id="worker-a", expected_version=claimed.version
             )
 
+    def test_claim_lease_starts_after_waiting_for_write_lock(self):
+        queued = self.create(key="claim-after-lock-wait")
+        approved = self.store.approve(
+            queued.run_id, actor_id="reviewer-1", session_id="session-1",
+            expected_version=queued.version,
+        )
+
+        lock = sqlite3.connect(self.store.database_path, timeout=5.0)
+        lock.execute("BEGIN IMMEDIATE")
+        real_datetime = datetime
+        clock_called = threading.Event()
+
+        class ObservedClock:
+            @staticmethod
+            def now(tz=None):
+                clock_called.set()
+                return real_datetime.now(tz)
+
+        outcome = []
+
+        def claim():
+            try:
+                with patch("automation.workflow_store.datetime", ObservedClock):
+                    outcome.append(self.store.claim_next(
+                        worker_id="worker-claim-lock-wait", lease_seconds=30,
+                    ))
+            except BaseException as exc:
+                outcome.append(exc)
+
+        worker = threading.Thread(target=claim)
+        try:
+            worker.start()
+            # The clock must not be sampled while BEGIN IMMEDIATE is blocked.
+            self.assertFalse(clock_called.wait(timeout=0.5))
+            time.sleep(2.0)
+            released_at = real_datetime.now(timezone.utc)
+        finally:
+            lock.rollback()
+            lock.close()
+            worker.join(timeout=5)
+
+        self.assertFalse(worker.is_alive(), "claim did not leave the SQLite lock wait")
+        self.assertEqual(len(outcome), 1)
+        self.assertIsNotNone(outcome[0])
+        self.assertEqual(outcome[0].run_id, approved.run_id)
+        self.assertTrue(clock_called.is_set())
+        expiry = datetime.fromisoformat(outcome[0].lease_expires_at)
+        self.assertGreaterEqual(expiry, released_at + timedelta(seconds=29.5))
+
     def test_expired_lease_cannot_be_renewed(self):
         queued = self.create(key="expired-renew")
         queued = self.store.approve(queued.run_id, actor_id="reviewer-1", session_id="session-1", expected_version=queued.version)
