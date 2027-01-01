@@ -68,7 +68,7 @@ def create_provider(
         selected in {"hybrid", "llama_cpp"}
         or (selected == "ollama" and _ollama_endpoint_is_loopback(ollama_base_url))
     )
-    if requires_host_model and _ollama_endpoint_is_loopback(ollama_base_url):
+    if selected == "llama_cpp" or (requires_host_model and _ollama_endpoint_is_loopback(ollama_base_url)):
         profile = resource_profile_builder()
         if not profile.model_loading_allowed:
             raise ValueError(
