@@ -309,6 +309,14 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
             supervisor.run_forever()
         self.assertEqual(worker.close_calls, 1)
 
+    def test_stop_event_without_wait_is_rejected_when_no_wait_override(self):
+        class IsSetOnly:
+            def is_set(self):
+                return False
+
+        with self.assertRaisesRegex(TypeError, "stop_event_must_provide_wait"):
+            InferenceWorkerSupervisor(FakeWorker([]), stop_event=IsSetOnly())
+
     def test_rejects_non_finite_or_unbounded_configuration(self):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
             with self.subTest(value=value), self.assertRaises(ValueError):
