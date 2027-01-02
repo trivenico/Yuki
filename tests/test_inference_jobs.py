@@ -1560,17 +1560,17 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         recorded = jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id, lease_token=self._reservation_claims[id(jobs)].lease_token,
                 reservation_id="00000000000000000000000000000002",
-            fencing_token=11, reservation_secret="provider-秘密",
+            fencing_token=11, reservation_secret="provider-reservation-secret-0123456789abcdef",
         )
         replay = jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id, lease_token=self._reservation_claims[id(jobs)].lease_token,
                 reservation_id="00000000000000000000000000000002",
-            fencing_token=11, reservation_secret="provider-秘密",
+            fencing_token=11, reservation_secret="provider-reservation-secret-0123456789abcdef",
         )
         self.assertEqual(recorded.state, "pending")
         self.assertEqual(recorded.reservation_id, "00000000000000000000000000000002")
         self.assertEqual(recorded.fencing_token, 11)
-        self.assertEqual(replay.reservation_secret, "provider-秘密")
+        self.assertEqual(replay.reservation_secret, "provider-reservation-secret-0123456789abcdef")
         with closing(sqlite3.connect(self.database)) as db:
             row = db.execute(
                 "SELECT reservation_secret_key_id,reservation_secret_ciphertext "
@@ -1578,7 +1578,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
                 (operation.operation_id,),
             ).fetchone()
         self.assertEqual(row[0], "test-aesgcm-v1")
-        self.assertNotIn("provider-秘密".encode("utf-8"), row[1])
+        self.assertNotIn("provider-reservation-secret-0123456789abcdef".encode("utf-8"), row[1])
         with self.assertRaisesRegex(
             ValueError, "abandoned_reservation_operation_cannot_bind_outcome"
         ):
