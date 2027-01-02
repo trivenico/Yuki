@@ -813,3 +813,19 @@ No PR was created, merged, closed, or retargeted in this checkpoint. No runtime 
 The GitHub API response for `refs/heads/main` reports `protected: false` and protection disabled, with no required status checks. Direct pushes are currently possible, but CI/review enforcement is not provided by branch protection. This is a release-governance gap: before production release, enable branch protection or an equivalent ruleset requiring the supported-platform quality/security checks and preventing unreviewed changes to the release branch. This observation is not evidence that any check has failed; it means checks are not enforced at the branch boundary.
 
 The exact push-triggered Actions lookup for documentation commit `92c66970e974ecdde5a9122f82e4d36b36af18e4` returned 17 runs, all queued at inspection. No completed result was available. No local tests were run through the GitHub connector.
+
+### Engineering checkpoint — Agent Skills runtime assessment (2 January 2027)
+
+Canonical `main` was re-read at `02772ad381b8ba7b8cf90ca874c05c2b606d1bc0`.
+
+- `core/skill_compatibility.py` now assesses the imported manifest inventory's explicit `python-runtime` declaration using the same bounded numeric version comparator as the existing Python runtime metadata.
+- Malformed runtime declarations, unsupported version operators, and unknown host versions remain `unknown`; an unmet supported constraint is `incompatible`.
+- `tests/test_skill_compatibility.py` includes regression coverage for compatible, incompatible, unsupported-specifier, and unknown-host-version cases.
+- This remains a read-only metadata assessment. It does not install dependencies, execute imported skill code, or establish that a skill is safe to run.
+- The exact-head GitHub check-run API returned 53 checks, all queued at inspection. No passing result is claimed, and no local tests were run through the connector.
+- The current GitHub API response reports `main` as unprotected. Direct commits are possible, but required-check enforcement is not established.
+- Inference admission remains disabled behind the existing HTTP 503 guard until the trusted host admission capability, encrypted durable saga, provider idempotency/ambiguous-outcome resolution, cross-store recovery, and fault-injection acceptance tests are complete (issue #576).
+- Worker-host lifecycle and end-to-end acceptance (issue #559), persistence integrity and crash recovery (issue #339), and Windows SQLite ACL hardening (issue #269) remain open release gates.
+- No historical PR was merged, closed, or retargeted in this checkpoint. Open-PR search and branch pagination are bounded results, not an exhaustive repository inventory. Mergeability alone is not acceptance evidence.
+- No PR was created. Yuki is not declared production-ready.
+
