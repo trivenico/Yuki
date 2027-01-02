@@ -109,6 +109,18 @@ class ModelResourcePolicyRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ModelResourcePolicyError, "invalid_policy_catalog"):
             ModelResourcePolicyRegistry(version="v1", policies=too_many)
 
+    def test_internal_policy_mappings_are_read_only(self):
+        registry = ModelResourcePolicyRegistry(
+            version="v1", policies={"org/model": policy()}
+        )
+        digest = registry.digest
+        with self.assertRaises(TypeError):
+            registry._policies["org/model"]["memory_bytes"] = 1
+        with self.assertRaises(TypeError):
+            registry._policies["other/model"] = policy()
+        self.assertEqual(registry.resolve("org/model").requirements.memory_bytes, 2 * 1024**3)
+        self.assertEqual(registry.digest, digest)
+
     def test_caller_mutation_cannot_change_resolved_policy_or_digest(self):
         entry = policy()
         policies = {"org/model": entry}
