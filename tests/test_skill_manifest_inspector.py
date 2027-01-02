@@ -465,7 +465,7 @@ test = ["coverage>=7"]
             [item], skill_directory="skills/demo",
             fetch_blob=lambda _sha, _size: raw,
         )
-        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["status"], "partial")
         self.assertEqual(
             {(d["name"], d["specifier"], d["group"]) for d in result["declarations"]},
             {
@@ -492,11 +492,28 @@ test = ["coverage>=7"]
             [item], skill_directory="skills/demo",
             fetch_blob=lambda _sha, _size: raw,
         )
-        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["status"], "partial")
         self.assertIn("pytest", {d["name"] for d in result["declarations"]})
         self.assertIn("coverage", {d["name"] for d in result["declarations"]})
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
+
+    def test_pyproject_pep735_cycles_and_missing_groups_remain_unknown(self):
+        cases = (
+            b'[dependency-groups]\na = ["pytest>=8", {include-group = "b"}]\nb = [{include-group = "a"}]\n',
+            b'[dependency-groups]\na = ["pytest>=8", {include-group = "missing"}]\n',
+        )
+        for raw in cases:
+            with self.subTest(raw=raw):
+                item, _sha = entry("skills/demo/pyproject.toml", raw)
+                result = inspect_dependency_manifests(
+                    [item], skill_directory="skills/demo",
+                    fetch_blob=lambda _sha, _size: raw,
+                )
+                self.assertEqual(result["status"], "unknown")
+                self.assertIn("pytest", {d["name"] for d in result["declarations"]})
+                self.assertFalse(result["execution_performed"])
+                self.assertFalse(result["dependency_installation_performed"])
 
     def test_pyproject_pep735_dependency_groups_are_reported_unknown(self):
         raw = b"""
