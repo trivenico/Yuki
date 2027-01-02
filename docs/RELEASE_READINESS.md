@@ -938,3 +938,30 @@ These are dependency constraint updates, not evidence that every optional voice 
 - These are reconciliations of capabilities already integrated into main, not newly merged features. No source code changed in this pass; no new PR was created.
 
 - PR #1511 was closed unmerged as superseded. Current main already implements owner-scoped memory CRUD and explicit consent through `core/owner_memory_service.py` and `api/memory.py`, with authenticated session identity, bounded categories/input, consent-gated insights/contradiction review, and account-erasure tombstone handling. Runtime composition wraps the conversation API with `AuthenticatedMemoryAPI` and the owner-erasure fence; the old PR's direct `api/conversations.py` wiring would duplicate endpoints and bypass that wrapper. Its base was an older integration branch, not main.
+
+
+## Engineering checkpoint — 2 January 2027 (intelligence resource reporting and branch reconciliation)
+
+### Verified mainline change
+
+- Current main at the start of this checkpoint: `c12ade59940519088ae2549056be05b2bd644df4`.
+- `intelligence/status.py` now uses `core.resource_profile.build_resource_profile()` by default rather than always reporting an unconfigured/unknown resource profile. An explicitly injected builder remains supported for deterministic tests.
+- `tests/test_intelligence_status.py` now verifies default host resource detection and the reported memory capacity. The status command remains read-only and does not probe providers or expose credentials.
+- `main.py` remains a small lazy dispatcher. `yuki intelligence status` is routed through the existing CLI dispatch; the feature does not require eager imports or a second application bootstrap.
+- The change was committed directly to main as `c12ade59940519088ae2549056be05b2bd644df4`. The exact-head push workflow query returned 17 queued workflows at the time of inspection; no completed CI conclusion or local test run is claimed.
+
+### Branch and PR reconciliation
+
+- The open PR inventory contains many drafts whose base branches are other feature/integration branches. A base-relative `mergeable` value is not evidence that a branch can safely land on main.
+- PR #1599's owner-memory changes overlap substantial existing mainline functionality: owner-scoped memory, consent, per-owner lifecycle fencing and local erasure already exist. Its additional Postgres cross-worker coordinator and production bootstrap remain selective-recovery candidates; do not merge its broad stacked diff.
+- PR #1594's classified cloud-routing changes remain isolated on a non-main feature branch. Do not enable cloud routing until consent is request-bound, data classification is enforced at the provider boundary, revocation is checked at dispatch, and tests cover ambiguous failures and audit evidence.
+- PR #1589's intelligence status work is partially reconciled: the useful default resource-profile reporting fix is now on main. The rest of its older branch is not a reason to merge the whole stacked PR.
+- The Cloudflare Code Mode adapter tracked by issue #1074 remains a recovery candidate; its isolated execution, authorization and network controls require current-main contract tests before integration.
+
+### Remaining release blockers
+
+- Inference reservation admission still needs a trusted host-side pre-claim authorization and idempotent reserve/bind saga, encrypted durable outcome recording, exact reservation-generation binding, and cross-store crash/cancellation/revocation recovery. Keep reservation-enforced admission fail-closed until this is complete.
+- Worker-host startup must compose OS-vault credential retrieval, authenticated owner/device pairing, provider allowlists, health/readiness, lease fencing, bounded cancellation and deterministic shutdown. Do not start workers implicitly in the web launcher.
+- Owner erasure needs cross-process operation fencing, durable tombstones, verified per-owner key deletion, crash-safe retry and proof that other owners' data remains intact.
+- Windows/Linux packaging, signed release artifacts, first-run acceptance, platform security checks and release branch protection remain separate release gates.
+- AGI/ASI remains a capability-engineering objective, not an achieved-state claim. Report only capabilities with implemented runtime paths, evaluation evidence, explicit authorization boundaries and failure-mode tests.
