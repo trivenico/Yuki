@@ -35,6 +35,17 @@ class AgentHealthStoreTests(unittest.TestCase):
         self.assertEqual(row["status"], "stale")
         self.assertEqual(row["active_workers"], 0)
 
+    def test_agent_snapshot_rejects_timezone_without_utc_offset(self):
+        from datetime import tzinfo
+
+        class MissingOffset(tzinfo):
+            def utcoffset(self, _dt):
+                return None
+
+        invalid_time = datetime(2027, 1, 2, 12, tzinfo=MissingOffset())
+        with self.assertRaisesRegex(ValueError, "snapshot_time_must_be_timezone_aware"):
+            self.store.snapshot(now=invalid_time)
+
     def test_rejects_unbounded_or_invalid_heartbeat_data(self):
         with self.assertRaises(ValueError):
             self.store.heartbeat(worker_id="worker-a", agent_ids=("../bad",), status="running")
