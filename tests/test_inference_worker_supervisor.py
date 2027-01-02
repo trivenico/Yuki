@@ -84,6 +84,19 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(stats.idle_polls, 1)
         self.assertEqual(worker.calls, 1)
 
+    def test_stopped_worker_exits_without_retry_or_idle_poll(self):
+        worker = FakeWorker([
+            SimpleNamespace(claimed=False, job_id=None, status="stopped")
+        ])
+        stats = InferenceWorkerSupervisor(
+            worker, wait=lambda _: self.fail("stopped worker must not wait")
+        ).run_forever()
+        self.assertEqual(stats.stopped_reason, "worker_stopped")
+        self.assertEqual(stats.claimed, 0)
+        self.assertEqual(stats.idle_polls, 0)
+        self.assertEqual(stats.transient_errors, 0)
+        self.assertEqual(worker.calls, 1)
+
     def test_busy_unclaimed_worker_waits_without_counting_a_claim(self):
         stop = threading.Event()
         worker = FakeWorker([
