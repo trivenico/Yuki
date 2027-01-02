@@ -114,6 +114,18 @@ class StageEvidenceReceiptStoreTests(unittest.TestCase):
             db.commit()
         self.assertFalse(self.store.verify_and_consume(ref, self.claims))
 
+    def test_deeply_nested_claims_fail_with_validation_error(self):
+        claims = {"owner_id": "owner-1"}
+        nested = []
+        cursor = nested
+        for _ in range(1200):
+            child = []
+            cursor.append(child)
+            cursor = child
+        claims["nested"] = nested
+        with self.assertRaisesRegex(ReceiptConfigurationError, "receipt_claims_invalid"):
+            self.store.issue(claims)
+
     def test_configuration_rejects_short_keys_and_unbounded_ttl(self):
         with self.assertRaises(ReceiptConfigurationError):
             StageEvidenceReceiptStore(
