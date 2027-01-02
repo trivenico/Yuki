@@ -8,6 +8,9 @@ from types import SimpleNamespace
 from automation.local_inference_host import build_local_inference_worker
 from core.auth import BuiltInAuthService
 from core.device_pairing import DevicePairingService
+from core.inference_jobs import InferenceJobService
+from providers.ollama import OllamaProvider
+from automation.local_inference_worker import LocalInferenceWorker
 
 
 class FakeAuth:
@@ -133,8 +136,9 @@ class LocalInferenceHostTests(unittest.TestCase):
             pairing = DevicePairingService(database)
             challenge = pairing.create_pairing_challenge(user.user_id)
             credential = pairing.pair_device(challenge.code, "local worker")
-            jobs = SimpleNamespace(pairing=pairing)
-            providers = {"local-model": object()}
+            jobs = InferenceJobService(database, pairing)
+            provider = OllamaProvider(model="test-model", timeout=45)
+            providers = {"local-model": provider}
 
             worker = build_local_inference_worker(
                 auth_service=auth,
@@ -147,12 +151,13 @@ class LocalInferenceHostTests(unittest.TestCase):
                     self.assertEqual(owner, user.user_id)
                     or FakeCredentialStore(credential.token)
                 ),
-                worker_factory=FakeWorker,
             )
 
-            self.assertIs(worker.args[0], jobs)
-            self.assertEqual(worker.args[1], credential.token)
-            self.assertIs(worker.args[2], providers)
+            self.assertIsInstance(worker, LocalInferenceWorker)
+            self.assertIs(worker.jobs, jobs)
+            self.assertEqual(worker.device_token, credential.token)
+            self.assertIs(worker.providers["local-model"], provider)
+            worker.close()
             auth.revoke_session(session.token)
             with self.assertRaisesRegex(PermissionError, "authenticated_owner_session_required"):
                 build_local_inference_worker(
