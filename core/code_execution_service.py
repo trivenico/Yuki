@@ -61,18 +61,53 @@ class CodeExecutionService:
 
     @staticmethod
     def _canonical_size(value: Mapping[str, object]) -> int:
-        if not isinstance(value, Mapping):
-            raise CodeExecutionContractError("tool arguments and results must be mappings")
+        """Return canonical JSON size after a bounded, non-recursive shape check."""
+        if type(value) is not dict:
+            raise CodeExecutionContractError("tool arguments and results must be plain dictionaries")
+
+        max_nodes = 8_192
+        max_depth = 32
+        max_total_text_bytes = 2 * 1_048_576
+        max_container_items = 8_192
+        stack = [(value, 0)]
+        nodes = 0
+        text_bytes = 0
+        while stack:
+            current, depth = stack.pop()
+            nodes += 1
+            if nodes > max_nodes or depth > max_depth:
+                raise CodeExecutionContractError("tool_payload_structure_exceeds_budget")
+            if type(current) is str:
+                text_bytes += len(current.encode("utf-8", errors="strict"))
+            elif current is None or type(current) is bool or type(current) is int:
+                continue
+            elif type(current) is float:
+                if not math.isfinite(current):
+                    raise CodeExecutionContractError("tool_payload_must_be_finite_json")
+            elif type(current) is list:
+                if len(current) > max_container_items:
+                    raise CodeExecutionContractError("tool_payload_container_exceeds_budget")
+                stack.extend((item, depth + 1) for item in current)
+            elif type(current) is dict:
+                if len(current) > max_container_items:
+                    raise CodeExecutionContractError("tool_payload_container_exceeds_budget")
+                for key, item in current.items():
+                    if type(key) is not str:
+                        raise CodeExecutionContractError("tool_payload_keys_must_be_strings")
+                    text_bytes += len(key.encode("utf-8", errors="strict"))
+                    stack.append((item, depth + 1))
+            else:
+                raise CodeExecutionContractError("tool_payload_must_be_plain_json_data")
+            if text_bytes > max_total_text_bytes:
+                raise CodeExecutionContractError("tool_payload_text_exceeds_budget")
+
         try:
-            payload = dict(value)
-            if any(not isinstance(key, str) for key in payload):
-                raise CodeExecutionContractError("tool payload keys must be strings")
             encoded = json.dumps(
-                payload, sort_keys=True, separators=(",", ":"),
+                value, sort_keys=True, separators=(",", ":"),
                 ensure_ascii=False, allow_nan=False,
             ).encode("utf-8", errors="strict")
         except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
-            raise CodeExecutionContractError("tool payload must be bounded JSON data") from exc
+            raise CodeExecutionContractError("tool_payload_must_be_bounded_json_data") from exc
         return len(encoded)
 
     def execute(
