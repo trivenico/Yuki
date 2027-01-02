@@ -474,3 +474,36 @@ class DynamicProjectMetadataTests(unittest.TestCase):
         result, _ = SkillManifestInspectorTests().inspect([item], {sha: raw})
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["declarations"], [])
+
+
+class RequirementsInputDiscoveryTests(unittest.TestCase):
+    def test_requirements_and_constraints_inputs_are_all_inspected(self):
+        sources = {
+            "skills/demo/requirements.in": b"requests>=2.30\\n-r shared.txt\\n",
+            "skills/demo/constraints-prod.txt": b"urllib3==2.2.0\\n",
+        }
+        entries, blobs = [], {}
+        for path, raw in sources.items():
+            item, sha = entry(path, raw)
+            entries.append(item)
+            blobs[sha] = raw
+
+        result, calls = SkillManifestInspectorTests().inspect(entries, blobs)
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(
+            {item["path"] for item in result["manifests"]},
+            set(sources),
+        )
+        self.assertEqual(
+            [item["name"] for item in result["declarations"]],
+            ["requests", "urllib3"],
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertTrue(any(
+            item["reason"] == "unsupported_or_malformed_contents"
+            and item["path"] == "skills/demo/requirements.in"
+            for item in result["unresolved"]
+        ))
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
