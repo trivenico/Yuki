@@ -168,6 +168,37 @@ class CodeExecutionServiceTests(unittest.TestCase):
             )
         self.assertEqual(len(self.dispatched), 1)
 
+    def test_tool_payload_rejects_custom_mapping_without_iterating(self):
+        from collections.abc import Mapping
+
+        class HostileMapping(Mapping):
+            def __getitem__(self, key):
+                raise AssertionError("must not inspect custom mapping")
+            def __iter__(self):
+                raise AssertionError("must not iterate custom mapping")
+            def __len__(self):
+                raise AssertionError("must not inspect custom mapping")
+
+        with self.assertRaisesRegex(Exception, "plain dictionaries"):
+            self.service(executor=_Executor(args=HostileMapping())).execute(
+                self.request, self.grant, dispatch_tool=self.dispatch,
+                cancellation_requested=lambda: False,
+            )
+        self.assertEqual(self.dispatched, [])
+
+    def test_tool_payload_rejects_excessive_nesting_and_non_json_values(self):
+        deeply_nested = {"value": None}
+        for _ in range(40):
+            deeply_nested = {"value": deeply_nested}
+        for payload in (deeply_nested, {"value": object()}, {"value": float("inf")}):
+            with self.subTest(payload=type(payload["value"]).__name__):
+                with self.assertRaises(Exception):
+                    self.service(executor=_Executor(args=payload)).execute(
+                        self.request, self.grant, dispatch_tool=self.dispatch,
+                        cancellation_requested=lambda: False,
+                    )
+        self.assertEqual(self.dispatched, [])
+
     def test_tool_argument_payload_must_be_bounded_json(self):
         executor = _Executor(args={"path": "x" * 65_537})
         with self.assertRaisesRegex(Exception, "tool_arguments_exceed_64_kib"):
