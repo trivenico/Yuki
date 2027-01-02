@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -18,6 +19,13 @@ class RemoteInferenceJob:
     input_text: str
     lease_expires_at: str | None
     lease_token: str = field(repr=False, compare=False)
+
+@dataclass(frozen=True)
+class RemoteInferenceLease:
+    """Renewed lease shaped for the LocalInferenceWorker transport contract."""
+    job_id: str
+    lease_token: str = field(repr=False, compare=False)
+    lease_expires_at: str
 
 class RemoteInferenceJobClient:
     def __init__(self, base_url: str, device_token: str, *, lease_seconds: int = 120,
@@ -45,7 +53,16 @@ class RemoteInferenceJobClient:
         self.timeout=timeout
         self.max_response_bytes=max_response_bytes
 
-    def _request(self,path,payload=None):
+    def _request(self,path,payload=None,*,deadline_monotonic=None):
+        request_timeout = self.timeout
+        if deadline_monotonic is not None:
+            if (isinstance(deadline_monotonic, bool)
+                    or not isinstance(deadline_monotonic, (int, float))):
+                raise ValueError("invalid_request_deadline")
+            remaining = float(deadline_monotonic) - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("request_deadline_exceeded")
+            request_timeout = min(request_timeout, remaining)
         data=None if payload is None else json.dumps(payload,separators=(",",":")).encode("utf-8")
         request=urllib.request.Request(self.base_url+path,data=data,method="POST",headers={
             "Authorization":"Bearer "+self.device_token,
@@ -55,7 +72,7 @@ class RemoteInferenceJobClient:
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self,req,fp,code,msg,headers,newurl): return None
         try:
-            with urllib.request.build_opener(NoRedirect()).open(request,timeout=self.timeout) as response:
+            with urllib.request.build_opener(NoRedirect()).open(request,timeout=request_timeout) as response:
                 raw=response.read(self.max_response_bytes+1)
                 if len(raw)>self.max_response_bytes: raise RuntimeError("response_too_large")
                 body=json.loads(raw.decode("utf-8"))
@@ -86,7 +103,7 @@ class RemoteInferenceJobClient:
             raise RuntimeError("invalid_claim_response")
         return RemoteInferenceJob(**raw)
 
-    def renew_job_lease(self,device_token,job_id,*,lease_token):
+    def renew_job_lease(self,device_token,job_id,*,lease_token,deadline_monotonic=None):
         if device_token!=self.device_token:
             raise PermissionError("device_credential_mismatch")
         if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
@@ -96,12 +113,17 @@ class RemoteInferenceJobClient:
         response=self._request(
             f"/v1/inference/worker/jobs/{job_id}/renew",
             {"lease_token":lease_token},
+            deadline_monotonic=deadline_monotonic,
         )
         if (set(response)!={"job_id","lease_expires_at"}
             or response.get("job_id")!=job_id
             or not isinstance(response.get("lease_expires_at"),str)):
             raise RuntimeError("invalid_lease_renewal_response")
-        return response["lease_expires_at"]
+        return RemoteInferenceLease(
+            job_id=job_id,
+            lease_token=lease_token,
+            lease_expires_at=response["lease_expires_at"],
+        )
 
     def complete_job(self,device_token,job_id,*,lease_token,result_text=None,error_code=None):
         if device_token!=self.device_token: raise PermissionError("device_credential_mismatch")
