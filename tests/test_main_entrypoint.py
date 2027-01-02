@@ -19,6 +19,26 @@ def _module(name: str, **attributes: object) -> types.ModuleType:
 
 
 class MainEntrypointTests(unittest.TestCase):
+    def test_chat_dispatch_is_lazy_and_returns_runtime_exit_code(self) -> None:
+        run_chat = Mock(return_value=6)
+        runtime = _module("core.yuki_application_runtime", run_local_chat=run_chat)
+        core = _module("core")
+        core.__path__ = []
+        with patch.dict(sys.modules, {
+            "core": core,
+            "core.yuki_application_runtime": runtime,
+        }):
+            self.assertEqual(main.main(["chat"]), 6)
+        run_chat.assert_called_once_with()
+
+    def test_chat_rejects_extra_arguments_before_import(self) -> None:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), patch.dict(sys.modules, {
+            "core.yuki_application_runtime": None,
+        }):
+            self.assertEqual(main.main(["chat", "unexpected"]), 2)
+        self.assertIn("chat command", stderr.getvalue())
+
     def test_terminal_aliases_dispatch_without_forwarding_arguments(self) -> None:
         terminal_main = Mock()
         terminal = _module("integrated_terminal", main=terminal_main)
