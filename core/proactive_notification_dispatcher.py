@@ -58,7 +58,7 @@ class ProactiveNotificationDispatcher:
             not isinstance(owner_id, str)
             or not owner_id.strip()
             or len(owner_id) > 200
-            or "\\x00" in owner_id
+            or "\x00" in owner_id
         ):
             raise ValueError("owner_id must be non-empty bounded text.")
         return owner_id.strip()
