@@ -695,6 +695,7 @@ class SpecialistTaskWorker:
         # Agent IDs may themselves contain hyphens. Match only known registered
         # IDs against the coordinator's stable task-name prefix.
         for agent_id in sorted(registered_ids, key=len, reverse=True):
-            if workflow_name.startswith("agent-" + agent_id + "-"):
+            canonical_name = "agent-" + agent_id
+            if workflow_name == canonical_name or workflow_name.startswith(canonical_name + "-"):
                 return agent_id
         return ""
