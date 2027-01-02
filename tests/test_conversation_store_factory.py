@@ -33,7 +33,7 @@ class ConversationStoreFactoryTests(unittest.TestCase):
                 "YUKI_DATABASE_URL": "postgresql://yuki:secret@db.example.test/yuki",
             }
             with patch.dict(os.environ, env, clear=False):
-                with self.assertRaisesRegex(RuntimeError, "remote databases require TLS"):
+                with self.assertRaisesRegex(RuntimeError, "remote databases require exactly one sslmode=verify-full"):
                     load_config(config_path)
 
     def test_remote_postgres_accepts_verify_full(self):
