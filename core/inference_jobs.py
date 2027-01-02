@@ -343,12 +343,15 @@ class InferenceJobService:
    raise ValueError("invalid_job_id")
   if not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token):
    raise ValueError("invalid_lease_token")
-  if deadline_monotonic is not None and (
-      isinstance(deadline_monotonic,bool)
-      or not isinstance(deadline_monotonic,(int,float))
-      or not math.isfinite(deadline_monotonic)
-      or deadline_monotonic<=0):
-   raise ValueError("invalid_lease_renewal_deadline")
+  if deadline_monotonic is not None:
+   if isinstance(deadline_monotonic,bool) or not isinstance(deadline_monotonic,(int,float)):
+    raise ValueError("invalid_lease_renewal_deadline")
+   try:
+    finite_deadline=math.isfinite(float(deadline_monotonic))
+   except (OverflowError,ValueError):
+    finite_deadline=False
+   if not finite_deadline or deadline_monotonic<=0:
+    raise ValueError("invalid_lease_renewal_deadline")
   def check_deadline():
    if deadline_monotonic is not None and time.monotonic()>=deadline_monotonic:
     raise TimeoutError("job_lease_renewal_deadline_exceeded")
