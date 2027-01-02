@@ -97,6 +97,21 @@ class AgentManifestStore:
             db.close()
 
     @staticmethod
+    def _timestamp(value: datetime | None) -> str:
+        """Return an explicit UTC timestamp; reject host-local naive times."""
+        if value is None:
+            value = datetime.now(timezone.utc)
+        if not isinstance(value, datetime):
+            raise ValueError("timestamp_invalid")
+        try:
+            offset = value.utcoffset()
+        except (OverflowError, ValueError):
+            raise ValueError("timestamp_must_be_timezone_aware") from None
+        if value.tzinfo is None or offset is None:
+            raise ValueError("timestamp_must_be_timezone_aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    @staticmethod
     def _identity(value: str, field: str) -> str:
         if not isinstance(value, str) or not value.strip() or len(value) > 200 or "\x00" in value:
             raise ValueError(f"{field}_invalid")
@@ -148,7 +163,7 @@ class AgentManifestStore:
         normalized = self._validate_manifest(manifest)
         encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = self._timestamp(now)
         with self._connection() as db:
             try:
                 db.execute("""
@@ -177,7 +192,7 @@ class AgentManifestStore:
             raise ValueError("expected_digest_invalid")
         if type(approve) is not bool:
             raise ValueError("approve_must_be_boolean")
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = self._timestamp(now)
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("""
@@ -217,7 +232,7 @@ class AgentManifestStore:
             raise ValueError("semantic_version_invalid")
         if not isinstance(expected_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", expected_digest):
             raise ValueError("expected_digest_invalid")
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = self._timestamp(now)
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
