@@ -739,3 +739,14 @@ The all-branch listing advanced through page 6 (600 returned entries; continuati
 The exact-head push snapshot for `fe11ff5fec9dedc011bd464d4eae00aaa358807b` returned 17 workflow runs, all queued at inspection. No pass/fail conclusion is available. No local tests were run in this connector-only review.
 
 Three comments were added to existing issues #339, #559 and #576. No PRs were created, merged or closed. No runtime code, dependencies, branch refs or admission/worker security gates were changed. Production readiness remains unverified.
+
+
+## Focused persistence and learning branch verification (2 January 2027)
+
+A file-level comparison of `learning/experience-insight-engine-v1` against current main (15 ahead / 2,819 behind; 8 files) confirms the branch is an older integration: its TaskRuntime uses actor-scoped `learning_consent` and a generic experience-store callback, while current main uses host-injected `OwnerLearningService`, a trusted persisted-task owner resolver and consent-epoch fencing. Current main also has stronger ledger validation (schema v2 migration, bounded size/records, source-event idempotency, safe opened-file checks, POSIX owner permissions, shared cross-process locking) and richer insight validation. Do not merge or cherry-pick the branch wholesale.
+
+The branch's earlier test gaps have also been partly superseded on main: `tests/test_learning_experience_store.py::test_independent_processes_do_not_lose_experience_signals` exercises four spawned writers and 40 records; `test_failed_atomic_persist_preserves_previous_experience_signal` injects an atomic-write failure and verifies the previous record remains. Additional POSIX permission and symlink/hard-link tests are present. These tests are source evidence only; they were not executed in this connector session.
+
+Issue #339 was updated to correct the previously stale statement that no multi-process contention test existed. Remaining persistence acceptance is broader: process-kill/interrupted replacement and permission/disk-full fault injection across all legacy stores, database-consistent backup/restore drills, retention/erasure and migration/rollback, Windows ACL/reparse-point acceptance, and independent exact-head CI review.
+
+The exact push workflow snapshot for `a39d54f1e8774665072bb00eb731c0f68c28d5ff` contains 17 runs, all queued at inspection. No local tests were run. No runtime code or dependencies changed; no PRs were created or merged.
