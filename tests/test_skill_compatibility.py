@@ -618,8 +618,6 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertEqual(report["checks"][0]["status"], "unknown")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
     def test_manifest_python_runtime_constraint_is_assessed_conservatively(self):
         def report_for(specifier, version=(3, 12, 1)):
@@ -666,3 +664,5 @@ if __name__ == "__main__":
         self.assertEqual(check["status"], "unknown")
         self.assertEqual(check["detail"], "installed_version_not_numeric")
 
+if __name__ == "__main__":
+    unittest.main()
