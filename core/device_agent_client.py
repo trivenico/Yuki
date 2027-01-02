@@ -265,11 +265,14 @@ def _effective_cpu_millicores(*, affinity: int | None = None, paths: dict[str, P
     if v2:
         # A present cgroup path with an unreadable or malformed quota is
         # unknown capacity, not evidence of an unlimited CPU allocation.
+        raw = _read_cgroup_scalar(v2 / "cpu.max")
+        if raw is None:
+            return 0
+        fields = raw.split()
+        if len(fields) != 2:
+            return 0
+        raw_quota, raw_period = fields
         try:
-            fields = (v2 / "cpu.max").read_text(encoding="ascii").split()
-            if len(fields) != 2:
-                return 0
-            raw_quota, raw_period = fields
             period = int(raw_period)
             if period <= 0:
                 return 0
@@ -281,15 +284,19 @@ def _effective_cpu_millicores(*, affinity: int | None = None, paths: dict[str, P
             if quota <= 0:
                 return 0
             return min(capacity, (quota * 1000) // period)
-        except (OSError, UnicodeError, ValueError):
+        except ValueError:
             return 0
 
     cpu = paths.get("cpu")
     if cpu:
+        raw_quota = _read_cgroup_scalar(cpu / "cpu.cfs_quota_us")
+        raw_period = _read_cgroup_scalar(cpu / "cpu.cfs_period_us")
+        if raw_quota is None or raw_period is None:
+            return 0
         try:
-            quota = int((cpu / "cpu.cfs_quota_us").read_text(encoding="ascii").strip())
-            period = int((cpu / "cpu.cfs_period_us").read_text(encoding="ascii").strip())
-        except (OSError, UnicodeError, ValueError):
+            quota = int(raw_quota)
+            period = int(raw_period)
+        except ValueError:
             return 0
         if period <= 0 or quota < -1 or quota == 0:
             return 0
