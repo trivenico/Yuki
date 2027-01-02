@@ -1639,7 +1639,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         jobs.record_reservation_operation_outcome(
             "owner", operation.operation_id, lease_token=self._reservation_claims[id(jobs)].lease_token,
                 reservation_id="00000000000000000000000000000005",
-            fencing_token=14, reservation_secret="secret-first",
+            fencing_token=14, reservation_secret="first-reservation-secret-0123456789",
         )
         with self.assertRaisesRegex(
             ValueError, "reservation_operation_provider_secret_conflict"
@@ -1647,7 +1647,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.record_reservation_operation_outcome(
                 "owner", operation.operation_id, lease_token=self._reservation_claims[id(jobs)].lease_token,
                 reservation_id="00000000000000000000000000000005",
-                fencing_token=14, reservation_secret="secret-other",
+                fencing_token=14, reservation_secret="other-reservation-secret-0123456789",
             )
 
     def test_provider_reservation_outcome_is_owner_scoped(self):
