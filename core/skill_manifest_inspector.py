@@ -271,6 +271,57 @@ def _parse_setup_cfg(raw: bytes) -> dict[str, Any]:
     return {"status": "unknown" if unknown or not declarations else "partial", "declarations": declarations[:256], "detail": "setuptools requirement strings are inventoried only; PEP 508 markers, direct URLs, dynamic setup.py metadata and resolution are not evaluated"}
 
 
+def _parse_pep735_dependency_groups(value: Any) -> tuple[list[dict[str, Any]], bool]:
+    """Expand bounded PEP 735 groups without executing or resolving packages."""
+    if not isinstance(value, dict) or len(value) > 64:
+        return [], True
+    for name, requirements in value.items():
+        if (not isinstance(name, str) or not name or len(name) > 128
+                or not isinstance(requirements, list) or len(requirements) > 256):
+            return [], True
+
+    declarations: list[dict[str, Any]] = []
+    unresolved = False
+    expanded_count = 0
+
+    def expand(group_name: str, root_name: str, stack: tuple[str, ...], depth: int) -> None:
+        nonlocal unresolved, expanded_count
+        if depth > 16 or group_name in stack or group_name not in value:
+            unresolved = True
+            return
+        requirements = value[group_name]
+        next_stack = stack + (group_name,)
+        for requirement in requirements:
+            expanded_count += 1
+            if expanded_count > 256:
+                unresolved = True
+                return
+            if isinstance(requirement, dict):
+                if (len(requirement) == 1
+                        and isinstance(requirement.get("include-group"), str)
+                        and requirement["include-group"]
+                        and len(requirement["include-group"]) <= 128):
+                    expand(requirement["include-group"], root_name, next_stack, depth + 1)
+                else:
+                    unresolved = True
+                continue
+            parsed = _simple_pep508_requirement(requirement)
+            if parsed is None:
+                unresolved = True
+                continue
+            package_name, specifier = parsed
+            declarations.append({
+                "ecosystem": "python-pep508",
+                "name": package_name,
+                "specifier": specifier,
+                "group": "dependency-group:" + root_name,
+            })
+
+    for root_name in sorted(value):
+        expand(root_name, root_name, (), 0)
+    return declarations, unresolved
+
+
 def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
     """Inventory PEP 621 dependency strings without pretending to resolve them."""
     if tomllib is None:
@@ -285,39 +336,15 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
     if not isinstance(project, dict):
         return {"status": "unknown", "declarations": [], "detail": "project metadata must be a table"}
     declarations = []
-    # PEP 735 groups are inventoried conservatively. Plain, simple
-    # requirement strings are retained, while include-group references and
-    # unsupported requirement syntax keep the complete assessment unknown.
     dependency_groups = value.get("dependency-groups")
-    unknown_dependency_sources = False
     if dependency_groups is not None:
-        if not isinstance(dependency_groups, dict) or len(dependency_groups) > 64:
-            unknown_dependency_sources = True
-        else:
-            for group_name, requirements in sorted(dependency_groups.items()):
-                if not isinstance(group_name, str) or not group_name or len(group_name) > 128:
-                    unknown_dependency_sources = True
-                    continue
-                if not isinstance(requirements, list) or len(requirements) > 256:
-                    unknown_dependency_sources = True
-                    continue
-                for requirement in requirements:
-                    if isinstance(requirement, dict):
-                        # PEP 735 include-group references require expansion
-                        # and cycle detection; record unresolved semantics.
-                        unknown_dependency_sources = True
-                        continue
-                    parsed = _simple_pep508_requirement(requirement)
-                    if parsed is None:
-                        unknown_dependency_sources = True
-                        continue
-                    package_name, specifier = parsed
-                    declarations.append({
-                        "ecosystem": "python-pep508",
-                        "name": package_name,
-                        "specifier": specifier,
-                        "group": "dependency-group:" + group_name,
-                    })
+        group_declarations, group_unresolved = _parse_pep735_dependency_groups(
+            dependency_groups
+        )
+        declarations.extend(group_declarations)
+        unknown_dependency_sources = group_unresolved
+    else:
+        unknown_dependency_sources = False
     tool = value.get("tool", {})
     if tool is not None and not isinstance(tool, dict):
         unknown_dependency_sources = True
