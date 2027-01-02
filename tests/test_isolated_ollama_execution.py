@@ -150,6 +150,15 @@ class IsolatedOllamaExecutorTests(unittest.TestCase):
                         self.provider, "is_available", deadline_seconds=deadline
                     )
 
+    def test_boolean_provider_deadlines_are_rejected_before_spawn(self):
+        for deadline in (True, False):
+            with self.subTest(deadline=deadline):
+                with self.assertRaisesRegex(ValueError, "invalid_provider_deadline"):
+                    self.executor.execute(
+                        self.provider, "is_available", deadline_seconds=deadline
+                    )
+        self.assertEqual(multiprocessing.active_children(), [])
+
     def test_parent_accepts_only_exact_child_error_envelope(self):
         from providers.isolated_ollama import _validate_provider_envelope
 
