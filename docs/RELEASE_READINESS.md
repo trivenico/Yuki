@@ -901,3 +901,13 @@ Release evidence must include task-level benchmarks, regression and adversarial 
 - The model resource policy registry exists, but it is not yet wired into authenticated inference admission. The pre-claim reservation coordinator and crash-safe reconciliation across the job database and reservation ledger remain incomplete. Keep `reservation_bound_admission_unavailable` fail-closed behavior until the full saga and fault-injection tests pass.
 - PRs #1188 and #1189 are stacked on feature branches rather than based on `main`. Their GitHub mergeable flags do not establish that the combined lease-generation and atomic revocation changes are compatible with current mainline. They were not merged in this checkpoint. The other open drafts likewise require per-change reconciliation and exact-head CI; no new PR was created.
 - This checkpoint does not revise the earlier percentage estimate: no fresh, reproducible readiness scoring or complete release acceptance was performed. Yuki remains a restricted developer preview, not production-ready.
+
+
+### Dependency PR integration — 2 January 2027
+
+Two narrowly scoped dependency PRs were revalidated and merged into `main` after exact-head checks:
+
+- PR #312 updates the optional voice dependency constraint to `numpy>=2.5.4,<3.0`. Its head was `a4e80446718ff28d2ba3a2706f696434428cabad`; all 15 reported pull-request workflow runs completed successfully. Squash merge: `52e41afa39adeedf58f2535f51c1697030293c62`.
+- PR #234 updates the optional terminal UI dependency constraint to `textual>=8.2.8,<9.0`. Its head was `d6d9c3359f1e985980cce8f678cd74e87dd41e41`; both reported pull-request workflow runs, including Yuki quality gates, completed successfully. The PR was rechecked as open, non-draft, based on `main`, and clean before merge. Squash merge: `5231b01d02adfce1e093d12e38199cbe828617d2`.
+
+These are dependency constraint updates, not evidence that every optional voice or terminal UI integration is production-accepted. No draft or stacked feature PR was merged in this checkpoint. The broader open-PR inventory is larger than one search page; only the first 100 main-targeted PRs were enumerated in this pass, and the first 20 were inspected in detail. Continue selective reconciliation rather than treating GitHub's mergeable flag as a sufficient safety review.
