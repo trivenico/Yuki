@@ -22,6 +22,7 @@ class CgroupV2Limits:
     cpu_quota: int | None
     cpu_period: int
     memory_max_bytes: int | None
+    memory_current_bytes: int | None
     memory_swap_max_bytes: int | None
     pids_max: int | None
     unknown_controls: tuple[str, ...]
@@ -185,6 +186,7 @@ def inspect_cgroup_v2_limits(
         raise SandboxRuntimeError("cgroup controller list is malformed")
     cpu_quota, cpu_period = _parse_cpu_max(_read_control(leaf / "cpu.max"))
     memory_max = _parse_limit(_read_control(leaf / "memory.max"), "memory")
+    memory_current = _parse_limit(_read_control(leaf / "memory.current"), "memory current")
     swap_max = _parse_limit(_read_control(leaf / "memory.swap.max"), "memory swap")
     pids_max = _parse_limit(_read_control(leaf / "pids.max"), "pids")
 
@@ -203,6 +205,7 @@ def inspect_cgroup_v2_limits(
         cpu_quota=cpu_quota,
         cpu_period=cpu_period,
         memory_max_bytes=memory_max,
+        memory_current_bytes=memory_current,
         memory_swap_max_bytes=swap_max,
         pids_max=pids_max,
         unknown_controls=unknown,
@@ -211,6 +214,7 @@ def inspect_cgroup_v2_limits(
             "cgroup2:cgroup.controllers",
             "cgroup2:cpu.max",
             "cgroup2:memory.max",
+            "cgroup2:memory.current",
             "cgroup2:memory.swap.max",
             "cgroup2:pids.max",
         ),
