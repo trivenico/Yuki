@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import dataclass
+from unittest.mock import patch
 
 from intelligence.status import build_intelligence_status
 
@@ -95,16 +96,21 @@ class IntelligenceStatusTests(unittest.TestCase):
         self.assertEqual(result["selected_provider"]["name"], "unconfigured")
         self.assertNotIn("secret", str(result))
 
-    def test_default_resource_profile_is_explicitly_unknown(self):
-        result = build_intelligence_status(
-            {"provider": "ollama"},
-            environ={},
-            provider_catalog_builder=lambda **kwargs: [],
-        )
-        self.assertEqual(result["resource_profile"]["name"], "unknown")
+    def test_default_resource_profile_uses_host_resource_detection(self):
+        with patch(
+            "intelligence.status.build_resource_profile",
+            return_value=FakeProfile(),
+        ) as profile_builder:
+            result = build_intelligence_status(
+                {"provider": "ollama"},
+                environ={},
+                provider_catalog_builder=lambda **kwargs: [],
+            )
+        profile_builder.assert_called_once_with()
+        self.assertEqual(result["resource_profile"]["name"], "lite")
         self.assertEqual(
-            result["resource_profile"]["detection"],
-            "resource profiling is not configured",
+            result["resource_profile"]["total_memory_bytes"],
+            2 * 1024**3,
         )
 
     def test_malformed_resource_profile_name_falls_back_to_unknown(self):
