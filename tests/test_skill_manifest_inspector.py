@@ -394,6 +394,19 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
 
+    def test_tool_versions_conflicting_runtime_pins_remain_unknown(self):
+        raw = b"ruby 3.3.1\\nruby 3.2.0\\njava 21.0.2\\n"
+        item, sha = entry("skills/demo/.tool-versions", raw)
+        result, calls = SkillManifestInspectorTests().inspect([item], {sha: raw})
+        self.assertEqual(calls, [sha])
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(
+            [item["specifier"] for item in result["declarations"] if item["ecosystem"] == "ruby-runtime"],
+            ["==3.3.1", "==3.2.0"],
+        )
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
     def test_runtime_marker_aliases_and_ranges_remain_unknown(self):
         markers = {
             "skills/demo/.nvmrc": b"lts/*\n",
