@@ -974,3 +974,11 @@ These are dependency constraint updates, not evidence that every optional voice 
 - The CLI already exposes this through `yuki intelligence status`; `main.py` remains the lightweight lazy dispatcher and did not need a new eager integration.
 - Direct main commits: `6fe489965e0bd2a42a90005c9700a3a67735fc09` (implementation) and `3725d9697ccabd1bca2c3c8befa14df1a426054f` (regression test).
 - Exact-head CI must complete before this change is treated as verified. No local test execution is claimed.
+
+
+## Engineering checkpoint — 2 January 2027 (falsey resource-probe injection contract)
+
+- Tightened `intelligence/status.py` dependency injection: the default host resource probe is selected only when `resource_profile_builder is None`. A valid callable object with false boolean value is now honored instead of silently replaced by the host probe.
+- Added `test_falsey_injected_resource_profile_builder_is_honored` in `tests/test_intelligence_status.py`. This complements the resource-probe exception fallback test and protects deterministic callers/test harnesses from surprising behavior.
+- Commits: `08c85daad282f174e163f6c8d8d2ad5ccd2586ff` (implementation), `da6f3d5c65cf6ad5fc58b04807ad38d5e3baae56` (regression test).
+- Exact-head CI and the full supported-platform matrix remain required; no local test execution is claimed.
