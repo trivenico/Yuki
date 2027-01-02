@@ -81,6 +81,19 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             device_id=self.device.device.device_id, input_text="reservation-bound",
         )
 
+    def test_reservation_and_worker_lease_durations_must_match(self):
+        shorter_reservation = DeviceResourceReservationService(
+            str(Path(self.tmp.name) / "short-reservations.sqlite"),
+            self.auth, self.pairing, lease_seconds=60,
+        )
+        with self.assertRaisesRegex(
+            ValueError, "reservation_and_job_lease_durations_must_match",
+        ):
+            InferenceJobService(
+                self.database, self.pairing,
+                lease_seconds=120, reservation_service=shorter_reservation,
+            )
+
     def _refresh_device_heartbeat(self):
         """Keep the fixture device online at the point each reservation is requested."""
         self._heartbeat_sequence += 1
