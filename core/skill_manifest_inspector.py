@@ -285,11 +285,27 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
     if not isinstance(project, dict):
         return {"status": "unknown", "declarations": [], "detail": "project metadata must be a table"}
     declarations = []
+    # PEP 735 dependency-groups and Poetry's tool-specific dependency tables
+    # are valid dependency sources, but this bounded parser does not yet
+    # interpret their semantics. Never report a partial inventory as if these
+    # declarations had been checked.
+    dependency_groups = value.get("dependency-groups")
+    unknown_dependency_sources = (
+        dependency_groups is not None
+        or (
+            isinstance(value.get("tool"), dict)
+            and isinstance(value["tool"].get("poetry"), dict)
+            and any(
+                key in value["tool"]["poetry"]
+                for key in ("dependencies", "group", "dev-dependencies")
+            )
+        )
+    )
     # PEP 621 allows build backends to provide dependency metadata dynamically.
     # A static scan cannot safely infer those requirements, so retain any
     # discoverable declarations but never classify this manifest as complete.
     dynamic = project.get("dynamic", [])
-    unknown = (
+    unknown = unknown_dependency_sources or (
         not isinstance(dynamic, list)
         or len(dynamic) > 32
         or any(not isinstance(field, str) or not field or len(field) > 64 for field in dynamic)
