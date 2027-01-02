@@ -111,7 +111,6 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             mountpoint = base / "cgroup-mount"
             leaf = mountpoint / "yuki" / "task-1"
             leaf.mkdir(parents=True)
-    (leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             (leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             (leaf / "cpu.max").write_text("50000 100000\n", encoding="ascii")
             (leaf / "memory.max").write_text("536870912\n", encoding="ascii")
@@ -142,9 +141,7 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             broad_leaf = broad / "yuki" / "task-1"
             narrow_leaf = narrow / "task-1"
             broad_leaf.mkdir(parents=True)
-    (leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             narrow_leaf.mkdir(parents=True)
-    (leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             (broad_leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             (narrow_leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             for leaf, quota in ((broad_leaf, "90000"), (narrow_leaf, "25000")):
