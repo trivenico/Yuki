@@ -45,14 +45,14 @@ class OllamaTextStreamingTests(unittest.TestCase):
 
     @patch("providers.ollama.urllib.request.build_opener")
     def test_non_object_event_is_rejected(self, build_opener):
-        build_opener.return_value.open.return_value = FakeResponse(b'[]\\n')
+        build_opener.return_value.open.return_value = FakeResponse(b'[]\n')
         with self.assertRaisesRegex(RuntimeError, "invalid streaming event"):
             list(self.provider.stream("hello"))
 
     @patch("providers.ollama.urllib.request.build_opener")
     def test_non_boolean_completion_marker_is_rejected(self, build_opener):
         build_opener.return_value.open.return_value = FakeResponse(
-            b'{"response":"partial","done":"true"}\\n'
+            b'{"response":"partial","done":"true"}\n'
         )
         with self.assertRaisesRegex(RuntimeError, "invalid completion marker"):
             list(self.provider.stream("hello"))
