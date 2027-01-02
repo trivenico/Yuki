@@ -160,3 +160,28 @@ Compared `feat/atomic-device-resource-reservations` and `feat/authorized-resourc
 6. Keep both API 503 guards until exact-head supported-platform CI and the full acceptance suite pass.
 
 No admission code path or security fence was changed in this revalidation. No local tests were run. Exact-head CI must be verified separately before enablement.
+
+
+## Exact-main revalidation — 2 January 2027 (main `d205888a85c3885c0770d41a7b88d04e3d8ebccf`)
+
+Rechecked the current source and tests in `api/inference.py`, `core/inference_jobs.py`, `core/device_resource_reservations.py`, `core/model_resource_policy.py`, `api/launcher.py`, `tests/test_inference_api.py`, and `tests/test_inference_jobs.py`.
+
+Confirmed:
+
+- The production launcher composes the shared pairing, reservation and encrypted inference-job services, including startup reconciliation for known pending releases/revocations.
+- The launcher does not yet compose a host-side pre-claim admission coordinator or the immutable model resource policy registry into the authenticated admission path.
+- Authenticated `POST /v1/inference/jobs` returns HTTP 503 `reservation_bound_admission_unavailable` before job creation while reservation enforcement is configured. The corresponding retry guard remains fail-closed.
+- `InferenceJobService.begin_reservation_operation()` remains tied to a live worker claim. This protects worker-side reserve/bind/renew operations and must not be repurposed as owner admission.
+- Model resource requirements must come from host-owned policy, not request-supplied resource quantities. The separate job/pairing and reservation SQLite stores require an explicit recoverable saga; they are not one atomic transaction.
+
+Historical PR comparison against this main SHA:
+
+- PR #1077: 48 commits ahead, 3,780 behind; 33 changed files.
+- PR #1087: 60 commits ahead, 3,067 behind; 12 changed files.
+- PR #1088: 289 commits ahead, 3,067 behind; 13 changed files.
+
+All three comparisons are divergent and modify overlapping device, pairing, reservation, inference API and job-service contracts. They are not safe wholesale merge candidates. Reuse individual invariants only after porting them to current interfaces and adding current-main acceptance tests.
+
+The current exact-main push workflow snapshot showed 17 runs queued, with no completed conclusions available. No passing CI result is inferred. No local tests were run in this review.
+
+**Decision:** keep create/retry disabled with the existing 503. The next safe engineering slice is a distinct host-owned admission capability and encrypted journal, immutable model-policy lookup, idempotent reserve, exact-generation binding, and crash/revocation/cancellation recovery. Do not weaken worker claim, reservation, or revocation fences. Revisit endpoint enablement only after fault-injection/concurrency coverage and exact-head supported-platform CI pass.
