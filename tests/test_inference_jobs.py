@@ -440,20 +440,23 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             InferenceJobService(database, pairing)
 
     def test_completion_rejects_unencodable_result_without_mutating_job(self):
-        claimed = self.jobs.claim_next(self.device.token)
+        # This fixture enables reservation-bound claims. Use the same database
+        # without reservation enforcement to isolate result validation.
+        jobs = InferenceJobService(self.database, self.pairing)
+        claimed = jobs.claim_next(self.device.token)
         self.assertIsNotNone(claimed)
 
         with self.assertRaisesRegex(ValueError, "invalid_result"):
-            self.jobs.complete_job(
+            jobs.complete_job(
                 self.device.token, claimed.job_id,
                 lease_token=claimed.lease_token, result_text="invalid-" + chr(0xD800),
             )
 
-        unchanged = self.jobs.get_job("owner", claimed.job_id)
+        unchanged = jobs.get_job(self.owner_id, claimed.job_id)
         self.assertEqual(unchanged.status, "running")
         self.assertIsNone(unchanged.result_text)
 
-        completed = self.jobs.complete_job(
+        completed = jobs.complete_job(
             self.device.token, claimed.job_id,
             lease_token=claimed.lease_token, result_text="valid result",
         )
