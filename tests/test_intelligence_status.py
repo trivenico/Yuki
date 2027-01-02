@@ -124,6 +124,21 @@ class IntelligenceStatusTests(unittest.TestCase):
         )
         self.assertEqual(result["resource_profile"]["name"], "unknown")
 
+    def test_resource_profile_failure_degrades_to_unknown_without_leaking_error(self):
+        def broken_profile():
+            raise OSError("private host path /srv/yuki/secrets")
+
+        result = build_intelligence_status(
+            {"provider": "ollama"},
+            resource_profile_builder=broken_profile,
+            provider_catalog_builder=lambda **kwargs: [],
+        )
+
+        self.assertEqual(result["resource_profile"]["name"], "unknown")
+        self.assertIsNone(result["resource_profile"]["total_memory_bytes"])
+        self.assertEqual(result["resource_profile"]["detection"], "unavailable")
+        self.assertNotIn("/srv/yuki/secrets", str(result))
+
     def test_invalid_config_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "config must be a dictionary"):
             build_intelligence_status(None)
