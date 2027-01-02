@@ -439,6 +439,27 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         ):
             InferenceJobService(database, pairing)
 
+    def test_completion_rejects_unencodable_result_without_mutating_job(self):
+        claimed = self.jobs.claim_next(self.device.token)
+        self.assertIsNotNone(claimed)
+
+        with self.assertRaisesRegex(ValueError, "invalid_result"):
+            self.jobs.complete_job(
+                self.device.token, claimed.job_id,
+                lease_token=claimed.lease_token, result_text="invalid-" + chr(0xD800),
+            )
+
+        unchanged = self.jobs.get_job("owner", claimed.job_id)
+        self.assertEqual(unchanged.status, "running")
+        self.assertIsNone(unchanged.result_text)
+
+        completed = self.jobs.complete_job(
+            self.device.token, claimed.job_id,
+            lease_token=claimed.lease_token, result_text="valid result",
+        )
+        self.assertEqual(completed.status, "succeeded")
+        self.assertEqual(completed.result_text, "valid result")
+
     def _expire(self):
         with closing(sqlite3.connect(self.database)) as db:
             db.execute(
