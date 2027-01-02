@@ -198,6 +198,7 @@ def _parse_runtime_marker(name: str, raw: bytes) -> dict[str, Any]:
             "nodejs": "node", "python": "python", "ruby": "ruby",
             "java": "java", "golang": "go", "go": "go",
         }
+        seen_versions = {}
         for line in lines[:64]:
             parts = line.split()
             if not parts or line.lstrip().startswith("#"):
@@ -205,7 +206,14 @@ def _parse_runtime_marker(name: str, raw: bytes) -> dict[str, Any]:
             if len(parts) != 2 or parts[0] not in runtime_names:
                 unknown = True
                 continue
-            add(runtime_names[parts[0]], parts[1])
+            runtime = runtime_names[parts[0]]
+            version = parts[1][1:] if parts[1].startswith("v") and runtime in {"node", "go"} else parts[1]
+            previous = seen_versions.get(runtime)
+            if previous is not None and previous != version:
+                unknown = True
+            else:
+                seen_versions[runtime] = version
+            add(runtime, parts[1])
     else:
         return {"status": "unknown", "declarations": [], "detail": "unsupported runtime marker"}
     if not declarations:
