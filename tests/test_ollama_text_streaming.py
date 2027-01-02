@@ -58,6 +58,16 @@ class OllamaTextStreamingTests(unittest.TestCase):
             list(self.provider.stream("hello"))
 
     @patch("providers.ollama.urllib.request.build_opener")
+    def test_invalid_completion_reason_is_rejected(self, build_opener):
+        build_opener.return_value.open.return_value = FakeResponse(
+            b'{"message":{"content":"ok"},"done":true,"done_reason":{"unexpected":true}}\n'
+        )
+        with self.assertRaisesRegex(RuntimeError, "invalid completion reason"):
+            list(self.provider.generate_chat_stream(
+                messages=[{"role": "user", "content": "hello"}], tools=[]
+            ))
+
+    @patch("providers.ollama.urllib.request.build_opener")
     def test_truncated_stream_fails_and_closes(self, build_opener):
         response = FakeResponse(b'{"response":"partial","done":false}\n')
         build_opener.return_value.open.return_value = response
