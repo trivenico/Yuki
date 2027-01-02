@@ -75,7 +75,7 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             unified.mkdir()
             (unified / "memory.max").write_text("1024")
             proc_cgroup = root / "cgroup"
-            proc_cgroup.write_text("0::/tenant\\n")
+            proc_cgroup.write_text("0::/tenant\n")
             mountinfo = root / "mountinfo"
             mountinfo.write_bytes(b"x" * (1_048_576 + 1))
             self.assertEqual(
