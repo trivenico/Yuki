@@ -396,6 +396,25 @@ def build_skill_compatibility_report(
                 ecosystem = declaration.get("ecosystem")
                 name = declaration.get("name")
                 specifier = declaration.get("specifier")
+                if ecosystem == "python-runtime":
+                    if name != "python" or not isinstance(specifier, str) or len(specifier) > 160:
+                        report["checks"].append({
+                            "kind": "manifest_runtime",
+                            "name": _display_untrusted_name(name),
+                            "status": "unknown",
+                            "detail": "Python runtime declaration is malformed or unsupported.",
+                        })
+                        continue
+                    matched, detail = _matches_spec(environment_python_text, specifier)
+                    report["checks"].append({
+                        "kind": "manifest_runtime",
+                        "name": "python",
+                        "installed": environment_python_text,
+                        "declared": specifier,
+                        "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
+                        "detail": detail,
+                    })
+                    continue
                 if ecosystem not in {"python", "python-pep508"}:
                     report["checks"].append({
                         "kind": "manifest_dependency",
