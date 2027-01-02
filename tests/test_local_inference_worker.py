@@ -360,9 +360,10 @@ class LocalWorkerTests(unittest.TestCase):
    if renewal_observed:
     self.assertEqual(first.result(timeout=4).status,"lease_lost")
 
-    self.submit()
+    second_job=self.submit()
     second=worker.run_once()
-    self.assertEqual(second.status,"lease_lost")
+    self.assertEqual(second.status,"busy")
+    self.assertEqual(jobs.get_job("owner",second_job.job_id).status,"queued")
     active=[thread for thread in threading.enumerate()
             if thread.name=="yuki-inference-lease-heartbeat" and thread.is_alive()]
     self.assertEqual(len(active),1)
