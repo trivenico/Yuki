@@ -6,6 +6,7 @@ uses a device bearer credential, bounds response bodies, and never logs secrets.
 from __future__ import annotations
 from dataclasses import dataclass, field
 import json
+import math
 import re
 import time
 import urllib.error
@@ -59,7 +60,13 @@ class RemoteInferenceJobClient:
             if (isinstance(deadline_monotonic, bool)
                     or not isinstance(deadline_monotonic, (int, float))):
                 raise ValueError("invalid_request_deadline")
-            remaining = float(deadline_monotonic) - time.monotonic()
+            try:
+                deadline = float(deadline_monotonic)
+            except (OverflowError, ValueError):
+                raise ValueError("invalid_request_deadline") from None
+            if not math.isfinite(deadline):
+                raise ValueError("invalid_request_deadline")
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("request_deadline_exceeded")
             request_timeout = min(request_timeout, remaining)
