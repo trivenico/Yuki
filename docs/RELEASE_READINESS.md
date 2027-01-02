@@ -639,3 +639,30 @@ These comparisons are against main, not the PRs' configured parent branches. No 
 A real Windows fix must be designed around a connection factory that owns both the SQLite connection and a validated native handle for the entire connection lifetime, with ACL and file identity verified from handles rather than pathname-only checks. WAL/SHM/journal handling and cleanup under exceptions/process crashes must be explicit. Until a non-elevated Windows runner can exercise ACL and adversarial replacement races, the current fail-closed guard stays enabled.
 
 This is a source/branch triage checkpoint only. No runtime code or dependency was changed, no PR was created or merged, and no production readiness claim is made.
+
+
+## Engineering checkpoint — current-main capability reconciliation (2 January 2027)
+
+Canonical main at start of review: `927d69e201350380f71f9b15ec70c0aefcb53df5`.
+
+### Exact-head CI recheck
+
+All 17 push-triggered workflow runs for the preceding commit were still queued at recheck. The aggregate Yuki quality gate exposed 25 jobs, including Python 3.10/3.11/3.12 Ubuntu shards, Python 3.11 Windows shards, installed CLI checks, isolated provider-process checks and desktop smoke tests; all were queued in the returned snapshot. The authentication workflow's Ubuntu and Windows jobs were also queued. No pass/fail result is claimed for this commit.
+
+### Older PRs compared with newer mainline implementations
+
+- **PR #1460 (manifest-authorized specialist reads):** the proposed 103-line gateway is an earlier implementation. Current main already has `automation/manifest_authorized_read_tools.py` and `tests/test_manifest_authorized_read_tools.py`, with required `SpecialistToolAuditStore` persistence, duplicate-key/non-finite JSON rejection, deny-all behavior when secure workspace access is unavailable, and authority re-resolution before each read. The PR's head is 446 commits ahead / 2,812 behind main and is based on an older integration parent. Its implementation must not overwrite the stronger mainline version. A reconciliation comment was added; maintainers should close it as superseded after confirming exact-head tests.
+- **PR #1388 (task outcome learning):** its direct `ExperienceStore.record()` callback is superseded by current main's owner-bound `learning_service.record_task_outcome` contract and trusted owner resolver. The canonical web runtime composes `OwnerLearningService` with the durable `OwnerErasureFence`; authenticated learning APIs derive identity from the session, and task learning derives it from the immutable task owner. Consent remains off by default. The current contract is documented in `docs/CONTINUOUS_LEARNING.md`. PR head is 9 commits ahead / 2,815 behind main; do not merge the old parallel path.
+- **PR #1352 (Windows SQLite design):** its design content is already present on main at `docs/security/WINDOWS_SQLITE_ACL_DESIGN.md`. It remains a design/acceptance gate, not an implementation. Windows storage continues to fail closed until the native DACL/handle/sidecar implementation and non-elevated race tests pass.
+
+Comments recording these reconciliations were posted to the three existing PRs. No PR was created, merged, or closed automatically.
+
+### Branch inventory progress
+
+The branch listing was paginated through the first 300 entries (three pages of 100). The repository has substantially more branches beyond this snapshot; the listing is not exhaustive. Many are feature and audit branches with broad, overlapping histories. Continue targeted discovery and compare exact refs against current main before any selective integration. Do not merge based only on a PR's base-relative `mergeable` flag.
+
+### Capability and architecture status
+
+Current main already contains a more mature owner-scoped learning integration than the old PR #1388 proposal, and a more mature manifest-authorized read gateway than PR #1460. Preserve these mainline implementations as the canonical path. `main.py` remains a lightweight lazy dispatcher; domain logic stays in modules.
+
+No runtime code or dependency changed in this checkpoint. No local tests were executed through the GitHub connector. Exact-head CI remained queued in the observed snapshot, and production readiness remains unverified.
