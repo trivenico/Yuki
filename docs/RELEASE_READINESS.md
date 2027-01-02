@@ -570,3 +570,46 @@ The last published workstream estimate remains the 20 November 2026 engineering 
 AGI/ASI remain intended product capability targets (learning, memory, reasoning, processing, decision quality, problem solving, creativity and human benefit), measured independently. No AGI/ASI achievement is claimed. Everyday learning remains consent-based preference/retrieval/verified-outcome adaptation, not silent online foundation-model weight training. Native acceleration languages remain subject to profiling and correctness/security parity.
 
 No PR was created or merged in this checkpoint. No production release certification is claimed.
+
+
+## Engineering checkpoint — 2 January 2027 (cross-platform CI and backlog refresh)
+
+Canonical main at review: `40d5fb8acfdc025ac0c18ca65f1a3bfcd26122a3`.
+
+### Exact-head CI snapshot
+
+The push-triggered workflow lookup returned 17 runs:
+
+- 4 completed successfully: workflow engine safety, dependency manifest audit, execution evidence staging, and durable workflow store tests.
+- 3 completed with failures: built-in authentication security tests, authorized task retries, and specialist handler worker.
+- 10 remained queued at the time of inspection, including the aggregate Yuki quality gate and native desktop packages.
+
+Each of the three completed failures has a passing Ubuntu/Python 3.11 counterpart and a failing Windows/Python 3.11 job. The Windows failures occur during SQLite-backed fixture/service initialization and report `core.sqlite_file_security.SQLitePathSecurityError: windows_acl_guarded_sqlite_unavailable`: 18 setup errors in authentication, 32 in authorized task retries, and 42 in specialist worker tests. These are not assertion-level proofs of defects in the respective authorization/retry/worker behaviors; those tests did not reach their intended assertions. Conversely, the Ubuntu results do not establish Windows correctness.
+
+### Windows storage decision
+
+Current `core/sqlite_file_security.py` deliberately fails closed on Windows because it cannot yet prove protected DACL and parent-chain integrity while pinning a no-delete-share guard handle for the lifetime of the SQLite connection. A pathname-only ACL check followed by a separate SQLite open would leave a substitution/TOCTOU gap. Do not weaken or bypass this guard to obtain green CI. Required implementation and acceptance remain: protected DACL validation, reparse-point and file-identity checks, pinned connection-lifetime handle, WAL/SHM/journal sidecar protection, and non-elevated Windows race/ACL tests.
+
+The Windows-related branch search returned candidate implementation and test branches, including `fix/portable-windows-handle-reads`, `fix/portable-windows-reparse-paths`, `fix/sqlite-recovery-windows-handle`, and multiple DACL/reparse/handle race-test branches. Branch names are discovery leads, not evidence of safe integration. No branch was merged or copied into main in this checkpoint.
+
+### Inference admission and worker boundaries
+
+Current `api/inference.py` requires the exact configured pairing, auth, reservation, and encrypted reservation-journal services. The API rejects legacy unreserved mode unless explicitly enabled for a constrained compatibility path, and production reservation configuration remains fail-closed where reserve/bind admission is not safely composed. `core/device_resource_reservations.py` provides authenticated device capacity and fenced reservation primitives, but the cross-store owner-authorized pre-claim reserve/bind/recovery saga is still tracked by issue #576. Do not create an unreserved job as a workaround.
+
+Current `automation/worker_process_manager.py` delegates actual isolation, process creation, environment construction and resource limits to a trusted host adapter. Its existence is not proof that production process/container isolation is composed or accepted. Worker lifecycle and exact-generation termination remain release work.
+
+### Historical work inventory
+
+The refreshed open-PR and open-issue searches each reached their 100-result query cap; they are not exhaustive. The branch query returned the first 100 default entries and targeted Windows/reservation searches returned candidate names only. Continue paginating before claiming a full repository audit.
+
+Priority remains with existing tracking issues: #269 (Windows SQLite protection), #559 (worker lifecycle and inference acceptance), #576 (reservation-bound admission), #368 (Agent Skills compatibility), #345 (durable worker isolation/idempotency), #1598 (account erasure), #367 (desktop packaging), and #317/#331 (rootless sandbox acceptance). Historical PRs should be selectively reconciled against current main; a base-relative GitHub `mergeable` flag is not sufficient when compare history is divergent or exact-head checks are absent.
+
+### Architecture and intelligence scope
+
+`main.py` remains the lightweight lazy dispatcher for chat, terminal, desktop, web/API and database migration. Keep one canonical entry point while keeping domain logic in modules; do not make the dispatcher a monolith.
+
+AGI/ASI remain capability targets, not achieved properties. Implement and evaluate memory provenance/retention/erasure, consent-aware outcome learning, planning and verification, specialist delegation, bounded creativity, and safe self-improvement. Conversation-driven adaptation means explicit preferences, retrieval updates and verified outcome signals; it does not silently retrain foundation-model weights. Candidate code changes and deployments require separate human approvals bound to exact digests and scopes. Python remains the baseline; Rust/C++/CUDA/Triton/JAX/Mojo/MAX/TypeScript are optional, workload-specific tools justified by profiling and parity tests. Keep the default installation CPU-first and lean for the documented hardware profile.
+
+### Change and release status
+
+This checkpoint records repository inspection and exact-head CI evidence. It does not change runtime behavior. No new PR was created and no PR or branch was merged. No local tests were executed through the GitHub connector. Production readiness remains unverified; the quality gate and native desktop workflow were still queued in this snapshot, and Windows storage remains a release blocker.
