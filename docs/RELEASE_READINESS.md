@@ -864,3 +864,10 @@ Canonical `main` was re-read at `02772ad381b8ba7b8cf90ca874c05c2b606d1bc0`.
 - Regression coverage verifies that additional host capabilities and permissions do not leak into the active specialist grant.
 - This is an in-process authorization boundary, not an OS sandbox. Downstream tools must continue enforcing effective permissions on every privileged operation.
 - Exact-head GitHub Actions for test commit `4cc686adee32be529e9b50a990bc0778fa09dc13` had 17 workflows queued at inspection; no completed pass or local test run is claimed.
+
+### Additional Agent Skills runtime markers (2 January 2027)
+
+- The read-only manifest inspector now inventories exact numeric pins from `.ruby-version`, `.java-version`, and `.go-version`, in addition to Python/Node marker files.
+- `.tool-versions` now recognizes exact numeric `ruby`, `java`, `golang`/`go`, `nodejs`, and `python` entries. Node and Go `v` prefixes are normalized for inventory only.
+- Compatibility assessment remains deliberately conservative: only Python and Node.js runtime versions are currently compared against trusted host versions. Ruby, Java, and Go requirements are preserved but explicitly assessed as unknown by the current compatibility engine; aliases, ranges, conflicting entries and non-numeric tool-specific syntax remain unresolved.
+- Marker inspection remains bounded and does not execute tools, scripts or installers. Regression tests cover exact pins and unsupported-runtime uncertainty.
