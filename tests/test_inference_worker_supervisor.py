@@ -226,6 +226,8 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 InferenceWorkerSupervisor(FakeWorker([]), idle_interval=value)
+        with self.assertRaisesRegex(ValueError, "invalid_idle_interval"):
+            InferenceWorkerSupervisor(FakeWorker([]), idle_interval=1 << 10000)
         with self.assertRaises(ValueError):
             InferenceWorkerSupervisor(
                 FakeWorker([]), error_backoff_initial=2, error_backoff_max=1
