@@ -10,7 +10,7 @@ from core.device_pairing import DevicePairingService
 from core.device_agent import DeviceAgentService
 from core.auth import BuiltInAuthService
 from core.device_resource_reservations import DeviceResourceReservationService, StaleReservation
-from core.inference_jobs import InferenceJobService
+from core.inference_jobs import InferenceJobService, _stamp
 
 
 class _ReservationJournalTestCipher:
@@ -1963,6 +1963,26 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             self.jobs.get_reservation_operation(malformed_owner, "0" * 32)
         with self.assertRaisesRegex(ValueError, "invalid_owner"):
             self.jobs.retry_job(malformed_owner, self.job.job_id)
+
+
+class InferenceTimestampContractTests(unittest.TestCase):
+    def test_stamp_rejects_naive_datetime(self):
+        from datetime import datetime
+
+        with self.assertRaisesRegex(ValueError, "timestamp_must_be_timezone_aware_datetime"):
+            _stamp(datetime(2027, 1, 2, 12, 0, 0))
+
+    def test_stamp_rejects_non_datetime_values(self):
+        for value in (None, "2027-01-02T12:00:00Z", 0):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "timestamp_must_be_timezone_aware_datetime"):
+                    _stamp(value)
+
+    def test_stamp_normalizes_aware_datetime_to_utc(self):
+        from datetime import datetime, timedelta, timezone
+
+        value = datetime(2027, 1, 2, 15, 0, 0, tzinfo=timezone(timedelta(hours=3)))
+        self.assertEqual(_stamp(value), "2027-01-02T12:00:00+00:00")
 
 
 if __name__ == "__main__":
