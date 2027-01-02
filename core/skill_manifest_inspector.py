@@ -423,5 +423,22 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
         manifests.append({"path": path, "blob_sha": sha, "format": name, "status": parsed["status"], "detail": parsed["detail"]})
         if parsed["status"] == "unknown":
             unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_or_malformed_contents"})
+    runtime_pins: dict[str, dict[str, set[str]]] = {}
+    for declaration in declarations:
+        ecosystem = declaration.get("ecosystem")
+        if not isinstance(ecosystem, str) or not ecosystem.endswith("-runtime"):
+            continue
+        runtime = ecosystem.removesuffix("-runtime")
+        specifier = declaration.get("specifier")
+        source_path = declaration.get("source_path")
+        if isinstance(specifier, str) and isinstance(source_path, str):
+            runtime_pins.setdefault(runtime, {}).setdefault(specifier, set()).add(source_path)
+    for runtime, versions in sorted(runtime_pins.items()):
+        if len(versions) > 1:
+            unresolved.append({
+                "reason": "conflicting_runtime_pins",
+                "runtime": runtime,
+                "sources": sorted({path for paths in versions.values() for path in paths})[:MAX_FILES],
+            })
     status = "unknown" if unresolved or any(x["status"] == "unknown" for x in manifests) else "partial" if manifests else "not_detected"
     return {"schema_version": 1, "status": status, "manifests": manifests, "declarations": declarations[:256], "unresolved": unresolved[:MAX_FILES + 1], "bytes_inspected": total, "execution_performed": False, "dependency_installation_performed": False}
