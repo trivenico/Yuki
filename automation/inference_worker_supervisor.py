@@ -168,6 +168,13 @@ class InferenceWorkerSupervisor:
                 )
                 self._wait(delay)
 
+        # The supervisor owns this worker lifecycle. Always request worker
+        # shutdown after normal stop, authentication failure, or error-budget
+        # exhaustion so isolated provider work is not left running.
+        close = getattr(self.worker, "close", None)
+        if callable(close):
+            close()
+
         return InferenceSupervisorStats(
             claimed, succeeded, failed, idle, errors, reason
         )
