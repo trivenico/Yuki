@@ -537,6 +537,14 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertFalse(compatible["execution_performed"])
         self.assertFalse(compatible["dependency_installation_performed"])
 
+    def test_node_runtime_accepts_common_whitespace_conjunctions(self):
+        report = build_skill_compatibility_report(
+            {"runtime_requirements": {"node": ">=20 <23"}},
+            node_version=(22, 1, 0),
+        )
+        self.assertEqual(report["overall"], "compatible")
+        self.assertEqual(report["checks"][0]["status"], "compatible")
+
     def test_manifest_node_runtime_uses_numeric_constraints_and_unknown_for_npm_semver(self):
         report = build_skill_compatibility_report(
             {"source": {"dependency_manifest_inventory": {
