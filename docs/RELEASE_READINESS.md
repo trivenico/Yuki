@@ -806,3 +806,10 @@ The push-triggered Actions lookup for exact main commit `f42c13d81794ec53cc6cd6a
 ### Release decision
 
 No PR was created, merged, closed, or retargeted in this checkpoint. No runtime code, dependency, worker admission, or security gate was changed. The exact-head CI snapshot is not green evidence; inference admission and worker-host acceptance remain release blockers. Yuki is not declared production-ready.
+
+
+### Repository governance — 2 January 2027 follow-up
+
+The GitHub API response for `refs/heads/main` reports `protected: false` and protection disabled, with no required status checks. Direct pushes are currently possible, but CI/review enforcement is not provided by branch protection. This is a release-governance gap: before production release, enable branch protection or an equivalent ruleset requiring the supported-platform quality/security checks and preventing unreviewed changes to the release branch. This observation is not evidence that any check has failed; it means checks are not enforced at the branch boundary.
+
+The exact push-triggered Actions lookup for documentation commit `92c66970e974ecdde5a9122f82e4d36b36af18e4` returned 17 runs, all queued at inspection. No completed result was available. No local tests were run through the GitHub connector.
