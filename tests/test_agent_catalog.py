@@ -25,6 +25,32 @@ class AgentManifestStoreTests(unittest.TestCase):
             "permissions": ["web:read"],
         }
 
+    def test_catalog_rejects_naive_timestamps_for_all_transitions(self):
+        naive = datetime(2027, 1, 2, 12, 0, 0)
+        manifest = self.valid_manifest()
+        with self.assertRaisesRegex(ValueError, "timestamp_must_be_timezone_aware"):
+            self.store.submit(owner_id="owner-1", manifest=manifest, now=naive)
+
+        submitted = self.store.submit(owner_id="owner-1", manifest=manifest)
+        with self.assertRaisesRegex(ValueError, "timestamp_must_be_timezone_aware"):
+            self.store.review(
+                reviewer_id="reviewer-1", agent_id=manifest["agent_id"],
+                version=manifest["version"], expected_digest=submitted["digest"],
+                approve=True, now=naive,
+            )
+
+        approved = self.store.review(
+            reviewer_id="reviewer-1", agent_id=manifest["agent_id"],
+            version=manifest["version"], expected_digest=submitted["digest"],
+            approve=True,
+        )
+        with self.assertRaisesRegex(ValueError, "timestamp_must_be_timezone_aware"):
+            self.store.revoke(
+                reviewer_id="reviewer-1", agent_id=manifest["agent_id"],
+                version=manifest["version"], expected_digest=approved["digest"],
+                now=naive,
+            )
+
     def test_submit_creates_pending_immutable_version_with_canonical_digest(self):
         submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
         self.assertEqual(submitted["state"], "pending")
