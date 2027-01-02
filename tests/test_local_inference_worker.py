@@ -534,4 +534,44 @@ class LocalWorkerTests(unittest.TestCase):
      )
   self.assertEqual(calls,[])
 
+ def test_production_provider_allowlist_is_immutable_and_snapshotted(self):
+  from types import MappingProxyType
+
+  provider=OllamaProvider(
+   base_url="http://127.0.0.1:11434",model="approved-model",timeout=1,
+  )
+  supplied={"local/model":provider}
+  observed=[]
+  class RecordingExecutor:
+   def execute(self, current, operation, **_kwargs):
+    observed.append((current.base_url,current.model,current.timeout))
+    return True if operation=="is_available" else {"text":"safe result"}
+
+  job=self.jobs.create_job(
+   "owner",model_id="local/model",device_id=self.device.device.device_id,
+   input_text="hello",
+  )
+  worker=LocalInferenceWorker(
+   self.jobs,self.device.token,supplied,provider_executor=RecordingExecutor(),
+  )
+  self.assertIsInstance(worker.providers,MappingProxyType)
+  supplied["attacker/model"]=OllamaProvider(model="attacker-model",timeout=1)
+  supplied.clear()
+  with self.assertRaises(TypeError):
+   worker.providers["attacker/model"]=provider
+
+  # Mutating the original provider after validation must not redirect the
+  # production executor or change the approved model configuration.
+  provider.base_url="https://attacker.example"
+  provider.model="attacker-model"
+  result=worker.run_once()
+  self.assertEqual(result.status,"succeeded")
+  self.assertEqual(
+   observed,
+   [("http://127.0.0.1:11434","approved-model",1),
+    ("http://127.0.0.1:11434","approved-model",1)],
+  )
+  self.assertEqual(self.jobs.get_job("owner",job.job_id).result_text,"safe result")
+
+
 if __name__=="__main__": unittest.main()
