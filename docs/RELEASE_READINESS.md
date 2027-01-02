@@ -666,3 +666,10 @@ The branch listing was paginated through the first 300 entries (three pages of 1
 Current main already contains a more mature owner-scoped learning integration than the old PR #1388 proposal, and a more mature manifest-authorized read gateway than PR #1460. Preserve these mainline implementations as the canonical path. `main.py` remains a lightweight lazy dispatcher; domain logic stays in modules.
 
 No runtime code or dependency changed in this checkpoint. No local tests were executed through the GitHub connector. Exact-head CI remained queued in the observed snapshot, and production readiness remains unverified.
+
+
+### Follow-up snapshot — branch pagination and latest push (2 January 2027)
+
+The branch listing has since advanced through four pages (400 branch entries); page five is available via the returned cursor. Targeted learning and manifest searches surfaced additional candidate branches, including adaptive specialist recommendations, experience insights, improvement proposals, independent review, specialist performance signals, and manifest governance/authorization. These names are inventory leads only; no claim is made that every branch's code or every repository branch has been reviewed.
+
+The follow-up documentation commit is `a3490f2ab75cb89937d6c81d5d74a21410e62e91`. Its 14 push-triggered workflows were all queued at the immediate check. No passing or failing conclusion is available yet.
