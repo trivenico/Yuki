@@ -174,6 +174,29 @@ class InferenceJobReservationBindingTests(unittest.TestCase):
             self.jobs.get_job(self.owner_id, self.job.job_id).status, "queued",
         )
 
+    def test_binding_same_active_reservation_is_idempotent(self):
+        reservation, first = self._reserve_and_bind()
+        second = self.jobs.bind_reservation(
+            self.owner_id, self.job.job_id,
+            reservation_id=reservation.reservation_id,
+            fencing_token=reservation.fencing_token,
+        )
+        self.assertEqual(second.reservation_id, first.reservation_id)
+        self.assertEqual(
+            second.reservation_fencing_token,
+            first.reservation_fencing_token,
+        )
+        self.assertEqual(second.updated_at, first.updated_at)
+
+    def test_binding_different_reservation_generation_is_rejected(self):
+        reservation, _ = self._reserve_and_bind()
+        with self.assertRaisesRegex(ValueError, "job_reservation_binding_conflict"):
+            self.jobs.bind_reservation(
+                self.owner_id, self.job.job_id,
+                reservation_id=reservation.reservation_id,
+                fencing_token=reservation.fencing_token + 1,
+            )
+
     def test_bound_job_requires_active_reservation_for_claim_and_completion(self):
         reservation, bound = self._reserve_and_bind()
         self.assertEqual(bound.reservation_id, reservation.reservation_id)
