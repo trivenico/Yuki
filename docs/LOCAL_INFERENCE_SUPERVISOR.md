@@ -19,7 +19,11 @@ A job result with `lease_lost` or `cancelled` is counted as a failed claim outco
 
 ## Composition boundary
 
-The web launcher currently creates authenticated inference storage and the resource-reservation service, but it does not possess a configured local-worker device credential or a trusted model-to-provider allowlist. It therefore must not start this supervisor automatically. A later host composition change must source those values from the authenticated pairing and operator-controlled secret/configuration lifecycle, then own shutdown through the application's resource lifecycle. Do not pass credentials through public API request bodies, command-line arguments, or logs.
+The OS-vault credential primitive already exists in `core/device_credential_store.py`. It provides owner/device-scoped lookup through explicit Windows Credential Vault, macOS Keychain, or Linux Secret Service backends and rejects unsupported/file backends. Its presence does not by itself enroll a device, prove the caller's owner identity, or compose a runnable worker host.
+
+The web launcher currently creates authenticated pairing, encrypted inference storage and the resource-reservation service, but it deliberately does not start an inference worker. `LocalInferenceWorker` still accepts a raw device-token constructor argument, and `InferenceWorkerSupervisor` only runs an already-constructed worker. There is no supported standalone inference-worker command in `main.py` or console entry point in `pyproject.toml`.
+
+A future host composition must authenticate the owner through the trusted host, verify the paired device belongs to that owner and remains active, retrieve its credential through `DeviceCredentialStore`, resolve a strictly configured model-to-provider allowlist, and construct the worker from the same trusted pairing/jobs/reservation services. It must own startup rollback, health/readiness, stop signaling, worker close, and deterministic resource cleanup through an explicit application lifecycle. Do not pass credentials through public API request bodies, command-line arguments, prompts, or logs.
 
 ## Limits
 
