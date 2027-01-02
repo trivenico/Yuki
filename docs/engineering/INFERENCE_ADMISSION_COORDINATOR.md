@@ -111,3 +111,23 @@ For each case, restart reconciliation must converge to exactly one of: a correct
 ## Enablement gate
 
 Keep API create/retry returning HTTP 503 `reservation_bound_admission_unavailable` until every required test category above is implemented, exact-head CI is green, and the production release gate accepts the evidence. A design document or passing unit tests alone is not sufficient to enable admission.
+
+
+## Exact-main revalidation — 2 January 2027
+
+Reviewed against `main` at `7e835d9b7d2f141501ce7c35c1123732f125ba9e`.
+
+The current source still enforces the intended fail-closed boundary:
+
+- `AuthenticatedInferenceAPI` requires the exact shared pairing and reservation service instances, and rejects production composition without an encrypted reservation journal.
+- `POST /v1/inference/jobs` returns `503 reservation_bound_admission_unavailable` before creating a job whenever reservation enforcement is enabled.
+- `POST /v1/inference/jobs/{id}/retry` has the same guard.
+- `InferenceJobService.begin_reservation_operation()` requires a live job claim for `reserve`, `bind`, and `renew`. This is deliberately not relaxed here: it prevents an untrusted or fabricated worker lease from authorizing provider-side reservation mutations, but it also means the method cannot serve as the pre-claim owner-admission journal.
+- `ModelResourcePolicyRegistry` provides immutable, digest-bound, host-owned model resource requirements and rejects unknown model IDs. It is not yet composed into the owner-facing inference admission route.
+- The reservation ledger and job database remain separate SQLite stores. Existing worker-side claim fencing and release reconciliation do not make a cross-store admission transaction atomic.
+
+No safe source-level shortcut was identified in this pass. In particular, do not change the live-claim guard, remove either 503 response, accept resource quantities from request data, or persist browser-session tokens for restart recovery.
+
+**Next implementation slice:** add a separate host-owned admission journal/state machine with a typed, narrowly scoped host authorization capability; derive resources only from the immutable model policy; persist encrypted intent before the reservation-ledger mutation; then record and bind the exact reservation ID/fencing generation. Keep worker renewals claim-bound. Add crash-point, lost-response, idempotency, cancellation/revocation race and cross-owner tests before wiring the endpoint.
+
+**Verification:** repository source and tests were inspected through GitHub. No local test execution is claimed. Exact-head CI must be checked independently before enabling the endpoint.
