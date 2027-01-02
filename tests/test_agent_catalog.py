@@ -1,9 +1,12 @@
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from automation.agent_catalog import AgentManifestConflict, AgentManifestStore
+from automation.agent_catalog import (
+    AgentManifestConflict, AgentManifestIntegrityError, AgentManifestStore,
+)
 
 
 class AgentManifestStoreTests(unittest.TestCase):
@@ -176,6 +179,57 @@ class AgentManifestStoreTests(unittest.TestCase):
         self.assertNotEqual(first["digest"], second["digest"])
         self.assertEqual(self.store.get(agent_id="research", version="1.2.0")["manifest"]["name"],
                          "Research specialist")
+
+
+    def _tamper_manifest_name(self):
+        altered = dict(self.manifest, name="Altered after submission")
+        encoded = __import__("json").dumps(
+            {
+                "agent_id": altered["agent_id"],
+                "name": altered["name"],
+                "version": altered["version"],
+                "capabilities": sorted(altered["capabilities"]),
+                "action": altered["action"],
+                "permissions": sorted(altered["permissions"]),
+            },
+            sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        )
+        with sqlite3.connect(self.store.database_path) as db:
+            db.execute(
+                "UPDATE agent_manifest_versions SET manifest_json=? "
+                "WHERE agent_id=? AND version=?",
+                (encoded, "research", "1.2.0"),
+            )
+
+    def test_read_paths_reject_manifest_bytes_that_do_not_match_digest(self):
+        self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
+        self._tamper_manifest_name()
+        with self.assertRaises(AgentManifestIntegrityError):
+            self.store.get(agent_id="research", version="1.2.0")
+        with self.assertRaises(AgentManifestIntegrityError):
+            self.store.list(owner_id="owner-a")
+
+    def test_review_rejects_tampered_manifest_before_approval(self):
+        submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
+        self._tamper_manifest_name()
+        with self.assertRaises(AgentManifestIntegrityError):
+            self.store.review(
+                reviewer_id="reviewer", agent_id="research", version="1.2.0",
+                expected_digest=submitted["digest"], approve=True, now=self.now,
+            )
+
+    def test_revoke_rejects_tampered_manifest_before_revocation(self):
+        submitted = self.store.submit(owner_id="owner-a", manifest=self.manifest, now=self.now)
+        self.store.review(
+            reviewer_id="reviewer", agent_id="research", version="1.2.0",
+            expected_digest=submitted["digest"], approve=True, now=self.now,
+        )
+        self._tamper_manifest_name()
+        with self.assertRaises(AgentManifestIntegrityError):
+            self.store.revoke(
+                reviewer_id="admin", agent_id="research", version="1.2.0",
+                expected_digest=submitted["digest"], now=self.now,
+            )
 
 
 if __name__ == "__main__":
