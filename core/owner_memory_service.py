@@ -192,10 +192,14 @@ class OwnerMemoryService:
         future writes and retrieval stay blocked; retrying erase is safe.
         """
         user_id = self._user_id(user)
-        store = self._store(user)
         with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "cleanup"):
+                # Revoke retrieval consent before opening storage. If the
+                # encrypted store is unavailable (for example, its key is
+                # missing), erasure must still fail closed rather than leave
+                # memory consent enabled.
                 self.consent.set_enabled(user_id, False)
+                store = self._store(user)
                 deleted = store.clear()
         return {"deleted": deleted}
 
