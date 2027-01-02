@@ -72,19 +72,24 @@ class CodeExecutionService:
         max_container_items = 8_192
         stack = [(value, 0)]
         nodes = 0
-        text_bytes = 0
+        payload_bytes = 0
         while stack:
             current, depth = stack.pop()
             nodes += 1
             if nodes > max_nodes or depth > max_depth:
                 raise CodeExecutionContractError("tool_payload_structure_exceeds_budget")
             if type(current) is str:
-                text_bytes += len(current.encode("utf-8", errors="strict"))
-            elif current is None or type(current) is bool or type(current) is int:
+                payload_bytes += len(current.encode("utf-8", errors="strict"))
+            elif current is None or type(current) is bool:
                 continue
+            elif type(current) is int:
+                if current.bit_length() > 4_096:
+                    raise CodeExecutionContractError("tool_payload_integer_exceeds_budget")
+                payload_bytes += (current.bit_length() * 30103 // 100000) + 2
             elif type(current) is float:
                 if not math.isfinite(current):
                     raise CodeExecutionContractError("tool_payload_must_be_finite_json")
+                payload_bytes += 32
             elif type(current) is list:
                 if len(current) > max_container_items:
                     raise CodeExecutionContractError("tool_payload_container_exceeds_budget")
@@ -95,12 +100,12 @@ class CodeExecutionService:
                 for key, item in current.items():
                     if type(key) is not str:
                         raise CodeExecutionContractError("tool_payload_keys_must_be_strings")
-                    text_bytes += len(key.encode("utf-8", errors="strict"))
+                    payload_bytes += len(key.encode("utf-8", errors="strict"))
                     stack.append((item, depth + 1))
             else:
                 raise CodeExecutionContractError("tool_payload_must_be_plain_json_data")
-            if text_bytes > max_total_text_bytes:
-                raise CodeExecutionContractError("tool_payload_text_exceeds_budget")
+            if payload_bytes > max_total_text_bytes:
+                raise CodeExecutionContractError("tool_payload_encoded_budget_exceeded")
 
         try:
             encoded = json.dumps(
