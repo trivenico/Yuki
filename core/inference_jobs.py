@@ -78,6 +78,8 @@ class InferenceJobService:
    or reservation_service.pairing_service is not pairing
   ):
    raise ValueError("reservation_service_must_share_pairing_service")
+  if reservation_service is not None and reservation_service.lease_seconds != lease_seconds:
+   raise ValueError("reservation_and_job_lease_durations_must_match")
   self.reservation_service=reservation_service
   self.database_path=prepare_private_sqlite_path(database_path); self.pairing=pairing; self.lease_seconds=lease_seconds; self.max_jobs_per_owner=max_jobs_per_owner; self.clock=clock or _now
   if cipher is not None and not all(callable(getattr(cipher,name,None)) for name in ("encrypt","decrypt")): raise TypeError("cipher_must_implement_authenticated_encrypt_decrypt")
