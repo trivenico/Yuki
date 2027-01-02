@@ -180,6 +180,15 @@ class OllamaAgentChatTests(unittest.TestCase):
 
 
 
+    def test_native_ndjson_stream_rejects_provider_error_event(self):
+        opener = FakeNDJSONOpener([
+            json.dumps({"error": "model unavailable", "done": True}) + "\\n"
+        ], self.requests)
+        with patch("providers.ollama.urllib.request.build_opener", return_value=opener):
+            with self.assertRaisesRegex(RuntimeError, "streaming generation error"):
+                list(self.provider.generate_chat_stream(messages=self.messages, tools=[]))
+        self.assertTrue(opener.response.closed)
+
     def test_native_ndjson_stream_emits_text_deltas_and_completion(self):
         chunks = [
             {"message": {"content": "Hello "}, "done": False},
