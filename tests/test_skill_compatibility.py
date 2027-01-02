@@ -133,7 +133,7 @@ class SkillCompatibilityReportTests(unittest.TestCase):
             package_version=lambda _name: "2.31.0",
         )
         self.assertIn(
-            "Too many dependency declarations for bounded assessment.",
+            "Too many dependency declarations; only the first 32 were assessed.",
             [item["detail"] for item in report["checks"]],
         )
         self.assertEqual(report["overall"], "unknown")
