@@ -207,9 +207,9 @@ class TaskRuntime:
     def _scoped_idempotency_key(actor: str, key: str) -> str:
         """Namespace caller retry keys by authenticated task owner."""
         if (not isinstance(key, str) or not key.strip() or len(key) > 200
-                or "\\x00" in key):
+                or "\x00" in key):
             raise ValueError("idempotency_key must be non-empty bounded text.")
-        return hashlib.sha256((actor + "\\x00" + key.strip()).encode("utf-8")).hexdigest()
+        return hashlib.sha256((actor + "\x00" + key.strip()).encode("utf-8")).hexdigest()
 
     @staticmethod
     def _actor(actor_id: str) -> str:
