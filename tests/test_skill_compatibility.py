@@ -561,6 +561,23 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         self.assertFalse(report["execution_performed"])
         self.assertFalse(report["dependency_installation_performed"])
 
+    def test_unsupported_runtime_marker_ecosystems_remain_unknown(self):
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": {
+                "status": "partial",
+                "declarations": [
+                    {"ecosystem": "ruby-runtime", "name": "ruby", "specifier": "==3.3.1"},
+                    {"ecosystem": "java-runtime", "name": "java", "specifier": "==21.0.2"},
+                    {"ecosystem": "go-runtime", "name": "go", "specifier": "==1.23.4"},
+                ],
+            }}},
+        )
+        checks = [item for item in report["checks"] if item["kind"] == "manifest_dependency"]
+        self.assertEqual([item["status"] for item in checks], ["unknown", "unknown", "unknown"])
+        self.assertEqual(report["overall"], "unknown")
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
     def test_runtime_requirements_in_upstream_metadata_are_assessed(self):
         report = build_skill_compatibility_report(
             {"upstream_metadata": {
