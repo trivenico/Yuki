@@ -115,6 +115,10 @@ class LocalCliRuntimeTests(unittest.TestCase):
                 events.append("provider")
 
         class MemoryService(OwnerMemoryService):
+            def __init__(self):
+                # This is a lightweight lifecycle test double, not a real store.
+                pass
+
             def context_for_owner(self, owner_id):
                 return None
 
