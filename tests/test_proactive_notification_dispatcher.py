@@ -35,6 +35,28 @@ class ProactiveNotificationDispatcherTests(unittest.TestCase):
             now=self.now,
         )
 
+    def test_invalid_owner_is_rejected_before_preference_callback(self):
+        self.record()
+        preference_calls = []
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, lambda _event: True,
+            notifications_enabled_for=lambda owner: preference_calls.append(owner) or True,
+        )
+        with self.assertRaises(ValueError):
+            dispatcher.dispatch_one(owner_id="\\x00invalid")
+        self.assertEqual(preference_calls, [])
+
+    def test_owner_is_normalized_before_preference_callback(self):
+        self.record(owner="owner-a")
+        preference_calls = []
+        dispatcher = ProactiveNotificationDispatcher(
+            self.store, lambda _event: True,
+            notifications_enabled_for=lambda owner: preference_calls.append(owner) or False,
+        )
+        result = dispatcher.dispatch_one(owner_id="  owner-a  ")
+        self.assertEqual(result.status, "disabled")
+        self.assertEqual(preference_calls, ["owner-a"])
+
     def test_disabled_preference_does_not_claim_or_deliver(self):
         self.record()
         calls = []
