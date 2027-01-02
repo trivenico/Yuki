@@ -415,6 +415,13 @@ class LocalInferenceWorker:
     def _run_once_locked(self) -> WorkerRun:
         if self._shutdown_event.is_set():
             return WorkerRun(False, None, "stopped")
+        # A prior storage renewal may still be blocked after its provider
+        # operation was abandoned. Do not claim another job until that sole
+        # heartbeat has exited; otherwise the new claim has no renewal thread.
+        with self._heartbeat_guard:
+            previous = self._heartbeat_thread
+            if previous is not None and previous.is_alive():
+                return WorkerRun(False, None, "busy")
         job = self.jobs.claim_next(self.device_token)
         if job is None:
             return WorkerRun(False, None, "idle")
