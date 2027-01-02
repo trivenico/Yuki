@@ -22,11 +22,10 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "cgroup"
             path.write_bytes(b"0::/tenant\n" * 4096)
-            self.assertIsNone(
+            with self.assertRaises(ValueError):
                 _read_bounded_lines(
                     path, max_bytes=32_768, max_lines=32, encoding="ascii"
                 )
-            )
             self.assertEqual(
                 _linux_cgroup_paths(
                     proc_cgroup=path,
@@ -60,6 +59,25 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             proc_cgroup.write_text("0::/tenant\n")
             mountinfo = root / "mountinfo"
             mountinfo.write_text("irrelevant mount entry\n" * 257)
+            self.assertEqual(
+                _linux_cgroup_paths(
+                    proc_cgroup=proc_cgroup,
+                    cgroup_root=unified,
+                    mountinfo=mountinfo,
+                ),
+                {},
+            )
+
+    def test_mountinfo_byte_limit_overflow_does_not_guess_cgroup_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unified = root / "unified"
+            unified.mkdir()
+            (unified / "memory.max").write_text("1024")
+            proc_cgroup = root / "cgroup"
+            proc_cgroup.write_text("0::/tenant\\n")
+            mountinfo = root / "mountinfo"
+            mountinfo.write_bytes(b"x" * (1_048_576 + 1))
             self.assertEqual(
                 _linux_cgroup_paths(
                     proc_cgroup=proc_cgroup,
