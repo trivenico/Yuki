@@ -390,7 +390,7 @@ class InferenceJobService:
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id): raise ValueError("invalid_job_id")
   if not isinstance(lease_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{40,64}",lease_token): raise ValueError("invalid_lease_token")
   if (result_text is None)==(error_code is None): raise ValueError("provide_exactly_one_result_or_error")
-  if result_text is not None and (not isinstance(result_text,str) or len(result_text.encode())>256000): raise ValueError("invalid_result")
+  if result_text is not None and (not isinstance(result_text,str) or not _is_utf8_bounded(result_text,256000)): raise ValueError("invalid_result")
   if error_code is not None and (not isinstance(error_code,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}",error_code)): raise ValueError("invalid_error_code")
   stamp=_stamp(self._clock_now())
   with self._connect() as db:
