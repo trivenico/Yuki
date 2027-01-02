@@ -750,3 +750,14 @@ The branch's earlier test gaps have also been partly superseded on main: `tests/
 Issue #339 was updated to correct the previously stale statement that no multi-process contention test existed. Remaining persistence acceptance is broader: process-kill/interrupted replacement and permission/disk-full fault injection across all legacy stores, database-consistent backup/restore drills, retention/erasure and migration/rollback, Windows ACL/reparse-point acceptance, and independent exact-head CI review.
 
 The exact push workflow snapshot for `a39d54f1e8774665072bb00eb731c0f68c28d5ff` contains 17 runs, all queued at inspection. No local tests were run. No runtime code or dependencies changed; no PRs were created or merged.
+
+
+## Worker credential and branch-inventory correction (2 January 2027)
+
+A deeper current-main source check narrows issue #559. The native credential-store primitive is already implemented in `core/device_credential_store.py`: tokens are namespaced by a hashed local-owner/device identity and stored only in an explicitly selected Windows Credential Locker, macOS Keychain or Linux Secret Service backend. CLI commands `yuki device-credentials store/remove` manage those credentials, and `yuki device-agent` retrieves a token by device ID. The encrypted inference payload key provider is also already OS-keyring-backed in `core/oauth_os_key_provider.py`. Issue #559 was updated to correct any implication that generic device credential storage is absent.
+
+The remaining worker gap is host composition: resolve the trusted local owner and device, verify the paired device remains active, compose the same pairing/job/reservation services with an explicit provider allowlist, execute `LocalInferenceWorker` under `InferenceWorkerSupervisor`, expose bounded health, and deterministically close resources. The current API launcher intentionally does not start inference workers; the device-agent client is heartbeat-only. Reservation admission still fails closed. No CLI worker command was added because this end-to-end trust and recovery boundary has not been proven.
+
+Branch inventory was continued through four additional 100-entry pages (cursors 600, 700, 800 and 900), reaching the 1,000-entry page boundary. This is still not an exhaustive inventory; the next continuation cursor is `MTAwMA`. Targeted PRs remain open and divergent; base-relative mergeability alone is not sufficient to merge them. No PRs were created, merged or closed.
+
+The exact push workflow snapshot for documentation commit `9dff9e01a31266bd4913dbd028229fe794faee92` returned 17 workflows, all queued at inspection. No local tests were run. This pass changed documentation and an existing issue comment only; it did not change runtime code, dependencies, worker admission or security gates.
