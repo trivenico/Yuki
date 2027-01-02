@@ -34,6 +34,18 @@ class _Verifier:
         return {"content": "forged"} if self.forge_result else result
 
 
+class _AuditStore:
+    def __init__(self, *, fail=False):
+        self.events = []
+        self.fail = fail
+
+    def append(self, **event):
+        if self.fail:
+            raise OSError("audit_unavailable")
+        self.events.append(event)
+        return {"sequence": len(self.events)}
+
+
 class _Executor:
     def __init__(self, *, tool_name="workspace.read", args=None, ignore_cancel=False):
         self.tool_name = tool_name
@@ -67,6 +79,7 @@ class CodeExecutionServiceTests(unittest.TestCase):
             token="opaque-token",
         )
         self.dispatched = []
+        self.audit = _AuditStore()
 
     def dispatch(self, name, args):
         self.dispatched.append((name, dict(args)))
@@ -75,8 +88,36 @@ class CodeExecutionServiceTests(unittest.TestCase):
     def service(self, executor=None, verifier=None, capacity=2):
         return CodeExecutionService(
             executor or _Executor(), verifier or _Verifier(),
-            max_concurrent_executions=capacity,
+            audit_store=self.audit, max_concurrent_executions=capacity,
         )
+
+    def test_durable_audit_intent_precedes_dispatch_and_completion_is_recorded(self):
+        self.service().execute(
+            self.request, self.grant, dispatch_tool=self.dispatch,
+            cancellation_requested=lambda: False,
+        )
+        self.assertEqual([event["outcome"] for event in self.audit.events], ["started", "completed"])
+        self.assertEqual(self.audit.events[0]["correlation_id"], self.audit.events[1]["correlation_id"])
+        self.assertEqual(self.audit.events[0]["payload"]["tool"], "workspace.read")
+
+    def test_audit_failure_blocks_tool_dispatch(self):
+        self.audit.fail = True
+        with self.assertRaisesRegex(OSError, "audit_unavailable"):
+            self.service().execute(
+                self.request, self.grant, dispatch_tool=self.dispatch,
+                cancellation_requested=lambda: False,
+            )
+        self.assertEqual(self.dispatched, [])
+
+    def test_tool_failure_records_failed_outcome(self):
+        def broken_dispatch(name, args):
+            raise RuntimeError("tool_failed")
+        with self.assertRaisesRegex(RuntimeError, "tool_failed"):
+            self.service().execute(
+                self.request, self.grant, dispatch_tool=broken_dispatch,
+                cancellation_requested=lambda: False,
+            )
+        self.assertEqual([event["outcome"] for event in self.audit.events], ["started", "failed"])
 
     def test_grant_verified_and_each_tool_operation_is_host_mediated(self):
         verifier = _Verifier()
