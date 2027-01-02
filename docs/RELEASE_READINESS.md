@@ -1011,3 +1011,11 @@ These are dependency constraint updates, not evidence that every optional voice 
 - All current inference-job timestamp call sites already pass through the service's timezone-aware clock validation; this is defense-in-depth at the shared formatting boundary, not a replacement for the service clock contract.
 - The pre-claim reservation coordinator remains unimplemented. Production inference admission remains fail-closed with `503 reservation_bound_admission_unavailable`; no worker lease or reservation fence was relaxed.
 - Exact-head CI for the resulting main commit is queued in the observed snapshot; no local test execution or passing CI result is claimed.
+
+## Engineering checkpoint — 2 January 2027 (device pairing timestamp contract)
+
+- Hardened `core/device_pairing.py` timestamp serialization to reject non-datetime and naive datetime values and normalize timezone-aware values to UTC.
+- Added `tests/test_device_pairing_timestamp_contract.py` for naive-value rejection, invalid input rejection, and non-UTC offset normalization.
+- Commits: `de088f4c9d94103cacb51899f9aa7d7f28a466c6` (source), `95ca05c3b4c12ce83ac7dce6ba1de338af423404` (tests).
+- Verification is limited to GitHub source read-back. No local tests were run; GitHub Actions and combined commit status have not yet reported a run/status for the exact test commit.
+- This is timestamp-contract hardening only. It does not close device-revocation, inference-admission, Windows acceptance, or overall production-readiness gates.
