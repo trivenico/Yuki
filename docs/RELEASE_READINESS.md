@@ -873,3 +873,21 @@ Canonical `main` was re-read at `02772ad381b8ba7b8cf90ca874c05c2b606d1bc0`.
 - Marker inspection remains bounded and does not execute tools, scripts or installers. Regression tests cover exact pins and unsupported-runtime uncertainty.
 - Follow-up hardening: `.tool-versions` now detects conflicting numeric pins for the same runtime and marks that manifest `unknown` while retaining each declaration for review. Regression coverage verifies conflicting Ruby pins are not treated as a usable exact runtime. This remains inventory-only; no tools or installers execute.
 - Follow-up: the manifest aggregator now also detects contradictory runtime pins spread across different marker files (for example `.nvmrc` versus `.node-version`). It preserves each declaration and adds a bounded `conflicting_runtime_pins` unresolved record, making the overall inventory `unknown`. A regression test exercises the cross-file case. A malformed test fixture with literal backslash characters was corrected to use actual newline-separated marker contents.
+
+
+### Intelligence capability contract — AGI/ASI capability engineering (2 January 2027)
+
+Yuki's AGI/ASI direction is an engineering target for increasingly capable assistant behavior. It is not a claim that the current system has achieved artificial general intelligence or superintelligence. Every capability must have an implemented runtime path, explicit authorization boundaries, measurable acceptance criteria, and failure-mode tests before it is described as available.
+
+Capability work is divided into independently testable layers:
+
+- **Adaptive learning:** persist user-approved preferences, corrections, and verified task outcomes as versioned learning signals. Keep learning opt-in, inspectable, attributable, reversible, and scoped to the owner. Ordinary conversation can update memory, retrieval indexes, and preference models; it does not silently retrain foundation-model weights.
+- **Long-term memory:** use provenance-tagged records, retention and erasure policies, encrypted private storage, retrieval relevance checks, and backup/restore verification. Memory retrieval must not turn untrusted content into instructions or authority.
+- **Reasoning and problem solving:** expose plans, assumptions, uncertainty, evidence, and validation results. Use bounded specialist delegation with least-privilege grants, independent result checks, budgets, deadlines, and cancellation.
+- **Decision quality:** distinguish facts from estimates, defer when evidence is insufficient, preserve human approval for consequential or external actions, and measure accuracy, calibration, reversibility, and incident rates on task-specific evaluations.
+- **Creativity and innovation:** support draft generation, alternatives, critique, and iterative refinement. Generated proposals remain non-executable until reviewed and separately approved.
+- **Processing efficiency:** keep Python as the portable orchestration baseline. CUDA C++, Triton, Rust, JAX, C++, Mojo/MAX, and TypeScript are optional, capability-detected components selected only when measured workload gains justify their installation and maintenance cost. CPU-only operation remains supported; the base installation must not require a GPU toolchain.
+
+Autonomous self-improvement is proposal-driven. A proposed code, policy, model, or configuration change must be bound to an immutable content digest and declared scope. Evaluation, human approval, and deployment authorization are separate gates; approval of one does not imply approval of the others. A failed evaluation must not weaken security controls or be bypassed by an agent.
+
+Release evidence must include task-level benchmarks, regression and adversarial tests, memory consent/erasure tests, authorization and revocation tests, resource-budget tests, and supported-platform CI. Capability claims must match the measured implementation state. No current AGI/ASI achievement, autonomous foundation-model training, or production readiness is implied by this roadmap.
