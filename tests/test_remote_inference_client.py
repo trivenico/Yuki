@@ -75,6 +75,18 @@ class RemoteClientTests(unittest.TestCase):
                 )
         build_opener.assert_not_called()
 
+    def test_renew_rejects_non_finite_worker_deadlines_before_network(self):
+        import math
+        with patch("urllib.request.build_opener") as build_opener:
+            for deadline in (math.nan, math.inf, -math.inf):
+                with self.subTest(deadline=deadline):
+                    with self.assertRaisesRegex(ValueError, "invalid_request_deadline"):
+                        self.client.renew_job_lease(
+                            "x" * 32, "a" * 32, lease_token="t" * 43,
+                            deadline_monotonic=deadline,
+                        )
+        build_opener.assert_not_called()
+
     def test_renew_rejects_mismatched_device_credential(self):
         with self.assertRaisesRegex(PermissionError,"device_credential_mismatch"):
             self.client.renew_job_lease(
