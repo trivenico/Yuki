@@ -285,22 +285,51 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
     if not isinstance(project, dict):
         return {"status": "unknown", "declarations": [], "detail": "project metadata must be a table"}
     declarations = []
-    # PEP 735 dependency-groups and Poetry's tool-specific dependency tables
-    # are valid dependency sources, but this bounded parser does not yet
-    # interpret their semantics. Never report a partial inventory as if these
-    # declarations had been checked.
+    # PEP 735 groups are inventoried conservatively. Plain, simple
+    # requirement strings are retained, while include-group references and
+    # unsupported requirement syntax keep the complete assessment unknown.
     dependency_groups = value.get("dependency-groups")
-    unknown_dependency_sources = (
-        dependency_groups is not None
-        or (
-            isinstance(value.get("tool"), dict)
-            and isinstance(value["tool"].get("poetry"), dict)
-            and any(
-                key in value["tool"]["poetry"]
-                for key in ("dependencies", "group", "dev-dependencies")
-            )
-        )
-    )
+    unknown_dependency_sources = False
+    if dependency_groups is not None:
+        if not isinstance(dependency_groups, dict) or len(dependency_groups) > 64:
+            unknown_dependency_sources = True
+        else:
+            for group_name, requirements in sorted(dependency_groups.items()):
+                if not isinstance(group_name, str) or not group_name or len(group_name) > 128:
+                    unknown_dependency_sources = True
+                    continue
+                if not isinstance(requirements, list) or len(requirements) > 256:
+                    unknown_dependency_sources = True
+                    continue
+                for requirement in requirements:
+                    if isinstance(requirement, dict):
+                        # PEP 735 include-group references require expansion
+                        # and cycle detection; record unresolved semantics.
+                        unknown_dependency_sources = True
+                        continue
+                    parsed = _simple_pep508_requirement(requirement)
+                    if parsed is None:
+                        unknown_dependency_sources = True
+                        continue
+                    package_name, specifier = parsed
+                    declarations.append({
+                        "ecosystem": "python-pep508",
+                        "name": package_name,
+                        "specifier": specifier,
+                        "group": "dependency-group:" + group_name,
+                    })
+    tool = value.get("tool", {})
+    if tool is not None and not isinstance(tool, dict):
+        unknown_dependency_sources = True
+    poetry = tool.get("poetry") if isinstance(tool, dict) else None
+    if poetry is not None and not isinstance(poetry, dict):
+        unknown_dependency_sources = True
+    if isinstance(poetry, dict) and any(
+        key in poetry for key in ("dependencies", "group", "dev-dependencies")
+    ):
+        # Poetry's caret/range/source semantics are not PEP 508 and are
+        # deliberately left unresolved by this parser.
+        unknown_dependency_sources = True
     # PEP 621 allows build backends to provide dependency metadata dynamically.
     # A static scan cannot safely infer those requirements, so retain any
     # discoverable declarations but never classify this manifest as complete.
