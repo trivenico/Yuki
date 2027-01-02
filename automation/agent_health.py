@@ -90,7 +90,11 @@ class AgentHealthStore:
         if type(stale_after_seconds) is not int or not 5 <= stale_after_seconds <= 3600:
             raise ValueError("stale_after_seconds_out_of_range")
         current_time = now or datetime.now(timezone.utc)
-        if not isinstance(current_time, datetime) or current_time.tzinfo is None:
+        if (
+            not isinstance(current_time, datetime)
+            or current_time.tzinfo is None
+            or current_time.utcoffset() is None
+        ):
             raise ValueError("snapshot_time_must_be_timezone_aware")
         current_time = current_time.astimezone(timezone.utc)
         with closing(self._connect()) as db:
