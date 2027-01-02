@@ -114,8 +114,8 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
                 # assessed downstream. npm/pnpm/yarn engines use npm semver
                 # semantics and therefore remain unresolved here.
                 if runtime != "node" or not re.fullmatch(
-                    r"\\s*(?:(?:>=|<=|==|!=|>|<)\\s*\\d+(?:\\.\\d+){0,5})"
-                    r"(?:\\s*,?\\s*(?:(?:>=|<=|==|!=|>|<)\\s*\\d+(?:\\.\\d+){0,5}))*\\s*",
+                    r"\s*(?:(?:>=|<=|==|!=|>|<)\s*\\d+(?:\\.\\d+){0,5})"
+                    r"(?:\s*,?\s*(?:(?:>=|<=|==|!=|>|<)\s*\\d+(?:\\.\\d+){0,5}))*\s*",
                     specifier,
                 ):
                     unknown = True
