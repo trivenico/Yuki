@@ -84,6 +84,7 @@ def build_skill_compatibility_report(
     metadata: Mapping[str, Any] | None,
     *,
     python_version: tuple[int, ...] | None = None,
+    node_version: tuple[int, ...] | None = None,
     system: str | None = None,
     package_version: Callable[[str], str] | None = None,
     command_exists: Callable[[str], bool] | None = None,
@@ -113,6 +114,15 @@ def build_skill_compatibility_report(
         environment_python_text = ".".join(str(part) for part in candidate_python)
     else:
         environment_python_text = "unknown"
+    candidate_node = node_version
+    if (
+        isinstance(candidate_node, tuple)
+        and 2 <= len(candidate_node) <= 3
+        and all(type(part) is int and 0 <= part <= 999 for part in candidate_node)
+    ):
+        environment_node_text = ".".join(str(part) for part in candidate_node)
+    else:
+        environment_node_text = "unknown"
     environment_platform = _current_platform(
         platform.system() if system is None else system
     )
@@ -126,6 +136,7 @@ def build_skill_compatibility_report(
         "dependency_installation_performed": False,
         "environment": {
             "python": environment_python_text,
+            "node": environment_node_text,
             "platform": environment_platform,
         },
         "checks": [],
@@ -189,7 +200,7 @@ def build_skill_compatibility_report(
         report["summary"] = "runtime_requirements must be a mapping."
         return report
 
-    allowed = {"python", "platforms", "packages", "commands"}
+    allowed = {"python", "node", "platforms", "packages", "commands"}
     # Requirement metadata is untrusted input. Inspect at most 33 keys and
     # never stringify arbitrary key objects or echo unbounded key names.
     requirement_keys = list(islice(requirements, 33))
@@ -220,6 +231,16 @@ def build_skill_compatibility_report(
             "declared": python_spec if isinstance(python_spec, str) and len(python_spec) <= 160 else None,
             "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
             "detail": detail,
+        })
+
+    if "node" in requirements:
+        node_spec = requirements.get("node")
+        matched, detail = _matches_spec(environment_node_text, node_spec)
+        report["checks"].append({
+            "kind": "node",
+            "declared": node_spec if isinstance(node_spec, str) and len(node_spec) <= 160 else None,
+            "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
+            "detail": "Node.js " + detail if detail != "installed_version_not_numeric" else "Node.js runtime version is unavailable or unsupported.",
         })
 
     if "platforms" in requirements:
@@ -396,8 +417,10 @@ def build_skill_compatibility_report(
                 ecosystem = declaration.get("ecosystem")
                 name = declaration.get("name")
                 specifier = declaration.get("specifier")
-                if ecosystem == "python-runtime":
-                    if name != "python" or not isinstance(specifier, str) or len(specifier) > 160:
+                if ecosystem in {"python-runtime", "node-runtime"}:
+                    expected_name = "python" if ecosystem == "python-runtime" else "node"
+                    runtime_version = environment_python_text if expected_name == "python" else environment_node_text
+                    if name != expected_name or not isinstance(specifier, str) or len(specifier) > 160:
                         report["checks"].append({
                             "kind": "manifest_runtime",
                             "name": _display_untrusted_name(name),
@@ -405,11 +428,11 @@ def build_skill_compatibility_report(
                             "detail": "Python runtime declaration is malformed or unsupported.",
                         })
                         continue
-                    matched, detail = _matches_spec(environment_python_text, specifier)
+                    matched, detail = _matches_spec(runtime_version, specifier)
                     report["checks"].append({
                         "kind": "manifest_runtime",
-                        "name": "python",
-                        "installed": environment_python_text,
+                        "name": expected_name,
+                        "installed": runtime_version,
                         "declared": specifier,
                         "status": "compatible" if matched is True else "incompatible" if matched is False else "unknown",
                         "detail": detail,
