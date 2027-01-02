@@ -1223,7 +1223,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "invalid_owner"):
             jobs.begin_reservation_operation(
-                "owner-\\ud800", self.job.job_id,
+                "owner-" + chr(0xD800), self.job.job_id,
                 device_id=self.device.device.device_id,
                 idempotency_key="valid-owner-key", operation_kind="complete",
             )
@@ -1232,7 +1232,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             jobs.begin_reservation_operation(
                 "owner", self.job.job_id,
                 device_id=self.device.device.device_id,
-                idempotency_key="invalid-\\ud800", operation_kind="complete",
+                idempotency_key="invalid-" + chr(0xD800), operation_kind="complete",
             )
 
     def test_provider_reservation_intents_require_a_live_job_claim(self):
