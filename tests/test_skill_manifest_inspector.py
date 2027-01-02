@@ -451,6 +451,52 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
 
 
 class DynamicProjectMetadataTests(unittest.TestCase):
+    def test_pyproject_pep735_dependency_groups_are_reported_unknown(self):
+        raw = b"""
+[project]
+name = "demo"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+test = ["coverage>=7"]
+"""
+        item, _sha = entry("skills/demo/pyproject.toml", raw)
+        result = inspect_dependency_manifests(
+            [item], skill_directory="skills/demo",
+            fetch_blob=lambda _sha, _size: raw,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["manifests"][0]["status"], "unknown")
+        self.assertIn(
+            {"path": "skills/demo/pyproject.toml", "blob_sha": item["sha"],
+             "reason": "unsupported_or_malformed_contents"},
+            result["unresolved"],
+        )
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+    def test_pyproject_poetry_dependency_tables_are_reported_unknown(self):
+        raw = b"""
+[tool.poetry]
+name = "demo"
+
+[tool.poetry.dependencies]
+python = "^3.11"
+requests = "^2.31"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8"
+"""
+        item, _sha = entry("skills/demo/pyproject.toml", raw)
+        result = inspect_dependency_manifests(
+            [item], skill_directory="skills/demo",
+            fetch_blob=lambda _sha, _size: raw,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["manifests"][0]["status"], "unknown")
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
     def test_pyproject_dynamic_dependency_metadata_is_reported_unknown(self):
         raw = (
             b'[build-system]\nrequires = ["setuptools>=69"]\n'
