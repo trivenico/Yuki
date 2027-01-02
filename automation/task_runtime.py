@@ -204,6 +204,14 @@ class TaskRuntime:
             return
 
     @staticmethod
+    def _scoped_idempotency_key(actor: str, key: str) -> str:
+        """Namespace caller retry keys by authenticated task owner."""
+        if (not isinstance(key, str) or not key.strip() or len(key) > 200
+                or "\\x00" in key):
+            raise ValueError("idempotency_key must be non-empty bounded text.")
+        return hashlib.sha256((actor + "\\x00" + key.strip()).encode("utf-8")).hexdigest()
+
+    @staticmethod
     def _actor(actor_id: str) -> str:
         if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 200 or "\x00" in actor_id:
             raise ValueError("actor_id must be non-empty bounded text.")
@@ -241,8 +249,9 @@ class TaskRuntime:
         actor = self._actor(actor_id)
         if not self._allowed(actor, "task:create", ""):
             raise PermissionError("task creation is not authorized.")
+        scoped_key = self._scoped_idempotency_key(actor, idempotency_key)
         run = self.store.create(
-            idempotency_key=idempotency_key, workflow_name=name,
+            idempotency_key=scoped_key, workflow_name=name,
             definition=steps, owner_id=actor,
             initial_event={
                 "kind": "task.created",
