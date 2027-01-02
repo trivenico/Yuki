@@ -708,8 +708,10 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             )
 
     def test_cancel_rejects_invalid_owner_and_job_identifiers(self):
-        with self.assertRaisesRegex(ValueError, "invalid_owner"):
-            self.jobs.cancel_job(" " * 3, self.job.job_id)
+        for invalid_owner in (" " * 3, "owner-" + chr(0xD800), "x" * 129):
+            with self.subTest(owner_length=len(invalid_owner)):
+                with self.assertRaisesRegex(ValueError, "invalid_owner"):
+                    self.jobs.cancel_job(invalid_owner, self.job.job_id)
         with self.assertRaisesRegex(ValueError, "invalid_job_id"):
             self.jobs.cancel_job("owner", "../not-a-job-id")
         self.assertEqual(
