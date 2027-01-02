@@ -139,6 +139,26 @@ class IntelligenceStatusTests(unittest.TestCase):
         self.assertEqual(result["resource_profile"]["detection"], "unavailable")
         self.assertNotIn("/srv/yuki/secrets", str(result))
 
+    def test_falsey_injected_resource_profile_builder_is_honored(self):
+        class FalseyBuilder:
+            def __bool__(self):
+                return False
+
+            def __call__(self):
+                return FakeProfile()
+
+        result = build_intelligence_status(
+            {"provider": "ollama"},
+            resource_profile_builder=FalseyBuilder(),
+            provider_catalog_builder=lambda **kwargs: [],
+        )
+
+        self.assertEqual(result["resource_profile"]["name"], "lite")
+        self.assertEqual(
+            result["resource_profile"]["total_memory_bytes"],
+            2 * 1024**3,
+        )
+
     def test_invalid_config_is_rejected(self):
         with self.assertRaisesRegex(TypeError, "config must be a dictionary"):
             build_intelligence_status(None)
