@@ -55,6 +55,20 @@ class RequestBodyReaderTests(unittest.TestCase):
             with self.subTest(maximum=maximum), self.assertRaises(ValueError):
                 asyncio.run(read_json_object(_reader_for([b"{}"]), maximum))
 
+    def test_rejects_unexpected_asgi_receive_event(self):
+        async def receive():
+            return {"type": "http.response.body", "body": b"{}"}
+
+        with self.assertRaisesRegex(ValueError, "invalid ASGI request event"):
+            asyncio.run(read_json_object(receive, 1024))
+
+    def test_rejects_non_boolean_more_body_flag(self):
+        async def receive():
+            return {"type": "http.request", "body": b"{}", "more_body": "false"}
+
+        with self.assertRaisesRegex(ValueError, "continuation flag"):
+            asyncio.run(read_json_object(receive, 1024))
+
 
 if __name__ == "__main__":
     unittest.main()
