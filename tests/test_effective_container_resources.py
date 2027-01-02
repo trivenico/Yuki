@@ -255,6 +255,22 @@ class EffectiveContainerResourceTests(unittest.TestCase):
                 0,
             )
 
+    def test_oversized_v2_cpu_quota_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cpu.max").write_text("1" * 129, encoding="ascii")
+            self.assertEqual(_effective_cpu_millicores(affinity=8, paths={"v2": root}), 0)
+
+    def test_oversized_v1_cpu_quota_and_period_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cpu.cfs_quota_us").write_text("1" * 129, encoding="ascii")
+            (root / "cpu.cfs_period_us").write_text("100000", encoding="ascii")
+            self.assertEqual(_effective_cpu_millicores(affinity=8, paths={"cpu": root}), 0)
+            (root / "cpu.cfs_quota_us").write_text("50000", encoding="ascii")
+            (root / "cpu.cfs_period_us").write_text("1" * 129, encoding="ascii")
+            self.assertEqual(_effective_cpu_millicores(affinity=8, paths={"cpu": root}), 0)
+
     def test_v1_unlimited_cpu_quota_preserves_affinity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
