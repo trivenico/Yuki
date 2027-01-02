@@ -129,34 +129,36 @@ class OwnerMemoryService:
         if type(enabled) is not bool:
             raise ValueError("memory_consent_must_be_boolean")
         user_id = self._user_id(user)
-        # Verify secure storage is available before enabling model-context consent.
-        if enabled:
-            self._store(user)
         lifecycle_path = self._lifecycle_lock_path(user_id)
         guard = "write" if enabled else "cleanup"
         with file_lock(lifecycle_path):
             with self._owner_guard(user_id, guard):
+                # Prepare encrypted storage while holding the same lifecycle
+                # lock used by erase(), so an enable cannot recreate a namespace
+                # after a concurrent cleanup has completed.
+                if enabled:
+                    self._store(user)
                 self.consent.set_enabled(user_id, enabled)
         return {"enabled": enabled}
 
     def remember(self, user: Any, text: str, *, category: str = "note") -> dict:
         user_id = self._user_id(user)
-        store = self._store(user)
         with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "write"):
                 if not self.consent.is_enabled(user_id):
                     raise PermissionError("memory_consent_required")
+                store = self._store(user)
                 return store.add(text, category=category)
 
     def list(self, user: Any, *, limit: int = 50) -> list[dict]:
         user_id = self._user_id(user)
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("memory_list_limit_invalid")
-        store = self._store(user)
         with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "read"):
                 if not self.consent.is_enabled(user_id):
                     return []
+                store = self._store(user)
                 return store.list(limit=limit)
 
     def insights(self, user: Any, *, limit: int = 50) -> list[dict]:
@@ -166,11 +168,11 @@ class OwnerMemoryService:
         from companion.memory_intelligence import analyze_memories
 
         user_id = self._user_id(user)
-        store = self._store(user)
         with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "read"):
                 if not self.consent.is_enabled(user_id):
                     return []
+                store = self._store(user)
                 entries = store.list(limit=50)
                 if not self.consent.is_enabled(user_id):
                     return []
@@ -179,9 +181,9 @@ class OwnerMemoryService:
     def forget(self, user: Any, memory_id: str) -> bool:
         # Explicit deletion remains available after consent is withdrawn.
         user_id = self._user_id(user)
-        store = self._store(user)
         with file_lock(self._lifecycle_lock_path(user_id)):
             with self._owner_guard(user_id, "cleanup"):
+                store = self._store(user)
                 return store.delete(memory_id)
 
     def erase(self, user: Any) -> dict[str, int]:
@@ -235,21 +237,19 @@ class OwnerMemoryService:
                         yield service.consent.is_enabled(owner_id)
 
             def context_entries(self, *, query: str = "", limit: int = 10) -> list[dict]:
-                if not service.consent.is_enabled(owner_id):
-                    return []
                 identity = type("VerifiedOwner", (), {"user_id": owner_id})()
-                store = service._store(identity)
                 from companion.memory import MemoryContextAdapter
-                adapter = MemoryContextAdapter(
-                    store,
-                    enabled=lambda: service.consent.is_enabled(owner_id),
-                    lifecycle_path=service._lifecycle_lock_path(owner_id),
-                    embed=service._embedding_provider,
-                )
                 with file_lock(service._lifecycle_lock_path(owner_id)):
                     with service._owner_guard(owner_id, "read"):
                         if not service.consent.is_enabled(owner_id):
                             return []
+                        store = service._store(identity)
+                        adapter = MemoryContextAdapter(
+                            store,
+                            enabled=lambda: service.consent.is_enabled(owner_id),
+                            lifecycle_path=service._lifecycle_lock_path(owner_id),
+                            embed=service._embedding_provider,
+                        )
                         return adapter.context_entries(query=query, limit=limit)
 
             def contradiction_candidates(
@@ -267,15 +267,13 @@ class OwnerMemoryService:
                     raise ValueError("memory_contradiction_overlap_invalid")
                 if type(limit) is not int or not 1 <= limit <= 100:
                     raise ValueError("memory_contradiction_limit_invalid")
-                if not service.consent.is_enabled(owner_id):
-                    return []
                 identity = type("VerifiedOwner", (), {"user_id": owner_id})()
-                store = service._store(identity)
                 from companion.memory_intelligence import analyze_memories
                 with file_lock(service._lifecycle_lock_path(owner_id)):
                     with service._owner_guard(owner_id, "read"):
                         if not service.consent.is_enabled(owner_id):
                             return []
+                        store = service._store(identity)
                         entries = store.list(limit=50)
                         if not service.consent.is_enabled(owner_id):
                             return []
