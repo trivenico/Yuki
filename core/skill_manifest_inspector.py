@@ -369,6 +369,17 @@ def _parse_pyproject_toml(raw: bytes) -> dict[str, Any]:
         "detail": "PEP 440 Python runtime constraints, PEP 508 markers, direct URLs, dynamic metadata, backend hooks and dependency resolution are not evaluated",
     }
 
+def _is_requirements_manifest(name: str) -> bool:
+    """Recognize common pip requirements and constraints input files."""
+    return (
+        name in {"requirements.txt", "requirements.in", "constraints.txt", "constraints.in"}
+        or (
+            (name.startswith("requirements-") or name.startswith("constraints-"))
+            and name.endswith((".txt", ".in"))
+        )
+    )
+
+
 def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directory: str, fetch_blob: Callable[[str, int], bytes]) -> dict[str, Any]:
     """Inspect regular manifest blobs under a pinned skill directory, without execution."""
     prefix = skill_directory + "/" if skill_directory else ""
@@ -380,7 +391,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
         if not _safe_path(path, prefix):
             continue
         name = path.rsplit("/", 1)[-1]
-        if name in _RECOGNIZED or name.startswith("Dockerfile.") or (name.startswith("requirements-") and name.endswith(".txt")):
+        if name in _RECOGNIZED or name.startswith("Dockerfile.") or _is_requirements_manifest(name):
             candidates.append(item)
     candidates.sort(key=lambda item: item["path"])
     unresolved, manifests, declarations = [], [], []
@@ -401,7 +412,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
             break
         total += size
         runtime_marker = name in {".nvmrc", ".node-version", ".python-version", ".ruby-version", ".java-version", ".go-version", ".tool-versions"}
-        if not runtime_marker and name not in {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg"} and not (name.startswith("requirements-") and name.endswith(".txt")):
+        if not runtime_marker and name not in {"package.json", "pyproject.toml", "setup.cfg"} and not _is_requirements_manifest(name):
             unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_manifest_format"})
             continue
         try:
@@ -413,7 +424,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
             continue
         parsed = (
             _parse_runtime_marker(name, raw) if runtime_marker
-            else _parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") and name.endswith(".txt")
+            else _parse_requirements(raw) if _is_requirements_manifest(name)
             else _parse_package_json(raw) if name == "package.json"
             else _parse_pyproject_toml(raw) if name == "pyproject.toml"
             else _parse_setup_cfg(raw)
