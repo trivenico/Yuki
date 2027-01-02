@@ -12,8 +12,8 @@ class FakeResponse:
     def read(self,n=-1): return self.body[:n]
 
 class FakeOpener:
-    def __init__(self,body): self.body=body; self.request=None
-    def open(self,request,timeout): self.request=request; return FakeResponse(self.body)
+    def __init__(self,body): self.body=body; self.request=None; self.timeout=None
+    def open(self,request,timeout): self.request=request; self.timeout=timeout; return FakeResponse(self.body)
 
 class RemoteClientTests(unittest.TestCase):
     def setUp(self): self.client=RemoteInferenceJobClient("https://yuki.example","x"*32)
@@ -38,13 +38,42 @@ class RemoteClientTests(unittest.TestCase):
             expiry=self.client.renew_job_lease(
                 "x"*32,job_id,lease_token="t"*43,
             )
-        self.assertEqual(expiry,"2030-01-01T00:02:00+00:00")
+        self.assertEqual(expiry.job_id,job_id)
+        self.assertEqual(expiry.lease_token,"t"*43)
+        self.assertEqual(expiry.lease_expires_at,"2030-01-01T00:02:00+00:00")
         self.assertEqual(
             json.loads(opener.request.data),{"lease_token":"t"*43}
         )
         self.assertTrue(opener.request.full_url.endswith(
             f"/v1/inference/worker/jobs/{job_id}/renew"
         ))
+
+    def test_renew_respects_worker_monotonic_deadline(self):
+        import time
+        job_id = "a" * 32
+        opener = FakeOpener(json.dumps({
+            "job_id": job_id,
+            "lease_expires_at": "2030-01-01T00:02:00+00:00",
+        }).encode())
+        with patch("urllib.request.build_opener", return_value=opener):
+            lease = self.client.renew_job_lease(
+                "x" * 32, job_id, lease_token="t" * 43,
+                deadline_monotonic=time.monotonic() + 2,
+            )
+        self.assertEqual(lease.job_id, job_id)
+        self.assertEqual(lease.lease_token, "t" * 43)
+        self.assertGreater(opener.timeout, 0)
+        self.assertLessEqual(opener.timeout, 2)
+
+    def test_renew_rejects_expired_worker_deadline_before_network(self):
+        import time
+        with patch("urllib.request.build_opener") as build_opener:
+            with self.assertRaisesRegex(TimeoutError, "request_deadline_exceeded"):
+                self.client.renew_job_lease(
+                    "x" * 32, "a" * 32, lease_token="t" * 43,
+                    deadline_monotonic=time.monotonic() - 1,
+                )
+        build_opener.assert_not_called()
 
     def test_renew_rejects_mismatched_device_credential(self):
         with self.assertRaisesRegex(PermissionError,"device_credential_mismatch"):
