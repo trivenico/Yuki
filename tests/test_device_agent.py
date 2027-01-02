@@ -391,6 +391,20 @@ class DeviceAgentServiceTests(unittest.TestCase):
         self.assertEqual(jobs.get_job("owner-a", job.job_id).error_code,
                          "device_revoked")
 
+    def test_pending_revocation_history_is_explicit_and_offline(self):
+        self.heartbeat(sequence=1)
+        device_id = self.credential.device.device_id
+        self.pairing.begin_device_revocation("owner-a", device_id)
+
+        self.assertEqual(self.agent.list_devices("owner-a"), [])
+        history = self.agent.list_device_history("owner-a")
+        self.assertEqual(len(history), 1)
+        self.assertFalse(history[0]["revoked"])
+        self.assertTrue(history[0]["revocation_pending"])
+        self.assertFalse(history[0]["online"])
+        self.assertNotIn("token", history[0])
+        self.assertNotIn("token_hash", history[0])
+
     def test_pending_revocation_blocks_device_heartbeat_until_reconciled(self):
         owner_id = "owner-a"
         device_id = self.credential.device.device_id
