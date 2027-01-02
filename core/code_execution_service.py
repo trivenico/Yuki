@@ -52,7 +52,9 @@ class CodeExecutionService:
     @staticmethod
     def _cancelled(check: Callable[[], bool]) -> bool:
         try:
-            return check() is True
+            # Only the exact boolean False means "not cancelled". Truthy or
+            # missing/non-boolean signal values are malformed and fail closed.
+            return check() is not False
         except Exception:
             # A broken cancellation/revocation signal must never authorize work.
             return True
