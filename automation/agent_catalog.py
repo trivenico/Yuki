@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -25,6 +26,10 @@ _MAX_MANIFEST_BYTES = 8_000
 
 class AgentManifestConflict(ValueError):
     """A version already exists or its review state changed."""
+
+
+class AgentManifestIntegrityError(RuntimeError):
+    """Persisted manifest bytes no longer match their immutable digest."""
 
 
 class AgentManifestStore:
@@ -180,6 +185,7 @@ class AgentManifestStore:
             """, (agent_id, version)).fetchone()
             if row is None:
                 raise KeyError("manifest_not_found")
+            self._verified_manifest(row)
             if row["state"] != "pending" or row["digest"] != expected_digest:
                 raise AgentManifestConflict("manifest_review_conflict")
             state = "approved" if approve else "revoked"
@@ -220,6 +226,7 @@ class AgentManifestStore:
             ).fetchone()
             if row is None:
                 raise KeyError("manifest_not_found")
+            self._verified_manifest(row)
             if row["state"] != "approved" or row["digest"] != expected_digest:
                 raise AgentManifestConflict("manifest_revoke_conflict")
             cursor = db.execute("""
@@ -299,8 +306,31 @@ class AgentManifestStore:
         }
 
     @classmethod
+    def _verified_manifest(cls, row) -> dict:
+        """Revalidate persisted canonical bytes before trusting a catalog row."""
+        try:
+            stored = json.loads(row["manifest_json"])
+            normalized = cls._validate_manifest(stored)
+            encoded = json.dumps(
+                normalized, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            )
+            actual_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            if (
+                normalized["agent_id"] != row["agent_id"]
+                or normalized["version"] != row["version"]
+                or not isinstance(row["digest"], str)
+                or not hmac.compare_digest(actual_digest, row["digest"])
+            ):
+                raise AgentManifestIntegrityError("manifest_digest_mismatch")
+            return normalized
+        except AgentManifestIntegrityError:
+            raise
+        except (KeyError, TypeError, ValueError, UnicodeError, json.JSONDecodeError) as exc:
+            raise AgentManifestIntegrityError("manifest_record_invalid") from exc
+
+    @classmethod
     def _row_public(cls, row):
         return cls._public(
-            json.loads(row["manifest_json"]), row["owner_id"], row["digest"],
+            cls._verified_manifest(row), row["owner_id"], row["digest"],
             row["state"], row["submitted_at"], row["reviewed_at"], row["reviewed_by"],
         )
