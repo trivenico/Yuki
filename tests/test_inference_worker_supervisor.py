@@ -222,6 +222,39 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
                 self.assertEqual(stats.failed, 1)
                 self.assertEqual(stats.transient_errors, 0)
 
+    def test_worker_is_closed_after_supervisor_stops(self):
+        class CloseableWorker(FakeWorker):
+            def __init__(self, results):
+                super().__init__(results)
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        stop = threading.Event()
+        worker = CloseableWorker([])
+        stats = InferenceWorkerSupervisor(
+            worker, stop_event=stop, wait=lambda _: stop.set()
+        ).run_forever()
+        self.assertEqual(stats.stopped_reason, "stop_requested")
+        self.assertEqual(worker.close_calls, 1)
+
+    def test_worker_is_closed_after_authentication_failure(self):
+        class CloseableWorker(FakeWorker):
+            def __init__(self):
+                super().__init__([PermissionError("sensitive")])
+                self.close_calls = 0
+
+            def close(self):
+                self.close_calls += 1
+
+        worker = CloseableWorker()
+        stats = InferenceWorkerSupervisor(
+            worker, wait=lambda _: None
+        ).run_forever()
+        self.assertEqual(stats.stopped_reason, "device_authentication_failed")
+        self.assertEqual(worker.close_calls, 1)
+
     def test_rejects_non_finite_or_unbounded_configuration(self):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
             with self.subTest(value=value), self.assertRaises(ValueError):
