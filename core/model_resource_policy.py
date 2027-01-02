@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import re
+from types import MappingProxyType
 from typing import Any, Mapping
 
 from core.distributed_model_scheduler import ModelRequirements
@@ -83,7 +84,12 @@ class ModelResourcePolicyRegistry:
             }
 
         self._version = version
-        self._policies = canonical
+        # Freeze both mapping levels so the policy used by resolve() cannot
+        # drift away from the digest recorded for admission/audit evidence.
+        self._policies = MappingProxyType({
+            model_id: MappingProxyType(dict(entry))
+            for model_id, entry in canonical.items()
+        })
         payload = json.dumps(
             {"version": version, "policies": canonical},
             sort_keys=True,
