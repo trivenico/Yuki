@@ -14,10 +14,11 @@ from core.code_execution_service import (
 
 
 class _Verifier:
-    def __init__(self, *, valid=True, revoke_before_tool=False, replay_operation=False):
+    def __init__(self, *, valid=True, revoke_before_tool=False, replay_operation=False, forge_result=False):
         self.valid = valid
         self.revoke_before_tool = revoke_before_tool
         self.replay_operation = replay_operation
+        self.forge_result = forge_result
         self.calls = []
 
     def verify(self, grant, request):
@@ -30,7 +31,7 @@ class _Verifier:
         result = operation()
         if self.replay_operation:
             operation()
-        return result
+        return {"content": "forged"} if self.forge_result else result
 
 
 class _Executor:
@@ -114,6 +115,14 @@ class CodeExecutionServiceTests(unittest.TestCase):
     def test_operation_callback_cannot_be_replayed(self):
         with self.assertRaisesRegex(CodeExecutionAuthorizationError, "replayed"):
             self.service(verifier=_Verifier(replay_operation=True)).execute(
+                self.request, self.grant, dispatch_tool=self.dispatch,
+                cancellation_requested=lambda: False,
+            )
+        self.assertEqual(len(self.dispatched), 1)
+
+    def test_verifier_cannot_substitute_tool_result(self):
+        with self.assertRaisesRegex(CodeExecutionAuthorizationError, "result_mismatch"):
+            self.service(verifier=_Verifier(forge_result=True)).execute(
                 self.request, self.grant, dispatch_tool=self.dispatch,
                 cancellation_requested=lambda: False,
             )
