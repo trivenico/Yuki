@@ -451,6 +451,53 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
 
 
 class DynamicProjectMetadataTests(unittest.TestCase):
+    def test_pyproject_pep735_simple_requirements_are_preserved_as_metadata(self):
+        raw = b"""
+[project]
+name = "demo"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff==0.9.0"]
+test = ["coverage>=7"]
+"""
+        item, sha = entry("skills/demo/pyproject.toml", raw)
+        result = inspect_dependency_manifests(
+            [item], skill_directory="skills/demo",
+            fetch_blob=lambda _sha, _size: raw,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(
+            {(d["name"], d["specifier"], d["group"]) for d in result["declarations"]},
+            {
+                ("pytest", ">=8", "dependency-group:dev"),
+                ("ruff", "==0.9.0", "dependency-group:dev"),
+                ("coverage", ">=7", "dependency-group:test"),
+            },
+        )
+        self.assertEqual(result["declarations"][0]["blob_sha"], sha)
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+    def test_pyproject_pep735_include_group_reference_remains_unresolved(self):
+        raw = b"""
+[project]
+name = "demo"
+
+[dependency-groups]
+dev = ["pytest>=8", {include-group = "test"}]
+test = ["coverage>=7"]
+"""
+        item, _sha = entry("skills/demo/pyproject.toml", raw)
+        result = inspect_dependency_manifests(
+            [item], skill_directory="skills/demo",
+            fetch_blob=lambda _sha, _size: raw,
+        )
+        self.assertEqual(result["status"], "unknown")
+        self.assertIn("pytest", {d["name"] for d in result["declarations"]})
+        self.assertIn("coverage", {d["name"] for d in result["declarations"]})
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
     def test_pyproject_pep735_dependency_groups_are_reported_unknown(self):
         raw = b"""
 [project]
