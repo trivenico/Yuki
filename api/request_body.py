@@ -8,6 +8,21 @@ class RequestBodyTooLarge(ValueError):
     """Raised when an ASGI request body exceeds its endpoint budget."""
 
 
+def _unique_object(pairs):
+    """Build a JSON object while rejecting ambiguous duplicate member names."""
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate_json_key")
+        value[key] = item
+    return value
+
+
+def _reject_non_finite_constant(value: str):
+    """Reject Python's non-standard NaN/Infinity JSON extensions."""
+    raise ValueError("invalid_json_constant")
+
+
 async def read_json_object(receive, max_bytes: int) -> dict:
     if type(max_bytes) is not int or max_bytes < 0:
         raise ValueError("max_bytes must be a non-negative integer")
@@ -29,8 +44,12 @@ async def read_json_object(receive, max_bytes: int) -> dict:
         if not event.get("more_body", False):
             break
     try:
-        value = json.loads(chunks.decode("utf-8") or "{}")
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        value = json.loads(
+            chunks.decode("utf-8") or "{}",
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_non_finite_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
         raise ValueError("invalid JSON") from None
     if not isinstance(value, dict):
         raise ValueError("JSON body must be an object")
