@@ -43,7 +43,7 @@ class ProactiveNotificationDispatcherTests(unittest.TestCase):
             notifications_enabled_for=lambda owner: preference_calls.append(owner) or True,
         )
         with self.assertRaises(ValueError):
-            dispatcher.dispatch_one(owner_id="\\x00invalid")
+            dispatcher.dispatch_one(owner_id="\x00invalid")
         self.assertEqual(preference_calls, [])
 
     def test_owner_is_normalized_before_preference_callback(self):
