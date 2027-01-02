@@ -992,3 +992,13 @@ These are dependency constraint updates, not evidence that every optional voice 
 - Required repository configuration before production release: protect `main`; require the supported quality-gate and security workflows to pass; require review for changes to security-sensitive paths; dismiss stale approvals after new commits; restrict force-push and branch deletion; and require administrators to follow the same policy where supported.
 - The available repository connector can inspect this setting but does not expose the repository-administration operation needed to enable branch protection. No claim is made that protection was enabled. A repository administrator must apply and verify the rules in GitHub settings.
 - At this checkpoint, 17 push workflows for the exact main head were queued and the combined commit status contained no status entries. Treat CI as pending, not passing.
+
+
+
+## Engineering checkpoint — 2 January 2027 (sandbox execution result validation)
+
+- Hardened `SandboxExecutionResult` so `duration_seconds` must be a finite, non-negative numeric value; booleans, NaN and positive/negative infinity are rejected.
+- Added `tests/test_sandbox_execution_result.py` covering non-finite values, valid finite durations and boolean rejection.
+- This is input-contract hardening only. It does not establish that the Docker sandbox host probe, namespace enforcement, mandatory access controls, resource limits, network isolation, or cleanup are production-attested.
+- The Cloudflare Code Mode adapter remains a separate optional execution-backend feature; native Yuki authorization and approval remain authoritative.
+- Exact-head CI and supported-platform tests are pending. No local test execution or production-readiness claim is made.
