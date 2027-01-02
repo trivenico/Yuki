@@ -107,11 +107,14 @@ class StageEvidenceReceiptStore:
             raise ReceiptConfigurationError("receipt_claims_invalid")
         try:
             encoded = StageEvidenceReceiptStore._canonical(claims)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RecursionError) as exc:
             raise ReceiptConfigurationError("receipt_claims_invalid") from exc
         if len(encoded.encode("utf-8")) > 8192:
             raise ReceiptConfigurationError("receipt_claims_too_large")
-        return json.loads(encoded)
+        try:
+            return json.loads(encoded)
+        except (ValueError, RecursionError) as exc:
+            raise ReceiptConfigurationError("receipt_claims_invalid") from exc
 
     def _signature(self, key: bytes, payload_json: str) -> str:
         return hmac.new(key, payload_json.encode("utf-8"), hashlib.sha256).hexdigest()
