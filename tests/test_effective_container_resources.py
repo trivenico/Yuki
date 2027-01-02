@@ -36,6 +36,39 @@ class EffectiveContainerResourceTests(unittest.TestCase):
                 {},
             )
 
+    def test_proc_metadata_reader_rejects_line_count_overflow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc_cgroup = root / "cgroup"
+            proc_cgroup.write_text("0::/tenant\\n" * 33)
+            self.assertEqual(
+                _linux_cgroup_paths(
+                    proc_cgroup=proc_cgroup,
+                    cgroup_root=root / "unified",
+                    mountinfo=root / "missing-mountinfo",
+                ),
+                {},
+            )
+
+    def test_mountinfo_line_count_overflow_does_not_guess_cgroup_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unified = root / "unified"
+            unified.mkdir()
+            (unified / "memory.max").write_text("1024")
+            proc_cgroup = root / "cgroup"
+            proc_cgroup.write_text("0::/tenant\\n")
+            mountinfo = root / "mountinfo"
+            mountinfo.write_text("irrelevant mount entry\\n" * 257)
+            self.assertEqual(
+                _linux_cgroup_paths(
+                    proc_cgroup=proc_cgroup,
+                    cgroup_root=unified,
+                    mountinfo=mountinfo,
+                ),
+                {},
+            )
+
     def test_cgroup_v2_memory_clamps_host_total_and_available(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
