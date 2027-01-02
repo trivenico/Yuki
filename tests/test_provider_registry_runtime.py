@@ -15,6 +15,13 @@ class ProviderRegistryRuntimeTests(unittest.TestCase):
         self.assertFalse(entries["anthropic"]["implemented"])
         self.assertTrue(entries["gemini"]["implemented"])
 
+    def test_missing_provider_configuration_defaults_to_native_only(self):
+        manager = ProviderManager(environ={})
+        self.assertIsNone(manager.current())
+        self.assertIsNone(manager.create_selected_adapter())
+        with self.assertRaisesRegex(RuntimeError, "No provider is selected"):
+            manager.create_selected_agent_model()
+
     def test_explicit_openai_adapter_is_constructible_without_credentials(self):
         from providers.openai_compatible import OpenAICompatibleProvider
 
