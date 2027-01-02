@@ -705,3 +705,37 @@ The current `docs/CONTINUOUS_LEARNING.md` explicitly describes owner-scoped opt-
 ### Actions
 
 Comments were added to existing PRs #459 and #1545 and issues #368, #345, and #1364. No new PRs were created, no PRs were merged/closed, and no runtime code/dependencies were changed. No local tests were run. Production readiness remains unverified.
+
+
+## Engineering checkpoint — learning ledger, worker host and reservation branch re-audit (2 January 2027)
+
+### Canonical entry point
+
+Re-read `main.py` on current main (blob `c14e40fee218d609e28677c196c79c59953f0089`). It remains a lightweight lazy dispatcher for chat, terminal, desktop, web/API, database migration and CLI surfaces. Keep application composition in runtime modules; do not turn the entry point into a monolith.
+
+### Branch inventory and targeted comparisons
+
+The all-branch listing advanced through page 6 (600 returned entries; continuation cursor `NjAw`). This remains a partial inventory, not an exhaustive review.
+
+- `learning/opt-in-experience-ledger-v1`: 6 ahead / 2,818 behind, 4 files. Its bounded JSON ledger and tests are useful reference material, but it is not safe as a canonical store: it is not owner-scoped or independently encrypted, duplicates current owner-bound learning/preference paths, and does not integrate with task lifecycle or actually train models. Comment added to issue #339.
+- `learning/experience-insight-engine-v1`: 15 ahead / 2,818 behind, 8 files. Its experience/insight modules and tests are a small, inspectable slice, but still need owner-scope, consent, erasure and durable-store reconciliation before any port.
+- `learning/adaptive-specialist-recommendations-v1`: 306 ahead / 2,818 behind, 47 files. Broad changes to conversation API, coordinator, worker, task runtime and delegation; not a safe merge.
+- `learning/improvement-proposal-store-v1`: 179 ahead / 2,818 behind, 41 files. Broad overlapping integration; not a safe merge.
+- `learning/specialist-performance-signals-v1`: 298 ahead / 2,818 behind, 47 files. Broad overlapping integration; not a safe merge.
+- `learning/preference-feedback-clean`: 1,554 ahead / 2,749 behind; compare output capped at 300 files. Not a safe merge.
+- `feat/posix-multiprocessing-worker-adapter`: 385 ahead / 2,815 behind, 102 files. Not a safe wholesale merge.
+- `feat/host-worker-process-manager`: 356 ahead / 2,815 behind, 97 files. Not a safe wholesale merge.
+- `feat/inference-job-reservation-binding-20261121`: 60 ahead / 2,856 behind, 12 files. Historical API/pairing/reservation contracts.
+- `feat/atomic-device-resource-reservations-v2`: 20 ahead / 3,569 behind, 33 files. Historical scheduler/provider integration.
+
+### Remaining issue-level findings
+
+- **#339 persistence:** current shared JSON locking and SQLite transaction work do not close multi-process contention, crash/disk-full/permission fault injection, backup, migration, retention and rollback acceptance. Comment added with the experience-ledger branch review.
+- **#559 worker lifecycle:** current main has no inference-worker CLI entry point. The supervisor accepts a preconstructed worker; trusted OS-keyring/device-enrollment credential retrieval and host lifecycle composition are still missing. Do not add a command that accepts browser/session tokens or arbitrary credential strings. Comment added.
+- **#576 reservation admission:** the production route remains fail-closed until encrypted pre-claim intent/outcome, stable idempotency, exact generation binding and cross-store crash/revocation recovery are implemented. Comment added with two additional branch comparisons.
+
+### CI and change scope
+
+The exact-head push snapshot for `fe11ff5fec9dedc011bd464d4eae00aaa358807b` returned 17 workflow runs, all queued at inspection. No pass/fail conclusion is available. No local tests were run in this connector-only review.
+
+Three comments were added to existing issues #339, #559 and #576. No PRs were created, merged or closed. No runtime code, dependencies, branch refs or admission/worker security gates were changed. Production readiness remains unverified.
