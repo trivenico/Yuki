@@ -53,11 +53,16 @@ class TaskRuntimeTests(unittest.TestCase):
             self.runtime.get(actor_id="alice", task_id=bob_task.task_id)
         with self.assertRaises(KeyError):
             self.runtime.events(actor_id="alice", task_id=bob_task.task_id)
-        with self.assertRaises(WorkflowConflict):
-            self.runtime.enqueue(
-                actor_id="bob", idempotency_key="owner-shared-key",
-                name="same-task", steps=self.steps,
-            )
+        bob_same_key = self.runtime.enqueue(
+            actor_id="bob", idempotency_key="owner-shared-key",
+            name="same-task", steps=self.steps,
+        )
+        self.assertNotEqual(alice_task.task_id, bob_same_key.task_id)
+        self.assertEqual(self.store.get(bob_same_key.task_id).owner_id, "bob")
+        self.assertEqual(
+            [task.task_id for task in self.runtime.list_tasks(actor_id="bob")],
+            [bob_task.task_id, bob_same_key.task_id],
+        )
 
     def test_approval_is_rejected_for_task_without_approval_requirement(self):
         task = self.runtime.enqueue(
