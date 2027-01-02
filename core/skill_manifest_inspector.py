@@ -110,8 +110,15 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
                     "specifier": specifier,
                     "group": "engines",
                 })
-            # npm's semver grammar is deliberately not evaluated by this inspector.
-            unknown = True
+                # Only the Node.js runtime's numeric comparison subset is
+                # assessed downstream. npm/pnpm/yarn engines use npm semver
+                # semantics and therefore remain unresolved here.
+                if runtime != "node" or not re.fullmatch(
+                    r"\\s*(?:(?:>=|<=|==|!=|>|<)\\s*\\d+(?:\\.\\d+){0,5})"
+                    r"(?:\\s*,?\\s*(?:(?:>=|<=|==|!=|>|<)\\s*\\d+(?:\\.\\d+){0,5}))*\\s*",
+                    specifier,
+                ):
+                    unknown = True
     package_manager = value.get("packageManager")
     if package_manager is not None:
         if not isinstance(package_manager, str) or not package_manager or len(package_manager) > 160:
