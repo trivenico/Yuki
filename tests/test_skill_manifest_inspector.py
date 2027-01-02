@@ -395,7 +395,7 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
         self.assertFalse(result["dependency_installation_performed"])
 
     def test_tool_versions_conflicting_runtime_pins_remain_unknown(self):
-        raw = b"ruby 3.3.1\\nruby 3.2.0\\njava 21.0.2\\n"
+        raw = b"ruby 3.3.1\nruby 3.2.0\njava 21.0.2\n"
         item, sha = entry("skills/demo/.tool-versions", raw)
         result, calls = SkillManifestInspectorTests().inspect([item], {sha: raw})
         self.assertEqual(calls, [sha])
@@ -403,6 +403,30 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
         self.assertEqual(
             [item["specifier"] for item in result["declarations"] if item["ecosystem"] == "ruby-runtime"],
             ["==3.3.1", "==3.2.0"],
+        )
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+    def test_conflicting_pins_across_runtime_marker_files_remain_unknown(self):
+        markers = {
+            "skills/demo/.nvmrc": b"20.10.0\n",
+            "skills/demo/.node-version": b"20.11.0\n",
+        }
+        entries, blobs = [], {}
+        for path, raw in markers.items():
+            item, sha = entry(path, raw)
+            entries.append(item)
+            blobs[sha] = raw
+        result, calls = SkillManifestInspectorTests().inspect(entries, blobs)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["status"], "unknown")
+        self.assertTrue(any(
+            item["reason"] == "conflicting_runtime_pins" and item["runtime"] == "node"
+            for item in result["unresolved"]
+        ))
+        self.assertEqual(
+            {item["specifier"] for item in result["declarations"]},
+            {"==20.10.0", "==20.11.0"},
         )
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
