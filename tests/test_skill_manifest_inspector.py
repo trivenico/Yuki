@@ -326,43 +326,60 @@ if __name__ == "__main__":
 
 
 class RuntimeMarkerInspectionTests(unittest.TestCase):
-    def test_runtime_marker_and_container_files_make_compatibility_unknown(self):
+    def test_runtime_markers_inventory_exact_pins_and_leave_container_files_unknown(self):
         markers = {
             "skills/demo/.python-version": b"3.12.1\n",
-            "skills/demo/.nvmrc": b"20\n",
-            "skills/demo/.tool-versions": b"python 3.12.1\nnodejs 20.0.0\n",
+            "skills/demo/.nvmrc": b"v20.10.0\n",
+            "skills/demo/.tool-versions": b"python 3.12.1\nnodejs 20.11.0\n",
             "skills/demo/Dockerfile.production": b"FROM python:3.12-slim\n",
             "skills/demo/compose.yaml": b"services: {}\n",
             "skills/demo/runtime.txt": b"python-3.12.1\n",
         }
-        entries = []
-        blobs = {}
+        entries, blobs = [], {}
         for path, raw in markers.items():
             item, sha = entry(path, raw)
             entries.append(item)
             blobs[sha] = raw
-
         calls = []
-
         def fetch(sha, size):
             calls.append(sha)
             return blobs[sha]
-
         result = inspect_dependency_manifests(
-            entries,
-            skill_directory="skills/demo",
-            fetch_blob=fetch,
+            entries, skill_directory="skills/demo", fetch_blob=fetch,
         )
-
         self.assertEqual(result["status"], "unknown")
-        self.assertEqual(calls, [])
+        self.assertEqual(len(calls), 3)
         self.assertEqual(
             {item["path"] for item in result["unresolved"]},
-            set(markers),
+            {"skills/demo/Dockerfile.production", "skills/demo/compose.yaml", "skills/demo/runtime.txt"},
         )
-        self.assertTrue(
-            all(item["reason"] == "unsupported_manifest_format" for item in result["unresolved"])
+        self.assertEqual(
+            {(item["ecosystem"], item["specifier"]) for item in result["declarations"]},
+            {
+                ("python-runtime", "==3.12.1"),
+                ("node-runtime", "==20.10.0"),
+                ("node-runtime", "==20.11.0"),
+                ("python-runtime", "==3.12.1"),
+            },
         )
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
+    def test_runtime_marker_aliases_and_ranges_remain_unknown(self):
+        markers = {
+            "skills/demo/.nvmrc": b"lts/*\n",
+            "skills/demo/.python-version": b"3.12\n3.11\n",
+        }
+        entries, blobs = [], {}
+        for path, raw in markers.items():
+            item, sha = entry(path, raw)
+            entries.append(item)
+            blobs[sha] = raw
+        result, calls = SkillManifestInspectorTests().inspect(entries, blobs)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["declarations"], [])
+        self.assertTrue(all(item["status"] == "unknown" for item in result["manifests"]))
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
 
