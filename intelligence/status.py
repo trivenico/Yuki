@@ -11,6 +11,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, Callable
 
+from core.resource_profile import build_resource_profile
 from providers.catalog import build_provider_catalog
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -98,16 +99,11 @@ def build_intelligence_status(
         raise TypeError("provider_catalog_builder must be callable")
 
     environment = os.environ if environ is None else environ
-    # The current mainline has no portable resource-profile service. Report
-    # unknown rather than importing a missing module or inventing hardware data.
-    raw_profile = (
-        resource_profile_builder()
-        if resource_profile_builder is not None
-        else {
-            "name": "unknown",
-            "detection": "resource profiling is not configured",
-        }
-    )
+    # Use the same host-side resource profile as provider admission and doctor.
+    # The profile is read-only hardware metadata, not a guarantee that a model
+    # fits; an explicit builder remains injectable for deterministic tests.
+    profile_builder = resource_profile_builder or build_resource_profile
+    raw_profile = profile_builder()
     profile_dict = _safe_profile(raw_profile)
 
     catalog = provider_catalog_builder(config=config, environ=environment)
