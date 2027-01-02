@@ -367,10 +367,10 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
 
     def test_ruby_java_and_go_runtime_markers_are_preserved_but_not_claimed_compatible(self):
         markers = {
-            "skills/demo/.ruby-version": b"3.3.1\\n",
-            "skills/demo/.java-version": b"21.0.2\\n",
-            "skills/demo/.go-version": b"v1.23.4\\n",
-            "skills/demo/.tool-versions": b"ruby 3.3.1\\njava 21.0.2\\ngolang 1.23.4\\n",
+            "skills/demo/.ruby-version": b"3.3.1\n",
+            "skills/demo/.java-version": b"21.0.2\n",
+            "skills/demo/.go-version": b"v1.23.4\n",
+            "skills/demo/.tool-versions": b"ruby 3.3.1\njava 21.0.2\ngolang 1.23.4\n",
         }
         entries, blobs = [], {}
         for path, raw in markers.items():
