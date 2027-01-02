@@ -12,6 +12,14 @@ import math
 import threading
 from typing import Callable
 
+def _is_finite_number(value) -> bool:
+    """Check numeric finiteness without leaking int-to-float overflow."""
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 
 @dataclass(frozen=True)
 class InferenceSupervisorStats:
@@ -48,7 +56,7 @@ class InferenceWorkerSupervisor:
             if (
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
-                or not math.isfinite(value)
+                or not _is_finite_number(value)
                 or not low <= value <= high
             ):
                 raise ValueError("invalid_" + name)
