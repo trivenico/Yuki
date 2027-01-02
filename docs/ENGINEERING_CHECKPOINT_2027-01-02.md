@@ -96,3 +96,14 @@ Python remains the orchestration and policy control plane. TypeScript serves UI 
 ---
 
 **Checkpoint rule:** record code changes by commit SHA, CI results by exact commit and completed run, and capability status by acceptance evidence. Never equate a roadmap, catalog, merged PR, or model persona with a shipped capability.
+
+
+## Follow-up branch inspection — 2 January 2027
+
+A subsequent open-PR page inspection found 100 open PR records on the first GitHub API page; this is not a complete all-pages PR inventory. Representative stacks were inspected further:
+
+- PR #1308 proposes a Linux worker service entrypoint. Its branch imports `automation.production_worker_runtime` and `core.production_security_runtime`, and packages a `yuki-worker` command. Those runtime modules and service files are absent from current main. This is therefore not a portable CLI-only change; it depends on an entire production PostgreSQL/security runtime composition and host bootstrap. Do not copy the entrypoint or add its script target without reconciling and validating those dependencies.
+- PR #1602 proposes quality-gate and skill metadata changes. Current main already has the bounded recursive upstream metadata validator. The PR head's `core/skill_packs.py` does not include current main's `runtime_requirements` support, so merging that file would regress Agent Skills compatibility. Its test changes also alter specialist authorization-denial semantics and provider-selection contracts; inspect each against current main rather than transplanting the PR patch as a unit.
+- PR #1604 is stacked on PR #1602's integration branch and is not an independent current-main fix.
+
+These examples reinforce that historical PR changes must be reconciled by semantic slice, not merged by the GitHub mergeable flag. No code from these branches was copied or merged in this inspection.
