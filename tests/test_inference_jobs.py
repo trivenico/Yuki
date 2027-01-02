@@ -540,8 +540,12 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
 
     def test_renewal_rejects_invalid_monotonic_deadlines(self):
         claimed = self.jobs.claim_next(self.device.token)
-        for deadline in (True, float("nan"), float("inf"), float("-inf"), 0, -1, "later"):
-            with self.subTest(deadline=deadline):
+        invalid_deadlines = (
+            True, float("nan"), float("inf"), float("-inf"),
+            0, -1, "later", 1 << 10000,
+        )
+        for index, deadline in enumerate(invalid_deadlines):
+            with self.subTest(case=index):
                 with self.assertRaisesRegex(ValueError, "invalid_lease_renewal_deadline"):
                     self.jobs.renew_job_lease(
                         self.device.token,
