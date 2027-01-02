@@ -44,12 +44,25 @@ def _unescape_mountinfo_path(value: str) -> str:
     )
 
 
+def _read_bounded_lines(path: Path, *, max_bytes: int, max_lines: int, encoding: str) -> list[str] | None:
+    """Read bounded proc metadata; return None for unreadable or oversized input."""
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            return None
+        return raw.decode(encoding).splitlines()[:max_lines]
+    except (OSError, UnicodeError):
+        return None
+
+
 def _mountinfo_cgroup_mounts(mountinfo: Path) -> list[tuple[str, str, Path, Path]]:
     """Return cgroup mounts as (filesystem, controllers, hierarchy_root, mountpoint)."""
     mounts: list[tuple[str, str, Path, Path]] = []
-    try:
-        lines = mountinfo.read_text(encoding="utf-8").splitlines()[:256]
-    except OSError:
+    lines = _read_bounded_lines(
+        mountinfo, max_bytes=1_048_576, max_lines=256, encoding="utf-8"
+    )
+    if lines is None:
         return mounts
     for line in lines:
         fields = line.split()
@@ -93,9 +106,10 @@ def _linux_cgroup_paths(
 ) -> dict[str, Path]:
     """Resolve process cgroup directories from membership and actual mount metadata."""
     paths: dict[str, Path] = {}
-    try:
-        lines = proc_cgroup.read_text(encoding="ascii").splitlines()[:32]
-    except OSError:
+    lines = _read_bounded_lines(
+        proc_cgroup, max_bytes=32_768, max_lines=32, encoding="ascii"
+    )
+    if lines is None:
         return paths
     memberships: dict[str, str] = {}
     for line in lines:
