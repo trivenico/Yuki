@@ -73,9 +73,15 @@ class InferenceWorkerSupervisor:
         self.stop_event = stop_event if stop_event is not None else threading.Event()
         if not callable(getattr(self.stop_event, "is_set", None)):
             raise TypeError("stop_event_must_provide_is_set")
-        self._wait = wait if wait is not None else self.stop_event.wait
-        if not callable(self._wait):
-            raise TypeError("wait_must_be_callable")
+        if wait is None:
+            default_wait = getattr(self.stop_event, "wait", None)
+            if not callable(default_wait):
+                raise TypeError("stop_event_must_provide_wait")
+            self._wait = default_wait
+        else:
+            if not callable(wait):
+                raise TypeError("wait_must_be_callable")
+            self._wait = wait
         self.logger = logger if logger is not None else logging.getLogger(__name__)
 
     @staticmethod
