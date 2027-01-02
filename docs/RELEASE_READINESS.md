@@ -911,3 +911,13 @@ Two narrowly scoped dependency PRs were revalidated and merged into `main` after
 - PR #234 updates the optional terminal UI dependency constraint to `textual>=8.2.8,<9.0`. Its head was `d6d9c3359f1e985980cce8f678cd74e87dd41e41`; both reported pull-request workflow runs, including Yuki quality gates, completed successfully. The PR was rechecked as open, non-draft, based on `main`, and clean before merge. Squash merge: `5231b01d02adfce1e093d12e38199cbe828617d2`.
 
 These are dependency constraint updates, not evidence that every optional voice or terminal UI integration is production-accepted. No draft or stacked feature PR was merged in this checkpoint. The broader open-PR inventory is larger than one search page; only the first 100 main-targeted PRs were enumerated in this pass, and the first 20 were inspected in detail. Continue selective reconciliation rather than treating GitHub's mergeable flag as a sufficient safety review.
+
+
+### Exact-main verification snapshot — 2 January 2027 (main `bbf59d32383764e37549198d6d2ec576f4504bcb`)
+
+- Re-read the current inference admission, model resource policy, reservation ledger, encrypted inference job journal, runtime factory, and API launcher composition. The host-owned `ModelResourcePolicyRegistry` remains unconnected to the API/launcher admission path; the public create-job path therefore still has no trusted policy-derived resource tuple or pre-claim reservation coordinator.
+- `begin_reservation_operation()` still requires a live worker lease for reserve/bind/renew. Do not remove that fence or repurpose worker credentials as owner-side admission authority. The separate reservation ledger and inference-job database still require explicit crash reconciliation; no cross-database atomicity is assumed.
+- Production admission remains fail-closed with `503 reservation_bound_admission_unavailable` when reservation enforcement is configured. This checkpoint did not enable admission or modify inference code.
+- The exact push-triggered Actions lookup for this main SHA returned 17 workflow runs, all `queued` at inspection, with no completed conclusions. This is not a green CI result. No local test execution is available through the GitHub connector.
+- The open-PR search returned 100 results (the search page limit), and the open-issue search returned 34. The first branch page returned 100 branch entries. These are bounded inventories, not a complete all-history PR/branch audit. No merge decision is made from a mergeable flag alone.
+- No PR was created, merged, closed, or retargeted in this checkpoint. No branch was changed. Yuki remains a restricted developer preview, not production-ready.
