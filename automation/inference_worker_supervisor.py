@@ -173,7 +173,17 @@ class InferenceWorkerSupervisor:
         # exhaustion so isolated provider work is not left running.
         close = getattr(self.worker, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+            except Exception as exc:
+                # Cleanup failures are observable but must not expose exception
+                # text, which may contain provider or credential material.
+                errors += 1
+                self.logger.error(
+                    "Inference worker shutdown error (%s)", type(exc).__name__
+                )
+                if reason == "stop_requested":
+                    reason = "worker_shutdown_failed"
 
         return InferenceSupervisorStats(
             claimed, succeeded, failed, idle, errors, reason
