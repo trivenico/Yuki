@@ -102,7 +102,11 @@ def build_intelligence_status(
     # Use the same host-side resource profile as provider admission and doctor.
     # The profile is read-only hardware metadata, not a guarantee that a model
     # fits; an explicit builder remains injectable for deterministic tests.
-    profile_builder = resource_profile_builder or build_resource_profile
+    profile_builder = (
+        build_resource_profile
+        if resource_profile_builder is None
+        else resource_profile_builder
+    )
     try:
         raw_profile = profile_builder()
     except Exception:
