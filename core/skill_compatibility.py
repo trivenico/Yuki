@@ -44,7 +44,7 @@ def _matches_spec(version_value: str, spec: str) -> tuple[bool | None, str]:
     # (for example, ">=20 <23"); Python-style declarations use commas.
     clauses = [
         part.strip()
-        for part in re.split(r",|\\s+(?=(?:>=|<=|==|!=|>|<))", spec.strip())
+        for part in re.split(r",|\s+(?=(?:>=|<=|==|!=|>|<))", spec.strip())
     ]
     if not clauses or len(clauses) > 8:
         return None, "unsupported_version_specifier"
