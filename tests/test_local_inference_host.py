@@ -1,10 +1,13 @@
 """Tests for authenticated local inference worker composition."""
 from __future__ import annotations
 
+import tempfile
 import unittest
 from types import SimpleNamespace
 
 from automation.local_inference_host import build_local_inference_worker
+from core.auth import BuiltInAuthService
+from core.device_pairing import DevicePairingService
 
 
 class FakeAuth:
@@ -120,6 +123,48 @@ class LocalInferenceHostTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "jobs_and_worker_host_must_share_pairing_service"):
             self.build()
         self.assertEqual(self.factory_calls, [])
+
+    def test_composes_against_real_auth_and_pairing_services(self):
+        with tempfile.TemporaryDirectory() as root:
+            database = f"{root}/identity.sqlite3"
+            auth = BuiltInAuthService(database, password_iterations=100_000)
+            user = auth.create_account("worker-owner", "a sufficiently long password")
+            session = auth.authenticate("worker-owner", "a sufficiently long password")
+            pairing = DevicePairingService(database)
+            challenge = pairing.create_pairing_challenge(user.user_id)
+            credential = pairing.pair_device(challenge.code, "local worker")
+            jobs = SimpleNamespace(pairing=pairing)
+            providers = {"local-model": object()}
+
+            worker = build_local_inference_worker(
+                auth_service=auth,
+                pairing_service=pairing,
+                jobs=jobs,
+                owner_session_token=session.token,
+                device_id=credential.device.device_id,
+                providers=providers,
+                credential_store_factory=lambda owner: (
+                    self.assertEqual(owner, user.user_id)
+                    or FakeCredentialStore(credential.token)
+                ),
+                worker_factory=FakeWorker,
+            )
+
+            self.assertIs(worker.args[0], jobs)
+            self.assertEqual(worker.args[1], credential.token)
+            self.assertIs(worker.args[2], providers)
+            auth.revoke_session(session.token)
+            with self.assertRaisesRegex(PermissionError, "authenticated_owner_session_required"):
+                build_local_inference_worker(
+                    auth_service=auth,
+                    pairing_service=pairing,
+                    jobs=jobs,
+                    owner_session_token=session.token,
+                    device_id=credential.device.device_id,
+                    providers=providers,
+                    credential_store_factory=lambda owner: FakeCredentialStore(credential.token),
+                    worker_factory=FakeWorker,
+                )
 
     def test_rejects_invalid_session_token_without_resolving_owner(self):
         with self.assertRaisesRegex(PermissionError, "authenticated_owner_session_required"):
