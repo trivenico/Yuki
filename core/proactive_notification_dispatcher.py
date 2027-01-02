@@ -51,8 +51,21 @@ class ProactiveNotificationDispatcher:
         self._lease_seconds = lease_seconds
         self._clock = clock or (lambda: datetime.now(timezone.utc))
 
+    @staticmethod
+    def _validate_owner_id(owner_id: str) -> str:
+        """Validate owner identity before passing it to host callbacks."""
+        if (
+            not isinstance(owner_id, str)
+            or not owner_id.strip()
+            or len(owner_id) > 200
+            or "\\x00" in owner_id
+        ):
+            raise ValueError("owner_id must be non-empty bounded text.")
+        return owner_id.strip()
+
     def dispatch_one(self, *, owner_id: str) -> DeliveryResult:
         """Deliver one event after two consent checks and settle its lease."""
+        owner_id = self._validate_owner_id(owner_id)
         enabled = self._notifications_enabled_for(owner_id)
         if type(enabled) is not bool:
             raise ValueError("notification preference resolver must return boolean.")
