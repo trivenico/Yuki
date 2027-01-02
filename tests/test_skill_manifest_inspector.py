@@ -365,6 +365,35 @@ class RuntimeMarkerInspectionTests(unittest.TestCase):
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
 
+    def test_ruby_java_and_go_runtime_markers_are_preserved_but_not_claimed_compatible(self):
+        markers = {
+            "skills/demo/.ruby-version": b"3.3.1\\n",
+            "skills/demo/.java-version": b"21.0.2\\n",
+            "skills/demo/.go-version": b"v1.23.4\\n",
+            "skills/demo/.tool-versions": b"ruby 3.3.1\\njava 21.0.2\\ngolang 1.23.4\\n",
+        }
+        entries, blobs = [], {}
+        for path, raw in markers.items():
+            item, sha = entry(path, raw)
+            entries.append(item)
+            blobs[sha] = raw
+        result, calls = SkillManifestInspectorTests().inspect(entries, blobs)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(
+            {(item["ecosystem"], item["specifier"]) for item in result["declarations"]},
+            {
+                ("ruby-runtime", "==3.3.1"),
+                ("java-runtime", "==21.0.2"),
+                ("go-runtime", "==1.23.4"),
+                ("ruby-runtime", "==3.3.1"),
+                ("java-runtime", "==21.0.2"),
+                ("go-runtime", "==1.23.4"),
+            },
+        )
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
     def test_runtime_marker_aliases_and_ranges_remain_unknown(self):
         markers = {
             "skills/demo/.nvmrc": b"lts/*\n",
