@@ -62,9 +62,10 @@ class SandboxExecutionResult:
         if (
             isinstance(self.duration_seconds, bool)
             or not isinstance(self.duration_seconds, (int, float))
+            or not __import__("math").isfinite(self.duration_seconds)
             or self.duration_seconds < 0
         ):
-            raise ValueError("duration_seconds must be a non-negative number")
+            raise ValueError("duration_seconds must be a finite non-negative number")
         for field in ("timed_out", "output_truncated", "cancelled"):
             if type(getattr(self, field)) is not bool:
                 raise TypeError(f"{field} must be a boolean")
