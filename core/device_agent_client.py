@@ -28,6 +28,10 @@ MAX_RESPONSE_BYTES = 16_384
 _DEVICE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,256}$")
 
 
+class _MetadataLineLimitExceeded(ValueError):
+    """Proc metadata exceeded its structural line bound."""
+
+
 def _positive_int(value: Any) -> int | None:
     return value if type(value) is int and 0 < value <= 2**60 else None
 
@@ -45,23 +49,29 @@ def _unescape_mountinfo_path(value: str) -> str:
 
 
 def _read_bounded_lines(path: Path, *, max_bytes: int, max_lines: int, encoding: str) -> list[str] | None:
-    """Read bounded proc metadata; return None for unreadable or oversized input."""
+    """Read bounded proc metadata; reject byte or line overflow without truncation."""
     try:
         with path.open("rb") as stream:
             raw = stream.read(max_bytes + 1)
         if len(raw) > max_bytes:
             return None
-        return raw.decode(encoding).splitlines()[:max_lines]
+        lines = raw.decode(encoding).splitlines()
+        if len(lines) > max_lines:
+            raise _MetadataLineLimitExceeded("proc metadata line limit exceeded")
+        return lines
     except (OSError, UnicodeError):
         return None
 
 
-def _mountinfo_cgroup_mounts(mountinfo: Path) -> list[tuple[str, str, Path, Path]]:
-    """Return cgroup mounts as (filesystem, controllers, hierarchy_root, mountpoint)."""
+def _mountinfo_cgroup_mounts(mountinfo: Path) -> list[tuple[str, str, Path, Path]] | None:
+    """Return cgroup mounts; None means structurally oversized metadata."""
     mounts: list[tuple[str, str, Path, Path]] = []
-    lines = _read_bounded_lines(
-        mountinfo, max_bytes=1_048_576, max_lines=256, encoding="utf-8"
-    )
+    try:
+        lines = _read_bounded_lines(
+            mountinfo, max_bytes=1_048_576, max_lines=256, encoding="utf-8"
+        )
+    except _MetadataLineLimitExceeded:
+        return None
     if lines is None:
         return mounts
     for line in lines:
@@ -106,9 +116,12 @@ def _linux_cgroup_paths(
 ) -> dict[str, Path]:
     """Resolve process cgroup directories from membership and actual mount metadata."""
     paths: dict[str, Path] = {}
-    lines = _read_bounded_lines(
-        proc_cgroup, max_bytes=32_768, max_lines=32, encoding="ascii"
-    )
+    try:
+        lines = _read_bounded_lines(
+            proc_cgroup, max_bytes=32_768, max_lines=32, encoding="ascii"
+        )
+    except _MetadataLineLimitExceeded:
+        return paths
     if lines is None:
         return paths
     memberships: dict[str, str] = {}
@@ -127,6 +140,10 @@ def _linux_cgroup_paths(
                     memberships[name] = relative
 
     mounts = _mountinfo_cgroup_mounts(mountinfo)
+    if mounts is None:
+        # Do not fall back to guessed hierarchy paths after rejecting a
+        # structurally oversized mount table; doing so could report host limits.
+        return paths
     for filesystem, controllers, hierarchy_root, mountpoint in mounts:
         if filesystem == "cgroup2" and "v2" in memberships:
             resolved = _resolve_cgroup_mount(memberships["v2"], hierarchy_root, mountpoint)
