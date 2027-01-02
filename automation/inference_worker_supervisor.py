@@ -97,7 +97,7 @@ class InferenceWorkerSupervisor:
             raise TypeError("worker_returned_invalid_error_code")
 
         if not claimed:
-            if status not in {"idle", "busy"} or job_id is not None or error_code is not None:
+            if status not in {"idle", "busy", "stopped"} or job_id is not None or error_code is not None:
                 raise TypeError("worker_returned_invalid_unclaimed_outcome")
             return False, status
 
@@ -133,6 +133,9 @@ class InferenceWorkerSupervisor:
                     # recovered. Malformed outcomes cannot evade the error limit.
                     consecutive = 0
                     if not has_claim:
+                        if status == "stopped":
+                            reason = "worker_stopped"
+                            break
                         idle += 1
                         self._wait(self.idle_interval)
                         continue
