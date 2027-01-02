@@ -103,8 +103,15 @@ def build_intelligence_status(
     # The profile is read-only hardware metadata, not a guarantee that a model
     # fits; an explicit builder remains injectable for deterministic tests.
     profile_builder = resource_profile_builder or build_resource_profile
-    raw_profile = profile_builder()
-    profile_dict = _safe_profile(raw_profile)
+    try:
+        raw_profile = profile_builder()
+    except Exception:
+        # Host resource discovery is advisory. A broken OS probe must not make
+        # the read-only intelligence status command unavailable or leak an
+        # exception message that may contain host paths or implementation data.
+        profile_dict = _safe_profile({})
+    else:
+        profile_dict = _safe_profile(raw_profile)
 
     catalog = provider_catalog_builder(config=config, environ=environment)
     if not isinstance(catalog, list) or len(catalog) > 64:
