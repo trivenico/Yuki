@@ -188,6 +188,17 @@ class CodeExecutionService:
                     )
                     try:
                         result = dispatch_tool(tool_name, dict(arguments))
+                        result_bytes = self._canonical_size(result)
+                        with state_lock:
+                            if state["result_bytes"] + result_bytes > request.max_result_bytes:
+                                raise CodeExecutionContractError("execution_tool_result_budget_exceeded")
+                            state["result_bytes"] += result_bytes
+                        self._audit_store.append(
+                            correlation_id=correlation_id,
+                            event_type="tool_execution",
+                            outcome="completed",
+                            payload=audit_payload,
+                        )
                     except Exception:
                         self._audit_store.append(
                             correlation_id=correlation_id,
@@ -196,17 +207,6 @@ class CodeExecutionService:
                             payload=audit_payload,
                         )
                         raise
-                    result_bytes = self._canonical_size(result)
-                    with state_lock:
-                        if state["result_bytes"] + result_bytes > request.max_result_bytes:
-                            raise CodeExecutionContractError("execution_tool_result_budget_exceeded")
-                        state["result_bytes"] += result_bytes
-                    self._audit_store.append(
-                        correlation_id=correlation_id,
-                        event_type="tool_execution",
-                        outcome="completed",
-                        payload=audit_payload,
-                    )
                     operation_state["result"] = dict(result)
                     return dict(result)
 
