@@ -55,7 +55,8 @@ class PinnedGitHubSkillImporterTests(unittest.TestCase):
         )
         self.assertEqual(verified, raw)
         tampered = dict(response)
-        tampered["content"] = base64.b64encode(b"tampered bytes").decode("ascii")
+        tampered_raw = raw[:-1] + (b"X" if raw[-1:] != b"X" else b"Y")
+        tampered["content"] = base64.b64encode(tampered_raw).decode("ascii")
         with self.assertRaisesRegex(ValueError, "digest_mismatch"):
             _fetch_verified_blob(
                 lambda _url: tampered, "https://api.github.com/repos/example/skills",
