@@ -58,7 +58,7 @@ class LearningReconciliationRuntimeTests(unittest.TestCase):
             )
             self.assertEqual(supervisor.health()["state"], "stopped")
             supervisor.start()
-            self._wait_for(lambda: supervisor.health()["runs"] >= 1)
+            self._wait_for(lambda: supervisor.health()["last_success_at"] is not None)
             supervisor.stop(timeout_seconds=2)
 
             health = supervisor.health()
