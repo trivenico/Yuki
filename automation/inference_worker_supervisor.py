@@ -124,66 +124,68 @@ class InferenceWorkerSupervisor:
         claimed = succeeded = failed = idle = errors = consecutive = 0
         reason = "stop_requested"
 
-        while not self.stop_event.is_set():
-            try:
-                result = self.worker.run_once()
-                has_claim, status = self._validate_result(result)
-                # Only a fully validated result proves the previous iteration
-                # recovered. Malformed outcomes cannot evade the error limit.
-                consecutive = 0
-                if not has_claim:
-                    idle += 1
-                    self._wait(self.idle_interval)
-                    continue
+        try:
+            while not self.stop_event.is_set():
+                try:
+                    result = self.worker.run_once()
+                    has_claim, status = self._validate_result(result)
+                    # Only a fully validated result proves the previous iteration
+                    # recovered. Malformed outcomes cannot evade the error limit.
+                    consecutive = 0
+                    if not has_claim:
+                        idle += 1
+                        self._wait(self.idle_interval)
+                        continue
 
-                claimed += 1
-                if status == "succeeded":
-                    succeeded += 1
-                else:
-                    # lease_lost and cancelled are terminal claim outcomes.
-                    # Retrying requires a separate owner-authorized new job.
-                    failed += 1
-            except PermissionError:
-                reason = "device_authentication_failed"
-                self.logger.warning(
-                    "Inference worker stopped because device authentication failed"
-                )
-                break
-            except Exception as exc:
-                errors += 1
-                consecutive += 1
-                # Exception text may contain prompts, endpoints, or credentials.
-                self.logger.error(
-                    "Inference worker error (%s); consecutive=%d",
-                    type(exc).__name__,
-                    consecutive,
-                )
-                if consecutive >= self.max_consecutive_errors:
-                    reason = "consecutive_error_limit"
+                    claimed += 1
+                    if status == "succeeded":
+                        succeeded += 1
+                    else:
+                        # lease_lost and cancelled are terminal claim outcomes.
+                        # Retrying requires a separate owner-authorized new job.
+                        failed += 1
+                except PermissionError:
+                    reason = "device_authentication_failed"
+                    self.logger.warning(
+                        "Inference worker stopped because device authentication failed"
+                    )
                     break
-                exponent = min(consecutive - 1, 16)
-                delay = min(
-                    self.error_backoff_max,
-                    self.error_backoff_initial * (2 ** exponent),
-                )
-                self._wait(delay)
+                except Exception as exc:
+                    errors += 1
+                    consecutive += 1
+                    # Exception text may contain prompts, endpoints, or credentials.
+                    self.logger.error(
+                        "Inference worker error (%s); consecutive=%d",
+                        type(exc).__name__,
+                        consecutive,
+                    )
+                    if consecutive >= self.max_consecutive_errors:
+                        reason = "consecutive_error_limit"
+                        break
+                    exponent = min(consecutive - 1, 16)
+                    delay = min(
+                        self.error_backoff_max,
+                        self.error_backoff_initial * (2 ** exponent),
+                    )
+                    self._wait(delay)
 
-        # The supervisor owns this worker lifecycle. Always request worker
-        # shutdown after normal stop, authentication failure, or error-budget
-        # exhaustion so isolated provider work is not left running.
-        close = getattr(self.worker, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception as exc:
-                # Cleanup failures are observable but must not expose exception
-                # text, which may contain provider or credential material.
-                errors += 1
-                self.logger.error(
-                    "Inference worker shutdown error (%s)", type(exc).__name__
-                )
-                if reason == "stop_requested":
-                    reason = "worker_shutdown_failed"
+        finally:
+            # The supervisor owns this worker lifecycle. Always request worker
+            # shutdown after normal stop, authentication failure, or error-budget
+            # exhaustion so isolated provider work is not left running.
+            close = getattr(self.worker, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as exc:
+                    # Cleanup failures are observable but must not expose exception
+                    # text, which may contain provider or credential material.
+                    errors += 1
+                    self.logger.error(
+                        "Inference worker shutdown error (%s)", type(exc).__name__
+                    )
+                    if reason == "stop_requested":
+                        reason = "worker_shutdown_failed"
 
         return InferenceSupervisorStats(
             claimed, succeeded, failed, idle, errors, reason
