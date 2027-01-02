@@ -848,3 +848,11 @@ Canonical `main` was re-read at `02772ad381b8ba7b8cf90ca874c05c2b606d1bc0`.
 - npm, pnpm and yarn engine constraints remain unresolved; npm semver operators, dependency resolution, scripts and workspaces are not claimed as supported.
 - Regression tests were added for direct compatibility assessment and package.json manifest inspection. These tests have been committed, but no completed exact-head CI result or local test execution is available in this connector session.
 - Issue #368 remains open for broader ecosystem and cross-platform acceptance.
+
+### Agent Skills runtime marker inventory (2 January 2027)
+
+- Added bounded, read-only inventory of exact numeric runtime pins in `.nvmrc`, `.node-version`, `.python-version`, and `.tool-versions` for Node.js and Python.
+- Runtime marker values become explicit pinned declarations for the existing compatibility assessor; aliases, ranges, multiple/conflicting versions, unsupported tool entries, and container/build manifests remain unknown/incomplete.
+- Marker files are capped at 4 KiB and `.tool-versions` at 64 lines. No imported commands, scripts, package managers, or dependencies are executed or installed.
+- Regression tests cover exact pins, Node `v` prefixes, aliases and ambiguous multi-version files. Exact-head Actions for test commit `900f41f44bcaefcff80cf5cc851819d5d0727b96` showed 16 workflows queued; no completed passing result or local test run is claimed.
+- Issue #368 remains open for full runtime/dependency conventions and Windows/Linux lifecycle conformance.
