@@ -131,3 +131,32 @@ No safe source-level shortcut was identified in this pass. In particular, do not
 **Next implementation slice:** add a separate host-owned admission journal/state machine with a typed, narrowly scoped host authorization capability; derive resources only from the immutable model policy; persist encrypted intent before the reservation-ledger mutation; then record and bind the exact reservation ID/fencing generation. Keep worker renewals claim-bound. Add crash-point, lost-response, idempotency, cancellation/revocation race and cross-owner tests before wiring the endpoint.
 
 **Verification:** repository source and tests were inspected through GitHub. No local test execution is claimed. Exact-head CI must be checked independently before enabling the endpoint.
+
+
+## Exact-main source revalidation — 2 January 2027 (main `e9bd2879ac6868898a05ff14ab8b51823436dc45`)
+
+Re-read the current implementation and tests in `api/inference.py`, `api/launcher.py`, `core/inference_jobs.py`, `core/model_resource_policy.py`, `core/device_resource_reservations.py`, `tests/test_inference_api.py`, and `tests/test_inference_jobs.py`.
+
+Confirmed current composition:
+
+- `api/launcher.py` constructs and owns the shared pairing service, reservation ledger, encrypted inference-job service and device agent. It performs startup recovery for device revocations and pending reservation releases.
+- The launcher does **not** instantiate or inject `ModelResourcePolicyRegistry` or a host-side admission coordinator.
+- `AuthenticatedInferenceAPI` validates the exact shared pairing/reservation/job service identities and requires the encrypted reservation journal. It has no pre-claim admission dependency.
+- Authenticated `POST /v1/inference/jobs` returns HTTP 503 `reservation_bound_admission_unavailable` before calling `create_job` whenever the production reservation service is configured. The retry route has an equivalent fail-closed guard. Regression tests explicitly assert no job is created and no retry is performed.
+- `InferenceJobService.create_job()` currently accepts model ID, device ID and input text; resource requirements must therefore be derived by trusted host policy, never supplied as caller-controlled quantities.
+- `begin_reservation_operation()` remains claim-bound for reserve/bind/renew. Do not weaken this worker-lease fence to implement owner admission.
+
+### Reconciliation branch check
+
+Compared `feat/atomic-device-resource-reservations` and `feat/authorized-resource-reservations-v2` against current `main`. Both are heavily divergent (30/21 commits ahead respectively, 3,688 behind at this inspection) and their changes reintroduce old device, pairing, API and reservation files. They are not safe merge or cherry-pick candidates. Current main already contains their core reservation/device foundations; the missing work is the distinct pre-claim saga, not their historical implementation.
+
+### Current implementation sequence
+
+1. Add a typed host-only admission authorization capability scoped to owner, device, job, operation ID, immutable request digest, allowed operations and expiry. It must not be constructible from request data or usable as a browser session/worker lease.
+2. Add a separate encrypted admission journal/state machine; keep worker reservation operations claim-bound.
+3. Compose the immutable model resource policy registry in the host launcher and derive requirements from exact approved model IDs.
+4. Implement provider-idempotent reserve, durable outcome recording, exact reservation-generation binding and cross-database reconciliation.
+5. Integrate the coordinator into authenticated create/retry only after fault-injection and concurrency tests cover lost provider responses, duplicate requests, cancellation/revocation races, crash points, owner isolation and recovery.
+6. Keep both API 503 guards until exact-head supported-platform CI and the full acceptance suite pass.
+
+No admission code path or security fence was changed in this revalidation. No local tests were run. Exact-head CI must be verified separately before enablement.
