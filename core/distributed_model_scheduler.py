@@ -32,7 +32,11 @@ class ModelRequirements:
             value = getattr(self, name)
             if type(value) is not int or not 0 <= value <= _MAX_RESOURCE:
                 raise ValueError("invalid_" + name)
-        if type(self.cpu_cores) is not int or not 1 <= self.cpu_cores <= 4096:
+        # When an explicit millicore requirement is supplied, cpu_cores is
+        # only a compatibility field. Permit zero there so sub-core workloads
+        # do not need to invent a whole-core requirement that is ignored.
+        minimum_legacy_cores = 0 if self.cpu_millicores is not None else 1
+        if type(self.cpu_cores) is not int or not minimum_legacy_cores <= self.cpu_cores <= 4096:
             raise ValueError("invalid_cpu_cores")
         if self.cpu_millicores is not None and (
             type(self.cpu_millicores) is not int or not 1 <= self.cpu_millicores <= 4_096_000
