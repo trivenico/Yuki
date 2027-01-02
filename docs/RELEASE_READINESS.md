@@ -761,3 +761,12 @@ The remaining worker gap is host composition: resolve the trusted local owner an
 Branch inventory was continued through four additional 100-entry pages (cursors 600, 700, 800 and 900), reaching the 1,000-entry page boundary. This is still not an exhaustive inventory; the next continuation cursor is `MTAwMA`. Targeted PRs remain open and divergent; base-relative mergeability alone is not sufficient to merge them. No PRs were created, merged or closed.
 
 The exact push workflow snapshot for documentation commit `9dff9e01a31266bd4913dbd028229fe794faee92` returned 17 workflows, all queued at inspection. No local tests were run. This pass changed documentation and an existing issue comment only; it did not change runtime code, dependencies, worker admission or security gates.
+
+
+## Remote inference worker transport integration fix (2 January 2027)
+
+A focused mainline integration review found a concrete protocol mismatch between `automation/remote_inference_client.py` and `automation/local_inference_worker.py`. The worker passes `deadline_monotonic` into `renew_job_lease` and requires the returned lease object to echo the exact `job_id` and `lease_token`. The remote client previously accepted neither contract detail: the keyword caused a `TypeError`, and successful renewals returned only an expiry string. As a result, the worker's heartbeat treated remote renewals as lease loss, preventing safe completion of long-running remote jobs.
+
+Fixed directly on main in `fc19a9e9172b5fdd626a7056fe32b16988bbced7` and regression-tested in `c769ba468377568dba14eab2f9245382690f7933`. The remote client now accepts the worker's monotonic deadline, bounds the HTTP request timeout to the remaining budget, rejects expired deadlines before network I/O, and returns a typed lease containing the exact claim identity and expiry. Added tests cover returned lease identity and deadline enforcement. Issue #559 and historical PR #538 were updated with the finding and disposition.
+
+This is a transport compatibility fix only. It does not enable API job creation while reservation-bound admission is unavailable, does not prove end-to-end remote inference, and does not make PR #538 safe to merge (GitHub currently reports it not mergeable). No local tests were run. Exact-head Actions snapshot for `c769ba468377568dba14eab2f9245382690f7933` returned 17 workflows, all queued at inspection. No PR was created or merged.
