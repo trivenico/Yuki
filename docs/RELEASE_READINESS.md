@@ -856,3 +856,11 @@ Canonical `main` was re-read at `02772ad381b8ba7b8cf90ca874c05c2b606d1bc0`.
 - Marker files are capped at 4 KiB and `.tool-versions` at 64 lines. No imported commands, scripts, package managers, or dependencies are executed or installed.
 - Regression tests cover exact pins, Node `v` prefixes, aliases and ambiguous multi-version files. Exact-head Actions for test commit `900f41f44bcaefcff80cf5cc851819d5d0727b96` showed 16 workflows queued; no completed passing result or local test run is claimed.
 - Issue #368 remains open for full runtime/dependency conventions and Windows/Linux lifecycle conformance.
+
+### Specialist authority narrowing (2 January 2027)
+
+- `AgentActivationRegistry._approved_binding()` continues to validate that an approved immutable manifest requests no capability or permission outside the trusted host binding.
+- The resolved `TrustedHandlerBinding` now retains the trusted host handler but narrows capabilities and permissions to exactly the approved manifest's requested grants. Unused host authority is not exposed through `resolve()` or `resolve_authority()`.
+- Regression coverage verifies that additional host capabilities and permissions do not leak into the active specialist grant.
+- This is an in-process authorization boundary, not an OS sandbox. Downstream tools must continue enforcing effective permissions on every privileged operation.
+- Exact-head GitHub Actions for test commit `4cc686adee32be529e9b50a990bc0778fa09dc13` had 17 workflows queued at inspection; no completed pass or local test run is claimed.
