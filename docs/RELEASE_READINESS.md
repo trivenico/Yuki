@@ -777,3 +777,32 @@ This is a transport compatibility fix only. It does not enable API job creation 
 The exact push workflow snapshot for main commit `bf306e5a11b90a04f23042a56bdb35d6b1c27961` returned 17 workflows: 7 completed successfully, 9 failed, and 1 remained queued at inspection. All nine failed jobs were Windows/Python 3.11 jobs. Their logs show test fixtures failing before intended assertions because `core.sqlite_file_security.prepare_private_sqlite_path()` raises `SQLitePathSecurityError("windows_acl_guarded_sqlite_unavailable")`. Corresponding Ubuntu jobs passed. This is the known intentional Windows fail-closed SQLite limitation tracked in issue #269; it is not a feature-test failure diagnosis. Do not weaken the guard to make CI green. Required work remains the documented protected DACL, parent/reparse-chain validation, pinned database handle, WAL/SHM/journal sidecar protection and non-elevated Windows acceptance.
 
 Issue #269 and #559 were updated with the exact-head CI evidence. The branch inventory was continued through the next 100-entry page after the 1,400 boundary; inventory has now reached at least 1,500 entries and remains incomplete. No PRs were created, merged or closed. No runtime changes were made in this pass.
+
+
+## Engineering checkpoint — canonical main recheck (2 January 2027, later session)
+
+Canonical `main` was re-read at `f42c13d81794ec53cc6cd6ab8c36eb2a0f5d27c8`. This checkpoint supersedes earlier main-SHA and CI snapshots above; it does not declare a release gate complete.
+
+### Entry point and inference admission
+
+- `main.py` remains a lightweight lazy dispatcher for chat, standby/terminal, desktop, web/API, database migration, and the CLI. It does not currently expose a supported inference-worker host command. Keep service composition in runtime modules.
+- `api/inference.py` remains fail-closed when reservation enforcement is configured: job creation returns `503 reservation_bound_admission_unavailable` until the owner-authorized queued-job reserve/bind coordinator and crash-recovery protocol are implemented.
+- Issue #576 remains open. Required work includes encrypted pre-claim intent/outcome persistence, provider idempotency and authoritative resolution of ambiguous outcomes, exact reservation-generation binding, cross-store recovery, cancellation/revocation race tests, and exact-head platform CI.
+- Issue #559 remains open. The local worker and supervisor components exist, but trusted host composition, bounded lifecycle ownership, supported worker entry point, and end-to-end local/remote worker acceptance remain incomplete. Do not pass browser-session credentials to workers or start worker execution implicitly from the web launcher.
+
+### Current CI evidence
+
+The push-triggered Actions lookup for exact main commit `f42c13d81794ec53cc6cd6ab8c36eb2a0f5d27c8` returned 17 workflows, all queued at inspection. No completed pass or failure is available from that snapshot. No local tests were run through the connector. Do not infer success from queued checks or from the presence of test files.
+
+### PR and branch reconciliation
+
+- The open-PR search returned 100 records (search result cap); the open-issue search returned 34 records. These are search results, not a complete count of every outstanding item.
+- Branch pagination in this session retrieved five pages (500 branch entries); the inventory is not exhaustive.
+- Recent candidate PRs #1611, #1610, #1606, #1599, #1594, #1585, #1580, #1545, #538, #1088 and #1364 remain open drafts. The reviewed integration PRs are based on stacked feature/integration branches rather than current `main`; GitHub's base-relative `mergeable` flag is not sufficient reason to merge them.
+- PR #1364 is a particularly divergent historical integration (47 commits ahead and 2,849 behind the inspected mainline comparison, 16 changed files). Its resource-profile/offline foundations and llama.cpp integration have already been selectively recovered in prior mainline commits; the remaining branch must not be merged wholesale.
+- PR #1602's bounded nested Agent Skills metadata validator is already represented in current main. Its remaining fixture edits should be assessed against exact current failures, not merged as a branch.
+- Issue #368 remains open for broader runtime/dependency compatibility reporting and Windows/Linux conformance coverage. Imported skill content remains data, not executable authority.
+
+### Release decision
+
+No PR was created, merged, closed, or retargeted in this checkpoint. No runtime code, dependency, worker admission, or security gate was changed. The exact-head CI snapshot is not green evidence; inference admission and worker-host acceptance remain release blockers. Yuki is not declared production-ready.
