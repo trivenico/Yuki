@@ -237,6 +237,12 @@ class BuiltInAuthService:
                 hashlib.pbkdf2_hmac("sha256", (password or "invalid").encode("utf-8"), b"yuki-auth-dummy-salt", self.password_iterations)
                 invalid = True
             elif row["disabled"]:
+                # Preserve password-hash work for disabled accounts so the
+                # generic authentication failure does not reveal account state.
+                hashlib.pbkdf2_hmac(
+                    "sha256", password.encode("utf-8"),
+                    row["password_salt"], row["password_iterations"],
+                )
                 invalid = True
             else:
                 locked = False
@@ -247,6 +253,12 @@ class BuiltInAuthService:
                     except ValueError:
                         locked = False
                 if locked:
+                    # A locked account still performs the stored password hash
+                    # workload before returning the same generic failure.
+                    hashlib.pbkdf2_hmac(
+                        "sha256", password.encode("utf-8"),
+                        row["password_salt"], row["password_iterations"],
+                    )
                     invalid = True
                 else:
                     candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), row["password_salt"], row["password_iterations"])
