@@ -38,7 +38,9 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _stamp(value):
+def _stamp(value: datetime) -> str:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp_must_be_timezone_aware_datetime")
     return value.astimezone(timezone.utc).isoformat()
 
 
