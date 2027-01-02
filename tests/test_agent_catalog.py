@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -183,7 +184,7 @@ class AgentManifestStoreTests(unittest.TestCase):
 
     def _tamper_manifest_name(self):
         altered = dict(self.manifest, name="Altered after submission")
-        encoded = __import__("json").dumps(
+        encoded = json.dumps(
             {
                 "agent_id": altered["agent_id"],
                 "name": altered["name"],
