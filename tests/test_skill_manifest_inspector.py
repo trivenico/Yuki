@@ -515,7 +515,7 @@ test = ["coverage>=7"]
                 self.assertFalse(result["execution_performed"])
                 self.assertFalse(result["dependency_installation_performed"])
 
-    def test_pyproject_pep735_dependency_groups_are_reported_unknown(self):
+    def test_pyproject_pep735_dependency_groups_are_inventoried(self):
         raw = b"""
 [project]
 name = "demo"
@@ -529,7 +529,7 @@ test = ["coverage>=7"]
             [item], skill_directory="skills/demo",
             fetch_blob=lambda _sha, _size: raw,
         )
-        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["status"], "partial")
         self.assertEqual(result["manifests"][0]["status"], "unknown")
         self.assertIn(
             {"path": "skills/demo/pyproject.toml", "blob_sha": item["sha"],
