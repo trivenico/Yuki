@@ -81,6 +81,16 @@ class CgroupV2EvidenceTests(unittest.TestCase):
         with self.assertRaises(SandboxRuntimeError):
             inspect_cgroup_v2_limits("/yuki/task-1", cgroup_root=str(self.root))
 
+    def test_rejects_zero_or_negative_cpu_quota(self):
+        leaf = self.root / "yuki" / "task-1"
+        for quota in ("0", "-1"):
+            with self.subTest(quota=quota):
+                (leaf / "cpu.max").write_text(f"{quota} 100000\\n", encoding="ascii")
+                with self.assertRaisesRegex(SandboxRuntimeError, "CPU quota"):
+                    inspect_cgroup_v2_limits(
+                        "/yuki/task-1", cgroup_root=str(self.root)
+                    )
+
     def test_rejects_malformed_controller_list(self):
         (self.root / "cgroup.controllers").write_text("cpu cpu memory\n", encoding="ascii")
         with self.assertRaises(SandboxRuntimeError):
