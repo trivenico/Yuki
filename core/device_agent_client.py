@@ -148,34 +148,47 @@ def _linux_cgroup_paths(
     return paths
 
 
-def _read_cgroup_int(path: Path) -> int | None:
+def _read_cgroup_scalar(path: Path) -> str | None:
+    """Read a tiny cgroup scalar without allowing unbounded file allocation."""
     try:
-        raw = path.read_text(encoding="ascii").strip()
-        if raw == "max":
+        with path.open("r", encoding="ascii") as stream:
+            raw = stream.read(129)
+        if len(raw) > 128:
             return None
+        return raw.strip()
+    except (OSError, UnicodeError):
+        return None
+
+
+def _read_cgroup_int(path: Path) -> int | None:
+    raw = _read_cgroup_scalar(path)
+    if raw is None or raw == "max":
+        return None
+    try:
         value = int(raw)
         return value if 0 <= value <= 2**60 else None
-    except (OSError, UnicodeError, ValueError):
+    except ValueError:
         return None
 
 
 def _read_cgroup_limit(path: Path, *, unlimited_token: str | None = None) -> tuple[bool, int | None]:
     """Distinguish a known unlimited limit from an unreadable or malformed one."""
-    try:
-        raw = path.read_text(encoding="ascii").strip()
-        if unlimited_token is not None and raw == unlimited_token:
-            return True, None
-        value = int(raw)
-        if value < 0:
-            return False, None
-        # cgroup v1 commonly represents "unlimited" with a very large
-        # positive sentinel rather than a textual token.
-        if value > 2**60:
-            return True, None
-        return True, value
-    except (OSError, UnicodeError, ValueError):
+    raw = _read_cgroup_scalar(path)
+    if raw is None or not raw:
         return False, None
-
+    if unlimited_token is not None and raw == unlimited_token:
+        return True, None
+    try:
+        value = int(raw)
+    except ValueError:
+        return False, None
+    if value < 0:
+        return False, None
+    # cgroup v1 commonly represents "unlimited" with a very large
+    # positive sentinel rather than a textual token.
+    if value > 2**60:
+        return True, None
+    return True, value
 
 def _effective_linux_memory(
     total: int | None, available: int | None, *, paths: dict[str, Path] | None = None,
