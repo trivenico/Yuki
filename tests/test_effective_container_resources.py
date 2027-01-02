@@ -21,7 +21,7 @@ class EffectiveContainerResourceTests(unittest.TestCase):
     def test_proc_metadata_reader_rejects_oversized_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "cgroup"
-            path.write_bytes(b"0::/tenant\\n" * 4096)
+            path.write_bytes(b"0::/tenant\n" * 4096)
             self.assertIsNone(
                 _read_bounded_lines(
                     path, max_bytes=32_768, max_lines=32, encoding="ascii"
@@ -40,7 +40,7 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             proc_cgroup = root / "cgroup"
-            proc_cgroup.write_text("0::/tenant\\n" * 33)
+            proc_cgroup.write_text("0::/tenant\n" * 33)
             self.assertEqual(
                 _linux_cgroup_paths(
                     proc_cgroup=proc_cgroup,
@@ -57,9 +57,9 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             unified.mkdir()
             (unified / "memory.max").write_text("1024")
             proc_cgroup = root / "cgroup"
-            proc_cgroup.write_text("0::/tenant\\n")
+            proc_cgroup.write_text("0::/tenant\n")
             mountinfo = root / "mountinfo"
-            mountinfo.write_text("irrelevant mount entry\\n" * 257)
+            mountinfo.write_text("irrelevant mount entry\n" * 257)
             self.assertEqual(
                 _linux_cgroup_paths(
                     proc_cgroup=proc_cgroup,
@@ -446,11 +446,11 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             mount = root / "cgroup2"
             mount.mkdir()
             membership = root / "cgroup"
-            membership.write_text("0::/tenant/service\\n")
+            membership.write_text("0::/tenant/service\n")
             mountinfo = root / "mountinfo"
             mountinfo.write_text(
-                "malformed mount record\\n"
-                f"36 25 0:32 /outside {mount} rw - cgroup2 cgroup rw\\n"
+                "malformed mount record\n"
+                f"36 25 0:32 /outside {mount} rw - cgroup2 cgroup rw\n"
             )
             paths = _linux_cgroup_paths(
                 proc_cgroup=membership, cgroup_root=mount, mountinfo=mountinfo
