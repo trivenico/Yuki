@@ -519,6 +519,40 @@ class SkillCompatibilityReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "runtime requirements"):
             read_skill_pack_bytes(raw, "SKILL.md")
 
+    def test_node_runtime_requirement_is_assessed_only_from_trusted_host_version(self):
+        metadata = {"runtime_requirements": {"node": ">=20.0,<23.0"}}
+        unknown = build_skill_compatibility_report(metadata)
+        self.assertEqual(unknown["overall"], "unknown")
+        self.assertEqual(unknown["checks"][0]["kind"], "node")
+        self.assertEqual(unknown["checks"][0]["status"], "unknown")
+
+        compatible = build_skill_compatibility_report(metadata, node_version=(22, 12, 0))
+        self.assertEqual(compatible["overall"], "compatible")
+        self.assertEqual(compatible["environment"]["node"], "22.12.0")
+        self.assertEqual(compatible["checks"][0]["status"], "compatible")
+
+        incompatible = build_skill_compatibility_report(metadata, node_version=(23, 0, 0))
+        self.assertEqual(incompatible["overall"], "incompatible")
+        self.assertEqual(incompatible["checks"][0]["status"], "incompatible")
+        self.assertFalse(compatible["execution_performed"])
+        self.assertFalse(compatible["dependency_installation_performed"])
+
+    def test_manifest_node_runtime_uses_numeric_constraints_and_unknown_for_npm_semver(self):
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": {
+                "status": "partial",
+                "declarations": [
+                    {"ecosystem": "node-runtime", "name": "node", "specifier": ">=20.0,<23.0"},
+                    {"ecosystem": "node-runtime", "name": "node", "specifier": "^20.0.0"},
+                ],
+            }}},
+            node_version=(22, 1, 0),
+        )
+        runtime_checks = [item for item in report["checks"] if item["kind"] == "manifest_runtime"]
+        self.assertEqual([item["status"] for item in runtime_checks], ["compatible", "unknown"])
+        self.assertFalse(report["execution_performed"])
+        self.assertFalse(report["dependency_installation_performed"])
+
     def test_runtime_requirements_in_upstream_metadata_are_assessed(self):
         report = build_skill_compatibility_report(
             {"upstream_metadata": {
