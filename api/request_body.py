@@ -31,17 +31,21 @@ async def read_json_object(receive, max_bytes: int) -> dict:
         event = await receive()
         if not isinstance(event, dict):
             raise ValueError("invalid ASGI request event")
-        if event.get("type") == "http.disconnect":
+        event_type = event.get("type")
+        if event_type == "http.disconnect":
             raise ValueError("client disconnected")
-        if event.get("type") != "http.request":
-            continue
+        if event_type != "http.request":
+            raise ValueError("invalid ASGI request event")
         chunk = event.get("body", b"")
+        more_body = event.get("more_body", False)
         if not isinstance(chunk, bytes):
             raise ValueError("request body chunk must be bytes")
+        if type(more_body) is not bool:
+            raise ValueError("request body continuation flag must be boolean")
         if len(chunks) + len(chunk) > max_bytes:
             raise RequestBodyTooLarge("request body too large")
         chunks.extend(chunk)
-        if not event.get("more_body", False):
+        if not more_body:
             break
     try:
         value = json.loads(
