@@ -55,6 +55,25 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "memory_consent_required"):
             self.service.remember(self.owner, "must not be recreated")
 
+    def test_erase_revokes_consent_even_when_memory_store_cannot_open(self):
+        root = Path(self.temp.name) / "unavailable-memory"
+        consent = MemoryConsentStore(Path(self.temp.name) / "unavailable-consent.json")
+
+        def unavailable_store(_path, _owner_id):
+            raise RuntimeError("encrypted memory key unavailable")
+
+        service = OwnerMemoryService(
+            root,
+            consent,
+            store_factory=unavailable_store,
+        )
+        consent.set_enabled(self.owner.user_id, True)
+
+        with self.assertRaisesRegex(RuntimeError, "encrypted memory key unavailable"):
+            service.erase(self.owner)
+
+        self.assertEqual(service.status(self.owner), {"enabled": False})
+
     def test_disabling_memory_for_new_owner_does_not_create_owner_namespace(self):
         self.assertFalse(self.service.root.exists())
         self.assertEqual(self.service.set_enabled(self.owner, False), {"enabled": False})
