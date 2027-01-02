@@ -12,11 +12,30 @@ from core.device_agent_client import (
     _linux_cgroup_paths,
     _read_cgroup_int,
     _read_cgroup_limit,
+    _read_bounded_lines,
     _unescape_mountinfo_path,
 )
 
 
 class EffectiveContainerResourceTests(unittest.TestCase):
+    def test_proc_metadata_reader_rejects_oversized_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cgroup"
+            path.write_bytes(b"0::/tenant\\n" * 4096)
+            self.assertIsNone(
+                _read_bounded_lines(
+                    path, max_bytes=32_768, max_lines=32, encoding="ascii"
+                )
+            )
+            self.assertEqual(
+                _linux_cgroup_paths(
+                    proc_cgroup=path,
+                    cgroup_root=Path(tmp) / "unified",
+                    mountinfo=Path(tmp) / "missing-mountinfo",
+                ),
+                {},
+            )
+
     def test_cgroup_v2_memory_clamps_host_total_and_available(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
