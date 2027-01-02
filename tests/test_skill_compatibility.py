@@ -620,3 +620,49 @@ class SkillCompatibilityReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_manifest_python_runtime_constraint_is_assessed_conservatively(self):
+        def report_for(specifier, version=(3, 12, 1)):
+            return build_skill_compatibility_report(
+                {"source": {"dependency_manifest_inventory": {
+                    "status": "unknown",
+                    "declarations": [{
+                        "ecosystem": "python-runtime",
+                        "name": "python",
+                        "specifier": specifier,
+                    }],
+                }}},
+                python_version=version,
+            )
+
+        compatible = report_for(">=3.10,<3.13")
+        check = next(item for item in compatible["checks"] if item["kind"] == "manifest_runtime")
+        self.assertEqual(check["status"], "compatible")
+        self.assertEqual(check["installed"], "3.12.1")
+
+        incompatible = report_for(">=3.13")
+        check = next(item for item in incompatible["checks"] if item["kind"] == "manifest_runtime")
+        self.assertEqual(check["status"], "incompatible")
+        self.assertEqual(incompatible["overall"], "incompatible")
+
+        unsupported = report_for("~=3.10")
+        check = next(item for item in unsupported["checks"] if item["kind"] == "manifest_runtime")
+        self.assertEqual(check["status"], "unknown")
+        self.assertEqual(check["detail"], "unsupported_version_specifier")
+
+    def test_manifest_python_runtime_with_unknown_host_version_stays_unknown(self):
+        report = build_skill_compatibility_report(
+            {"source": {"dependency_manifest_inventory": {
+                "status": "unknown",
+                "declarations": [{
+                    "ecosystem": "python-runtime",
+                    "name": "python",
+                    "specifier": ">=3.10",
+                }],
+            }}},
+            python_version=(),
+        )
+        check = next(item for item in report["checks"] if item["kind"] == "manifest_runtime")
+        self.assertEqual(check["status"], "unknown")
+        self.assertEqual(check["detail"], "installed_version_not_numeric")
+
