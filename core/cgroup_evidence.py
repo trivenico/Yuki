@@ -180,7 +180,7 @@ def inspect_cgroup_v2_limits(
         raise SandboxRuntimeError("cgroup v2 root must be a non-symlink directory")
     leaf = _safe_cgroup_directory(root, membership)
 
-    controllers = tuple(sorted(_read_control(root / "cgroup.controllers").split()))
+    controllers = tuple(sorted(_read_control(leaf / "cgroup.controllers").split()))
     if any(not _CONTROLLER_RE.fullmatch(item) for item in controllers) or len(set(controllers)) != len(controllers):
         raise SandboxRuntimeError("cgroup controller list is malformed")
     cpu_quota, cpu_period = _parse_cpu_max(_read_control(leaf / "cpu.max"))
