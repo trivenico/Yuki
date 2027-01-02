@@ -467,7 +467,7 @@ class AuthenticatedInferenceAPITests(unittest.TestCase):
             paired["device_token"],
         )
         self.assertEqual(status, 200)
-        self.assertEqual(body["job"]["status"], "completed")
+        self.assertEqual(body["job"]["status"], "succeeded")
 
     def test_worker_completion_rejects_malformed_lease_tokens_and_error_codes(self):
         paired = self._pair_device()
