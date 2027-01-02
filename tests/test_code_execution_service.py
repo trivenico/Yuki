@@ -190,7 +190,7 @@ class CodeExecutionServiceTests(unittest.TestCase):
         deeply_nested = {"value": None}
         for _ in range(40):
             deeply_nested = {"value": deeply_nested}
-        for payload in (deeply_nested, {"value": object()}, {"value": float("inf")}):
+        for payload in (deeply_nested, {"value": object()}, {"value": float("inf")}, {"value": 1 << 5000}):
             with self.subTest(payload=type(payload["value"]).__name__):
                 with self.assertRaises(Exception):
                     self.service(executor=_Executor(args=payload)).execute(
