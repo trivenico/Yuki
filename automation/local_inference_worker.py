@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import math
 import re
 import threading
+from types import MappingProxyType
 import time
 from typing import Callable, Mapping, TYPE_CHECKING
 
@@ -36,6 +37,22 @@ class _LeaseLost(RuntimeError):
 
 class _ProviderOperationError(RuntimeError):
     """A provider failure, kept distinct from host credential revocation."""
+
+
+@dataclass(frozen=True)
+class _ProviderConfig:
+    """Immutable host snapshot for a production provider allowlist entry."""
+
+    base_url: str
+    model: str
+    timeout: float
+
+    def build(self) -> OllamaProvider:
+        # Re-validate the copied values at the operation boundary. Never trust
+        # mutable provider attributes after the worker has been constructed.
+        return OllamaProvider(
+            base_url=self.base_url, model=self.model, timeout=self.timeout
+        )
 
 
 @dataclass(frozen=True)
@@ -93,6 +110,7 @@ class LocalInferenceWorker:
         if not isinstance(providers, Mapping) or not 1 <= len(providers) <= 32:
             raise ValueError("configure_between_1_and_32_model_providers")
         normalized: dict[str, OllamaProvider] = {}
+        provider_configs: dict[str, _ProviderConfig] = {}
         for model_id, provider in providers.items():
             if not isinstance(model_id, str) or not model_id.strip() or len(model_id) > 120:
                 raise ValueError("invalid_model_allowlist_entry")
@@ -101,6 +119,12 @@ class LocalInferenceWorker:
             if jobs.lease_seconds <= provider.timeout + 15:
                 raise ValueError("job_lease_must_exceed_provider_timeout_by_15_seconds")
             normalized[model_id] = provider
+            if type(provider) is OllamaProvider:
+                provider_configs[model_id] = _ProviderConfig(
+                    base_url=provider.base_url,
+                    model=provider.model,
+                    timeout=provider.timeout,
+                )
         if type(max_output_bytes) is not int or not 1 <= max_output_bytes <= 200_000:
             raise ValueError("invalid_max_output_bytes")
         if not callable(getattr(jobs, "renew_job_lease", None)):
@@ -116,7 +140,11 @@ class LocalInferenceWorker:
         self.heartbeat_interval = float(heartbeat_interval)
         self.jobs = jobs
         self.device_token = device_token
-        self.providers = normalized
+        # The model allowlist cannot be extended or replaced after validation.
+        # Production provider attributes are separately snapshotted below so a
+        # mutable object reference cannot redirect a later child process.
+        self.providers = MappingProxyType(dict(normalized))
+        self._provider_configs = MappingProxyType(dict(provider_configs))
         self.max_output_bytes = max_output_bytes
         if provider_executor is None:
             if any(type(provider) is not OllamaProvider for provider in normalized.values()):
@@ -358,6 +386,13 @@ class LocalInferenceWorker:
             raise _ProviderOperationError("provider_operation_failed") from provider_error
         return response
 
+    def _provider_for_model(self, model_id: str):
+        provider = self.providers.get(model_id)
+        if provider is None:
+            return None
+        config = self._provider_configs.get(model_id)
+        return config.build() if config is not None else provider
+
     def _generate_with_heartbeat(self, job, provider):
         return self._call_with_heartbeat(
             job, provider, "generate_chat",
@@ -383,7 +418,7 @@ class LocalInferenceWorker:
         job = self.jobs.claim_next(self.device_token)
         if job is None:
             return WorkerRun(False, None, "idle")
-        provider = self.providers.get(job.model_id)
+        provider = self._provider_for_model(job.model_id)
         if provider is None:
             self._complete(job, error_code="model_not_allowlisted")
             return WorkerRun(True, job.job_id, "failed", "model_not_allowlisted")
