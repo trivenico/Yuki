@@ -117,6 +117,17 @@ class AgentActivationRegistry:
             raise ValueError(f"{field}_invalid")
         return value.strip()
 
+    @staticmethod
+    def _timestamp(now: datetime | None) -> str:
+        if now is None:
+            value = datetime.now(timezone.utc)
+        elif (not isinstance(now, datetime) or now.tzinfo is None
+              or now.utcoffset() is None):
+            raise ValueError("activation_timestamp_must_be_timezone_aware")
+        else:
+            value = now
+        return value.astimezone(timezone.utc).isoformat()
+
     def _approved_binding(self, agent_id: str, version: str, digest: str):
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
@@ -156,7 +167,7 @@ class AgentActivationRegistry:
                 (not isinstance(expected_active_version, str) or not _VERSION.fullmatch(expected_active_version))):
             raise ValueError("expected_active_version_invalid")
         record, _ = self._approved_binding(agent_id, version, expected_digest)
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = self._timestamp(now)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute(
@@ -191,7 +202,7 @@ class AgentActivationRegistry:
         record, _ = self._approved_binding(agent_id, target_version, expected_digest)
         if not isinstance(expected_active_version, str) or not _VERSION.fullmatch(expected_active_version):
             raise ValueError("expected_active_version_invalid")
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = self._timestamp(now)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
@@ -223,7 +234,7 @@ class AgentActivationRegistry:
         actor_id = self._validate_identity(actor_id, "actor_id")
         if not isinstance(agent_id, str) or not _AGENT_ID.fullmatch(agent_id):
             raise ValueError("agent_id_invalid")
-        timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        timestamp = self._timestamp(now)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = db.execute(
