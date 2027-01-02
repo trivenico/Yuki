@@ -28,3 +28,27 @@ A future host composition must authenticate the owner through the trusted host, 
 ## Limits
 
 This supervisor serializes calls to one worker instance; it is not a fleet-wide admission controller. Process memory quotas, host-wide worker quotas, reservation/job dual-heartbeat integration, and end-to-end launcher lifecycle wiring remain separate production acceptance work.
+
+
+## Authenticated host composition
+
+`automation/local_inference_host.py` provides the first explicit composition
+boundary for a local worker. It accepts a live owner session token, resolves
+the principal through `BuiltInAuthService`, checks that the selected device is
+actively owned by that principal, reads the bearer token from the native
+`DeviceCredentialStore`, and authenticates that token against the pairing
+database again before constructing `LocalInferenceWorker`.
+
+The owner ID is derived only from the authenticated session; callers cannot
+select an arbitrary owner namespace. The jobs service must reference the exact
+same pairing-service instance. A missing/expired session, inactive or
+foreign-owned device, missing vault credential, revoked token, or owner/device
+mismatch prevents worker construction. The host module starts no threads and
+does not start automatically from the web launcher.
+
+This is a composition primitive, not yet a standalone worker command or
+managed service. A production host still needs explicit CLI/desktop lifecycle
+integration, provider configuration from trusted local settings, health and
+readiness reporting, startup rollback, deterministic shutdown, and
+reservation-bound admission before queued jobs can be dispatched. The API's
+fail-closed admission behavior remains unchanged.
