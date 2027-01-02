@@ -982,3 +982,13 @@ These are dependency constraint updates, not evidence that every optional voice 
 - Added `test_falsey_injected_resource_profile_builder_is_honored` in `tests/test_intelligence_status.py`. This complements the resource-probe exception fallback test and protects deterministic callers/test harnesses from surprising behavior.
 - Commits: `08c85daad282f174e163f6c8d8d2ad5ccd2586ff` (implementation), `da6f3d5c65cf6ad5fc58b04807ad38d5e3baae56` (regression test).
 - Exact-head CI and the full supported-platform matrix remain required; no local test execution is claimed.
+
+
+
+## Engineering checkpoint — 2 January 2027 (main-branch protection verification)
+
+- Queried the GitHub branch resource for `main` at commit `eb37aea3e6eae088bafce0a1d01d5ef73a820ea9`.
+- GitHub reported `protected=false`, protection disabled, and no required status checks. This is a production-governance gap: a direct push can update the release branch without enforced CI gates.
+- Required repository configuration before production release: protect `main`; require the supported quality-gate and security workflows to pass; require review for changes to security-sensitive paths; dismiss stale approvals after new commits; restrict force-push and branch deletion; and require administrators to follow the same policy where supported.
+- The available repository connector can inspect this setting but does not expose the repository-administration operation needed to enable branch protection. No claim is made that protection was enabled. A repository administrator must apply and verify the rules in GitHub settings.
+- At this checkpoint, 17 push workflows for the exact main head were queued and the combined commit status contained no status entries. Treat CI as pending, not passing.
