@@ -277,6 +277,25 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         self.assertTrue(messages)
         self.assertNotIn("sensitive provider endpoint", repr(messages))
 
+
+    def test_worker_is_closed_when_supervisor_is_interrupted(self):
+        class InterruptedWorker(FakeWorker):
+            def __init__(self):
+                super().__init__([])
+                self.close_calls = 0
+
+            def run_once(self):
+                raise KeyboardInterrupt()
+
+            def close(self):
+                self.close_calls += 1
+
+        worker = InterruptedWorker()
+        supervisor = InferenceWorkerSupervisor(worker, wait=lambda _: None)
+        with self.assertRaises(KeyboardInterrupt):
+            supervisor.run_forever()
+        self.assertEqual(worker.close_calls, 1)
+
     def test_rejects_non_finite_or_unbounded_configuration(self):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
             with self.subTest(value=value), self.assertRaises(ValueError):
