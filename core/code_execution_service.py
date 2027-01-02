@@ -114,6 +114,8 @@ class CodeExecutionService:
             ).encode("utf-8", errors="strict")
         except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
             raise CodeExecutionContractError("tool_payload_must_be_bounded_json_data") from exc
+        if len(encoded) > max_total_text_bytes:
+            raise CodeExecutionContractError("tool_payload_encoded_budget_exceeded")
         return len(encoded)
 
     def execute(
