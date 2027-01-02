@@ -14,7 +14,7 @@ _ALLOWED_CAPABILITIES = frozenset({
     "text", "local_inference", "per_task_routing", "official_cli",
     "model_discovery", "multi_provider_routing",
 })
-_LOCAL_PRIVACY = frozenset({"local", "local_runtime", "local_only"})
+_LOCAL_PRIVACY = frozenset({"local", "local_runtime", "local_only", "loopback_only"})
 _CLOUD_PRIVACY = frozenset({"cloud_provider", "third_party_gateway", "task_policy"})
 _KNOWN_PRIVACY = _LOCAL_PRIVACY | _CLOUD_PRIVACY | frozenset({"local_or_configured_endpoint", "unknown"})
 _MAX_REQUIRED_CAPABILITIES = 6
