@@ -139,6 +139,16 @@ class CodeExecutionServiceTests(unittest.TestCase):
             )
         self.assertEqual(self.dispatched, [])
 
+    def test_non_boolean_cancellation_signal_fails_closed(self):
+        for malformed in (None, 0, 1, "", "false"):
+            with self.subTest(signal=malformed):
+                with self.assertRaisesRegex(CodeExecutionAuthorizationError, "cancelled_before_start"):
+                    self.service().execute(
+                        self.request, self.grant, dispatch_tool=self.dispatch,
+                        cancellation_requested=lambda value=malformed: value,
+                    )
+        self.assertEqual(self.dispatched, [])
+
     def test_cancellation_rechecked_after_executor_starts(self):
         checks = iter((False, True))
         result = self.service().execute(
