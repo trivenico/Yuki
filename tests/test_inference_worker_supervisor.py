@@ -255,6 +255,28 @@ class InferenceWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(stats.stopped_reason, "device_authentication_failed")
         self.assertEqual(worker.close_calls, 1)
 
+    def test_shutdown_failure_is_reported_without_exception_details(self):
+        class BrokenCloseWorker(FakeWorker):
+            def close(self):
+                raise RuntimeError("sensitive provider endpoint")
+
+        messages = []
+        class Logger:
+            def error(self, message, *args):
+                messages.append((message, args))
+            def warning(self, *args):
+                pass
+
+        stop = threading.Event()
+        stats = InferenceWorkerSupervisor(
+            BrokenCloseWorker([]), stop_event=stop,
+            wait=lambda _: stop.set(), logger=Logger(),
+        ).run_forever()
+        self.assertEqual(stats.stopped_reason, "worker_shutdown_failed")
+        self.assertEqual(stats.transient_errors, 1)
+        self.assertTrue(messages)
+        self.assertNotIn("sensitive provider endpoint", repr(messages))
+
     def test_rejects_non_finite_or_unbounded_configuration(self):
         for value in (float("nan"), float("inf"), True, 0.01, 61):
             with self.subTest(value=value), self.assertRaises(ValueError):
