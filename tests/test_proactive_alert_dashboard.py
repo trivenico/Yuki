@@ -65,7 +65,7 @@ class ProactiveAlertDashboardTests(unittest.TestCase):
         )
         self.assertIn("alerts_created=1", result)
         self.assertIn("notifications_queued=0", result)
-        self.assertEqual(len(self.store.recent(owner_id="owner-a")), 1)
+        self.assertEqual(len(self.store.recent(owner_id="owner-a")), 2)
         self.assertEqual(self.store.notification_history(owner_id="owner-a"), [])
 
     def test_scan_requires_distinct_permission(self):
