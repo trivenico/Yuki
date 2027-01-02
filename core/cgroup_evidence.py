@@ -89,6 +89,8 @@ def _parse_cpu_max(value: str) -> tuple[int | None, int]:
     if period <= 0:
         raise SandboxRuntimeError("cgroup cpu.max period must be positive")
     quota = None if fields[0] == "max" else _parse_limit(fields[0], "CPU")
+    if quota is not None and quota <= 0:
+        raise SandboxRuntimeError("cgroup CPU quota must be positive or unlimited")
     return quota, period
 
 
