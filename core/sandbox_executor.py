@@ -6,6 +6,7 @@ that a Docker daemon provides independently verified isolation.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import re
 from typing import Callable
 
@@ -62,7 +63,7 @@ class SandboxExecutionResult:
         if (
             isinstance(self.duration_seconds, bool)
             or not isinstance(self.duration_seconds, (int, float))
-            or not __import__("math").isfinite(self.duration_seconds)
+            or not math.isfinite(self.duration_seconds)
             or self.duration_seconds < 0
         ):
             raise ValueError("duration_seconds must be a finite non-negative number")
