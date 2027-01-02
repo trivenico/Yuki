@@ -154,6 +154,66 @@ def _parse_package_json(raw: bytes) -> dict[str, Any]:
 
 
 
+def _parse_runtime_marker(name: str, raw: bytes) -> dict[str, Any]:
+    """Inventory exact runtime pins from common version marker files only."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        return {"status": "unknown", "declarations": [], "detail": "runtime marker is not UTF-8"}
+    if len(text) > 4096:
+        return {"status": "unknown", "declarations": [], "detail": "runtime marker exceeds size limit"}
+    declarations = []
+    unknown = False
+
+    def add(runtime: str, version: str) -> None:
+        nonlocal unknown
+        if version.startswith("v") and runtime == "node":
+            version = version[1:]
+        if not re.fullmatch(r"\d+(?:\.\d+){0,5}", version) or len(version) > 64:
+            unknown = True
+            return
+        declarations.append({
+            "ecosystem": runtime + "-runtime",
+            "name": runtime,
+            "specifier": "==" + version,
+            "group": "runtime-marker",
+        })
+
+    if name in {".nvmrc", ".node-version"}:
+        lines = [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        if len(lines) != 1:
+            unknown = True
+        else:
+            add("node", lines[0])
+    elif name == ".python-version":
+        lines = [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        if len(lines) != 1:
+            unknown = True
+        else:
+            add("python", lines[0])
+    elif name == ".tool-versions":
+        lines = text.splitlines()
+        if len(lines) > 64:
+            unknown = True
+        for line in lines[:64]:
+            parts = line.split()
+            if not parts or line.lstrip().startswith("#"):
+                continue
+            if len(parts) != 2 or parts[0] not in {"nodejs", "python"}:
+                unknown = True
+                continue
+            add("node" if parts[0] == "nodejs" else "python", parts[1])
+    else:
+        return {"status": "unknown", "declarations": [], "detail": "unsupported runtime marker"}
+    if not declarations:
+        unknown = True
+    return {
+        "status": "unknown" if unknown else "partial",
+        "declarations": declarations[:64],
+        "detail": "exact numeric runtime pins only; aliases, ranges and tool-specific version syntax are unresolved",
+    }
+
+
 def _parse_setup_cfg(raw: bytes) -> dict[str, Any]:
     """Inventory setuptools requirements without evaluating setup code."""
     parser = configparser.ConfigParser(interpolation=None, strict=True, delimiters=("=",), empty_lines_in_values=False)
@@ -329,7 +389,8 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
             unresolved.append({"path": path, "reason": "aggregate_size_limit"})
             break
         total += size
-        if name not in {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg"} and not (name.startswith("requirements-") and name.endswith(".txt")):
+        runtime_marker = name in {".nvmrc", ".node-version", ".python-version", ".tool-versions"}
+        if not runtime_marker and name not in {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg"} and not (name.startswith("requirements-") and name.endswith(".txt")):
             unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_manifest_format"})
             continue
         try:
@@ -339,7 +400,13 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
         except Exception:
             unresolved.append({"path": path, "blob_sha": sha, "reason": "blob_fetch_or_verification_failed"})
             continue
-        parsed = (_parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") and name.endswith(".txt") else _parse_package_json(raw) if name == "package.json" else _parse_pyproject_toml(raw) if name == "pyproject.toml" else _parse_setup_cfg(raw))
+        parsed = (
+            _parse_runtime_marker(name, raw) if runtime_marker
+            else _parse_requirements(raw) if name == "requirements.txt" or name.startswith("requirements-") and name.endswith(".txt")
+            else _parse_package_json(raw) if name == "package.json"
+            else _parse_pyproject_toml(raw) if name == "pyproject.toml"
+            else _parse_setup_cfg(raw)
+        )
         for declaration in parsed["declarations"]:
             declarations.append({**declaration, "source_path": path, "blob_sha": sha})
         manifests.append({"path": path, "blob_sha": sha, "format": name, "status": parsed["status"], "detail": parsed["detail"]})
