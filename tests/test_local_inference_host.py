@@ -75,16 +75,13 @@ class LocalInferenceHostTests(unittest.TestCase):
         return build_local_inference_worker(**values)
 
     def test_builds_worker_only_after_session_owner_and_pairing_checks(self):
-        worker = self.build()
+        providers = {"local-model": object()}
+        worker = self.build(providers=providers)
         self.assertEqual(self.factory_calls, ["owner-1"])
         self.assertIs(worker.args[0], self.jobs)
         self.assertEqual(worker.args[1], "d" * 32)
-        self.assertIs(worker.args[2]["local-model"], self.build_providers()["local-model"])
+        self.assertIs(worker.args[2], providers)
         self.assertEqual(self.store.requested_device, "device-1")
-
-    @staticmethod
-    def build_providers():
-        return {"local-model": object()}
 
     def test_rejects_missing_or_expired_owner_session_before_vault_access(self):
         self.auth.principal = None
