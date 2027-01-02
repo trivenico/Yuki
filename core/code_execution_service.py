@@ -62,8 +62,11 @@ class CodeExecutionService:
         if not isinstance(value, Mapping):
             raise CodeExecutionContractError("tool arguments and results must be mappings")
         try:
+            payload = dict(value)
+            if any(not isinstance(key, str) for key in payload):
+                raise CodeExecutionContractError("tool payload keys must be strings")
             encoded = json.dumps(
-                dict(value), sort_keys=True, separators=(",", ":"),
+                payload, sort_keys=True, separators=(",", ":"),
                 ensure_ascii=False, allow_nan=False,
             ).encode("utf-8", errors="strict")
         except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
@@ -108,12 +111,14 @@ class CodeExecutionService:
                         raise CodeExecutionContractError("execution_tool_call_limit_reached")
                     state["calls"] += 1
 
-                operation_state = {"called": False}
+                operation_lock = threading.Lock()
+                operation_state = {"called": False, "result": None}
 
                 def operation() -> Mapping[str, object]:
-                    if operation_state["called"]:
-                        raise CodeExecutionAuthorizationError("tool_operation_replayed")
-                    operation_state["called"] = True
+                    with operation_lock:
+                        if operation_state["called"]:
+                            raise CodeExecutionAuthorizationError("tool_operation_replayed")
+                        operation_state["called"] = True
                     if self._cancelled(cancellation_requested):
                         raise CodeExecutionAuthorizationError("execution_cancelled_before_tool_dispatch")
                     result = dispatch_tool(tool_name, dict(arguments))
@@ -122,6 +127,7 @@ class CodeExecutionService:
                         if state["result_bytes"] + result_bytes > request.max_result_bytes:
                             raise CodeExecutionContractError("execution_tool_result_budget_exceeded")
                         state["result_bytes"] += result_bytes
+                    operation_state["result"] = dict(result)
                     return dict(result)
 
                 # The trusted verifier must linearize grant/revocation validation
@@ -133,6 +139,8 @@ class CodeExecutionService:
                     raise CodeExecutionAuthorizationError("grant_verifier_did_not_dispatch_operation")
                 if not isinstance(authorized_result, Mapping):
                     raise CodeExecutionContractError("grant_verifier_returned_invalid_tool_result")
+                if self._canonical_size(authorized_result) != self._canonical_size(operation_state["result"]):
+                    raise CodeExecutionAuthorizationError("grant_verifier_result_mismatch")
                 return dict(authorized_result)
 
             result = self._executor.execute(
