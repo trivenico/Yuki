@@ -197,7 +197,7 @@ class StageEvidenceReceiptStore:
                             row["signature_hex"], self._signature(key, canonical)
                         )
                     )
-                except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                except (TypeError, ValueError, KeyError, json.JSONDecodeError, RecursionError):
                     valid = False
                 if not valid:
                     db.rollback()
