@@ -840,3 +840,11 @@ Canonical `main` was re-read at `02772ad381b8ba7b8cf90ca874c05c2b606d1bc0`.
 - Issue #368 remains open for complete ecosystem/dependency analysis and Windows/Linux conformance tests. npm semver, transitive resolution, scripts, workspaces and native build requirements are not claimed as supported.
 - Existing inference admission (#576), worker lifecycle (#559), persistence (#339), and Windows private SQLite (#269) release gates remain open. Yuki is not declared production-ready.
 - No PR was created or merged for this checkpoint.
+
+### Follow-up — package.json Node.js engine compatibility (2 January 2027)
+
+- Mainline now inventories package.json engines.node declarations using a narrow numeric-comparison grammar, including common whitespace conjunctions such as >=20 <23.
+- The compatibility assessor evaluates those declarations only when the caller supplies an explicit trusted Node.js host version. Missing host runtime metadata remains unknown.
+- npm, pnpm and yarn engine constraints remain unresolved; npm semver operators, dependency resolution, scripts and workspaces are not claimed as supported.
+- Regression tests were added for direct compatibility assessment and package.json manifest inspection. These tests have been committed, but no completed exact-head CI result or local test execution is available in this connector session.
+- Issue #368 remains open for broader ecosystem and cross-platform acceptance.
