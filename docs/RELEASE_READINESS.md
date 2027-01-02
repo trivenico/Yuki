@@ -965,3 +965,12 @@ These are dependency constraint updates, not evidence that every optional voice 
 - Owner erasure needs cross-process operation fencing, durable tombstones, verified per-owner key deletion, crash-safe retry and proof that other owners' data remains intact.
 - Windows/Linux packaging, signed release artifacts, first-run acceptance, platform security checks and release branch protection remain separate release gates.
 - AGI/ASI remains a capability-engineering objective, not an achieved-state claim. Report only capabilities with implemented runtime paths, evaluation evidence, explicit authorization boundaries and failure-mode tests.
+
+
+## Engineering checkpoint — 2 January 2027 (intelligence resource-probe failure handling)
+
+- Hardened `intelligence/status.py`: if the host resource-profile probe raises an ordinary exception, the read-only status report now degrades to a bounded `unknown` profile instead of failing the entire status command. Exception messages are not exposed, avoiding accidental disclosure of host paths or implementation details.
+- Added `test_resource_profile_failure_degrades_to_unknown_without_leaking_error` in `tests/test_intelligence_status.py`, covering the unknown fallback, missing memory value, unavailable detection marker and non-disclosure of a simulated private path.
+- The CLI already exposes this through `yuki intelligence status`; `main.py` remains the lightweight lazy dispatcher and did not need a new eager integration.
+- Direct main commits: `6fe489965e0bd2a42a90005c9700a3a67735fc09` (implementation) and `3725d9697ccabd1bca2c3c8befa14df1a426054f` (regression test).
+- Exact-head CI must complete before this change is treated as verified. No local test execution is claimed.
