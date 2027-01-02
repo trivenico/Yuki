@@ -299,3 +299,28 @@ Re-read the canonical `main` entrypoint and inference API at this exact reposito
 
 The next implementation gate remains a separate owner-session-authorized admission coordinator with immutable idempotent intent, encrypted provider outcomes, exact reservation-generation binding, bounded ambiguous-outcome recovery, and fault-injection/concurrency coverage. Keep production admission disabled until exact-head supported-platform CI and those acceptance tests pass.
 
+## Mainline revalidation — 2 January 2027
+
+**Canonical main reviewed:** `6fbd280e90bfd723b1de9cc0eb532c3e843ff551`.
+
+The current implementation deliberately rejects production reservation-backed job creation and retry with HTTP 503 `reservation_bound_admission_unavailable`. The API returns before calling `create_job()` or `retry_job()`, and API regression tests assert that no unbound job is created. This guard is required because reservation-enforced `claim_next()` only considers jobs carrying a reservation ID and fencing generation.
+
+The worker operation journal remains claim-bound. `begin_reservation_operation()` requires a live job claim for `reserve`, `bind`, and `renew`; provider outcomes are tied to the original claim credential. Do not relax this contract to admit queued jobs. The owner-facing admission protocol must be a separate capability, authenticated from the owner session and issued by the trusted host—not a client-supplied worker lease.
+
+The current `bind_reservation()` path supports exact-generation retries: a still-queued job can be rebound idempotently only when both reservation ID and fencing token match, and the reservation ledger confirms that exact generation remains active. A different ID or generation is rejected. Regression coverage is in `tests/test_inference_jobs.py`.
+
+### Next implementation boundary
+
+1. Define a dedicated admission-intent record with immutable owner, device, job, model/resource-policy digest, idempotency key, and state. Do not overload the claim-bound worker journal.
+2. Derive resource requirements from trusted server-side model/device policy, not untrusted client-supplied capacity values.
+3. Persist intent and a stable provider idempotency identity before calling the reservation ledger. Keep reservation secrets encrypted with operation-specific AAD; never expose them through public job serialization or logs.
+4. Execute provider mutation outside the jobs transaction, then persist the exact reservation ID and fencing generation. Bind only if the job is still queued, owned by the same owner, paired to the same device, and the exact ledger generation remains active.
+5. Make cancellation and revocation win safely against late provider outcomes. Compensation must release only the exact owner/device/job/reservation/generation tuple.
+6. Treat timeout or lost provider response as an unknown outcome. Resolve it using provider idempotency lookup or authoritative ledger inspection; never create a second reservation by assumption.
+7. Add crash injection at every jobs-database and ledger boundary, duplicate/conflicting idempotency tests, capacity races, cancellation/revocation races, restart recovery, and cross-owner/device isolation. Preserve the jobs DB → reservation ledger lock order and avoid claims of distributed atomicity.
+
+### Current verification status
+
+The canonical branch SHA was verified from GitHub. The exact-head push workflow query returned queued workflows and no completed pass was established in this review. No local tests were run. The admission guard must remain until the separate coordinator, recovery tests, supported-platform CI, and worker lifecycle acceptance are complete.
+
+**Decision:** do not merge PR #1088 wholesale. Its base is a feature branch, and its older operation contract predates the current mainline journal and authorization checks. Recover focused ideas only after adapting and testing them on canonical main.
