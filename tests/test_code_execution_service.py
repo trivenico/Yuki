@@ -140,9 +140,11 @@ class CodeExecutionServiceTests(unittest.TestCase):
         self.assertEqual(self.dispatched, [])
 
     def test_tool_result_budget_is_enforced(self):
+        small_request = replace(self.request, max_result_bytes=4)
+        small_grant = replace(self.grant, manifest_sha256=small_request.manifest_sha256)
         with self.assertRaisesRegex(Exception, "tool_result_budget_exceeded"):
             self.service().execute(
-                replace(self.request, max_result_bytes=4), self.grant,
+                small_request, small_grant,
                 dispatch_tool=self.dispatch, cancellation_requested=lambda: False,
             )
         self.assertEqual(len(self.dispatched), 1)
