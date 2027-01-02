@@ -40,7 +40,12 @@ def _matches_spec(version_value: str, spec: str) -> tuple[bool | None, str]:
     actual = _version(version_value)
     if actual is None:
         return None, "installed_version_not_numeric"
-    clauses = [part.strip() for part in spec.split(",")]
+    # Node.js engines commonly use whitespace-separated conjunctions
+    # (for example, ">=20 <23"); Python-style declarations use commas.
+    clauses = [
+        part.strip()
+        for part in re.split(r",|\\s+(?=(?:>=|<=|==|!=|>|<))", spec.strip())
+    ]
     if not clauses or len(clauses) > 8:
         return None, "unsupported_version_specifier"
     for clause in clauses:
