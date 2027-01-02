@@ -276,6 +276,8 @@ class OllamaProvider:
                     if chunk["done"]:
                         done = True
                         finish_reason = chunk.get("done_reason", "stop")
+                        if not isinstance(finish_reason, str) or len(finish_reason) > 64:
+                            raise RuntimeError("Ollama returned an invalid completion reason.")
                         break
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError("Local Ollama streaming request failed; redirects are not followed.") from exc
