@@ -36,6 +36,25 @@ class LocalWorkerTests(unittest.TestCase):
   with self.assertRaisesRegex(TypeError,"production_executor_requires_exact_OllamaProvider"):
    LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider})
 
+ def test_worker_rejects_malformed_device_credentials_at_construction(self):
+  invalid_tokens = (
+   "",
+   "short",
+   "!" * 43,
+   "a" * 42 + "=",
+   "a" * 42 + " ",
+   chr(0xD800) * 20,
+   "a" * 257,
+  )
+  for token in invalid_tokens:
+   with self.subTest(token_length=len(token)), self.assertRaisesRegex(
+    ValueError, "invalid_device_credential"
+   ):
+    LocalInferenceWorker(
+     self.jobs, token, {"local/model": self.provider},
+     provider_executor=InlineProviderExecutor(),
+    )
+
  def test_idle_without_jobs(self):
   result=self.worker.run_once(); self.assertEqual(result.status,"idle"); self.assertFalse(result.claimed)
  def test_runs_allowlisted_model(self):
