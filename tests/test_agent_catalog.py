@@ -27,7 +27,7 @@ class AgentManifestStoreTests(unittest.TestCase):
 
     def test_catalog_rejects_naive_timestamps_for_all_transitions(self):
         naive = datetime(2027, 1, 2, 12, 0, 0)
-        manifest = self.valid_manifest()
+        manifest = dict(self.manifest)
         with self.assertRaisesRegex(ValueError, "timestamp_must_be_timezone_aware"):
             self.store.submit(owner_id="owner-1", manifest=manifest, now=naive)
 
