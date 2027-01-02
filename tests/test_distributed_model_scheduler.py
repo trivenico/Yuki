@@ -153,6 +153,21 @@ class DistributedModelSchedulerTests(unittest.TestCase):
             self.scheduler.plan(requirements, [sufficient]).device_id
         )
 
+    def test_explicit_subcore_requirement_does_not_need_legacy_whole_core_value(self):
+        requirements = ModelRequirements(
+            "org/model", memory_bytes=1000, cpu_cores=0, cpu_millicores=250
+        )
+        record = device("quarter", ram=4000)
+        record["capabilities"]["cpu_millicores"] = 250
+
+        result = self.scheduler.plan(requirements, [record])
+
+        self.assertEqual(result.device_id, "quarter")
+
+    def test_legacy_cpu_requirement_still_requires_positive_whole_cores(self):
+        with self.assertRaisesRegex(ValueError, "invalid_cpu_cores"):
+            ModelRequirements("org/model", memory_bytes=1000, cpu_cores=0)
+
     def test_subcore_devices_are_rejected_for_one_full_core_workloads(self):
         requirements = ModelRequirements(
             "org/model", memory_bytes=1000, cpu_millicores=1000
