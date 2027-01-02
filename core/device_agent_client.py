@@ -155,7 +155,7 @@ def _read_cgroup_int(path: Path) -> int | None:
             return None
         value = int(raw)
         return value if 0 <= value <= 2**60 else None
-    except (OSError, ValueError):
+    except (OSError, UnicodeError, ValueError):
         return None
 
 
