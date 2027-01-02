@@ -1019,3 +1019,12 @@ These are dependency constraint updates, not evidence that every optional voice 
 - Commits: `de088f4c9d94103cacb51899f9aa7d7f28a466c6` (source), `95ca05c3b4c12ce83ac7dce6ba1de338af423404` (tests).
 - Verification is limited to GitHub source read-back. No local tests were run; GitHub Actions and combined commit status have not yet reported a run/status for the exact test commit.
 - This is timestamp-contract hardening only. It does not close device-revocation, inference-admission, Windows acceptance, or overall production-readiness gates.
+
+
+## Engineering checkpoint — 2 January 2027 (device-agent timestamp contract)
+
+- Hardened `core/device_agent.py` timestamp serialization to reject non-datetime and naive datetime values and normalize timezone-aware values to UTC, matching the device-pairing persistence boundary.
+- Added `tests/test_device_agent_timestamp_contract.py` for naive-value rejection, invalid input rejection, and non-UTC offset normalization.
+- Commits: `7f676dbd1f42587f27d7590a8a0a4e7db245a659` (source), `718c8500742e8d44867f3e4f7509ee649b2c17d2` (tests).
+- GitHub source read-back confirms the source and test files are present on `main`. Exact-head Actions currently show 17 queued workflows and no completed conclusions; combined status is empty. No local test run or CI pass is claimed.
+- This is timestamp-contract hardening only. It does not close device revocation, pre-claim inference admission, Windows acceptance, or overall production-readiness gates.
