@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
+import re
 import threading
 import time
 from typing import Callable, Mapping, TYPE_CHECKING
@@ -84,7 +85,10 @@ class LocalInferenceWorker:
             raise TypeError("jobs_must_provide_claim_and_completion")
         if type(getattr(jobs, "lease_seconds", None)) is not int:
             raise TypeError("jobs_must_expose_integer_lease_seconds")
-        if not isinstance(device_token, str) or not 20 <= len(device_token) <= 256:
+        if (
+            not isinstance(device_token, str)
+            or re.fullmatch(r"[A-Za-z0-9_-]{20,256}", device_token) is None
+        ):
             raise ValueError("invalid_device_credential")
         if not isinstance(providers, Mapping) or not 1 <= len(providers) <= 32:
             raise ValueError("configure_between_1_and_32_model_providers")
