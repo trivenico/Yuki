@@ -7,6 +7,7 @@ must enforce process isolation, hard deadlines, memory/CPU limits and terminatio
 from __future__ import annotations
 
 import json
+import math
 import threading
 from collections.abc import Mapping
 from typing import Callable
