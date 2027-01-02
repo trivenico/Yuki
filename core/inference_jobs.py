@@ -950,7 +950,8 @@ class InferenceJobService:
   return changed
 
  def cancel_job(self,owner_id,job_id):
-  if not isinstance(owner_id,str) or not owner_id.strip() or len(owner_id)>128:
+  if (not isinstance(owner_id,str) or not owner_id.strip()
+      or not _is_utf8_bounded(owner_id,128)):
    raise ValueError("invalid_owner")
   if not isinstance(job_id,str) or not re.fullmatch(r"[0-9a-f]{32}",job_id):
    raise ValueError("invalid_job_id")
