@@ -613,3 +613,29 @@ AGI/ASI remain capability targets, not achieved properties. Implement and evalua
 ### Change and release status
 
 This checkpoint records repository inspection and exact-head CI evidence. It does not change runtime behavior. No new PR was created and no PR or branch was merged. No local tests were executed through the GitHub connector. Production readiness remains unverified; the quality gate and native desktop workflow were still queued in this snapshot, and Windows storage remains a release blocker.
+
+
+## Engineering checkpoint — Windows branch and integration triage (2 January 2027)
+
+Current main before this note: `b4ad79c6da8c5193f5f040f95b97e87ec24e2c12`.
+
+### Windows SQLite candidate review
+
+Compared current `core/sqlite_file_security.py` with the discovered branches `fix/portable-windows-handle-reads` and `fix/portable-windows-reparse-paths`. Both branches contain the same older implementation: it describes Windows ACLs as the responsibility of the user profile/deployment installer, checks only whether the final path is a symlink, opens the database by pathname, then closes the file descriptor before SQLite opens it. It does not establish protected DACL ownership/access rules, validate the parent chain against reparse substitution, pin a no-delete-share handle for the SQLite connection lifetime, or secure WAL/SHM/journal sidecars. This is materially weaker than current main's intentional fail-closed policy and must not be copied or merged as a Windows fix.
+
+The targeted Windows test branch names include pinned-root replacement, parent-root replacement, reader mutation detection, pre-existing writer mutation, and nested handle cleanup. They are useful test-discovery leads, but the expected test module path was not present at the guessed location on those branches; inspect their actual changed-file manifests before claiming those tests exist or porting them.
+
+### Mainline integration comparisons
+
+- Worker fleet branch `integration/posix-ready-worker-fleet`: 488 commits ahead, 2,745 behind main; 165 changed files. Its broad runtime, worker, API and workflow surface is not a safe wholesale merge.
+- Reservation cancellation branch `fix/inference-cancel-releases-reservation-20261121`: 289 ahead, 2,852 behind; 13 changed files. The PR #1088 saga remains useful as design input but predates current encrypted journal integration and cannot be merged as-is.
+- Skill/desktop integration branch `fix/quality-gate-skill-and-desktop-contracts`: 1,710 ahead, 2,745 behind; compare response capped at 300 changed files.
+- Owner-memory erasure branch `privacy/owner-memory-erasure-clean`: 1,692 ahead, 2,745 behind; compare response capped at 300 changed files.
+
+These comparisons are against main, not the PRs' configured parent branches. No candidate was merged. The currently closed PR #1614 was checked and is not an open dependency candidate; no dependency changes were made from it.
+
+### Next safe implementation gate
+
+A real Windows fix must be designed around a connection factory that owns both the SQLite connection and a validated native handle for the entire connection lifetime, with ACL and file identity verified from handles rather than pathname-only checks. WAL/SHM/journal handling and cleanup under exceptions/process crashes must be explicit. Until a non-elevated Windows runner can exercise ACL and adversarial replacement races, the current fail-closed guard stays enabled.
+
+This is a source/branch triage checkpoint only. No runtime code or dependency was changed, no PR was created or merged, and no production readiness claim is made.
