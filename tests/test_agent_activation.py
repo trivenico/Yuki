@@ -200,5 +200,54 @@ class AgentActivationRegistryTests(unittest.TestCase):
         self.assertIsNone(self.registry.get_active(agent_id="research"))
 
 
+    def test_lifecycle_rejects_naive_timestamps_without_mutating_state(self):
+        first = self.publish("1.0.0")
+        second = self.publish("1.1.0")
+        third = self.publish("1.2.0")
+        naive = datetime(2026, 12, 7, 12, 0, 0)
+
+        with self.assertRaisesRegex(
+            ValueError, "activation_timestamp_must_be_timezone_aware"
+        ):
+            self.registry.activate(
+                actor_id="admin", agent_id="research", version="1.2.0",
+                expected_digest=third["digest"], expected_active_version=None,
+                now=naive,
+            )
+
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.0.0",
+            expected_digest=first["digest"], expected_active_version=None,
+            now=self.now,
+        )
+        self.registry.activate(
+            actor_id="admin", agent_id="research", version="1.1.0",
+            expected_digest=second["digest"], expected_active_version="1.0.0",
+            now=self.now,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "activation_timestamp_must_be_timezone_aware"
+        ):
+            self.registry.rollback(
+                actor_id="admin", agent_id="research", target_version="1.0.0",
+                expected_digest=first["digest"], expected_active_version="1.1.0",
+                now=naive,
+            )
+        with self.assertRaisesRegex(
+            ValueError, "activation_timestamp_must_be_timezone_aware"
+        ):
+            self.registry.deactivate(
+                actor_id="admin", agent_id="research", expected_version="1.1.0",
+                expected_digest=second["digest"], now=naive,
+            )
+
+        self.assertEqual(self.registry.get_active(agent_id="research")["version"], "1.1.0")
+        self.assertEqual(
+            [event["action"] for event in self.registry.audit(agent_id="research")],
+            ["activated", "activated"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
