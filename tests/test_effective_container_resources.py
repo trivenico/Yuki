@@ -10,6 +10,8 @@ from core.device_agent_client import (
     _effective_cpu_millicores,
     _effective_linux_memory,
     _linux_cgroup_paths,
+    _read_cgroup_int,
+    _read_cgroup_limit,
     _unescape_mountinfo_path,
 )
 
@@ -36,6 +38,27 @@ class EffectiveContainerResourceTests(unittest.TestCase):
             )
         self.assertEqual(total, 2 * 1024**3)
         self.assertEqual(available, 2 * 1024**3)
+
+    def test_oversized_cgroup_scalars_are_rejected_without_unbounded_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            current = root / "memory.current"
+            current.write_text("1" * 129, encoding="ascii")
+            limit = root / "memory.max"
+            limit.write_text("2" * 129, encoding="ascii")
+            self.assertIsNone(_read_cgroup_int(current))
+            self.assertEqual(_read_cgroup_limit(limit, unlimited_token="max"), (False, None))
+
+    def test_oversized_current_usage_fails_closed_for_finite_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "memory.max").write_text(str(2 * 1024**3), encoding="ascii")
+            (root / "memory.current").write_text("1" * 129, encoding="ascii")
+            total, available = _effective_linux_memory(
+                16 * 1024**3, 12 * 1024**3, paths={"v2": root}
+            )
+        self.assertEqual(total, 2 * 1024**3)
+        self.assertEqual(available, 0)
 
     def test_unknown_cgroup_usage_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
