@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import threading
+import uuid
 from collections.abc import Mapping
 from typing import Callable
 
@@ -36,6 +37,7 @@ class CodeExecutionService:
         executor: CodeExecutor,
         grant_verifier: ExecutionGrantVerifier,
         *,
+        audit_store,
         max_concurrent_executions: int = 2,
     ) -> None:
         if not callable(getattr(executor, "execute", None)):
@@ -46,8 +48,11 @@ class CodeExecutionService:
             raise TypeError("grant_verifier must implement verify and authorize_tool_call")
         if type(max_concurrent_executions) is not int or not 1 <= max_concurrent_executions <= 8:
             raise ValueError("max_concurrent_executions must be between 1 and 8")
+        if not callable(getattr(audit_store, "append", None)):
+            raise TypeError("audit_store must implement durable append")
         self._executor = executor
         self._grant_verifier = grant_verifier
+        self._audit_store = audit_store
         self._slots = threading.BoundedSemaphore(max_concurrent_executions)
 
     @staticmethod
@@ -166,12 +171,42 @@ class CodeExecutionService:
                         operation_state["called"] = True
                     if self._cancelled(cancellation_requested):
                         raise CodeExecutionAuthorizationError("execution_cancelled_before_tool_dispatch")
-                    result = dispatch_tool(tool_name, dict(arguments))
+                    correlation_id = str(uuid.uuid4())
+                    audit_payload = {
+                        "actor_id": request.actor_id[:200],
+                        "task_id": request.task_id[:160],
+                        "execution_id": request.execution_id[:160],
+                        "tool": tool_name,
+                    }
+                    # Durable intent precedes the tool effect. If the ledger is
+                    # unavailable or full, dispatch is never attempted.
+                    self._audit_store.append(
+                        correlation_id=correlation_id,
+                        event_type="tool_execution",
+                        outcome="started",
+                        payload=audit_payload,
+                    )
+                    try:
+                        result = dispatch_tool(tool_name, dict(arguments))
+                    except Exception:
+                        self._audit_store.append(
+                            correlation_id=correlation_id,
+                            event_type="tool_execution",
+                            outcome="failed",
+                            payload=audit_payload,
+                        )
+                        raise
                     result_bytes = self._canonical_size(result)
                     with state_lock:
                         if state["result_bytes"] + result_bytes > request.max_result_bytes:
                             raise CodeExecutionContractError("execution_tool_result_budget_exceeded")
                         state["result_bytes"] += result_bytes
+                    self._audit_store.append(
+                        correlation_id=correlation_id,
+                        event_type="tool_execution",
+                        outcome="completed",
+                        payload=audit_payload,
+                    )
                     operation_state["result"] = dict(result)
                     return dict(result)
 
