@@ -21,6 +21,14 @@ if TYPE_CHECKING:
     from core.inference_jobs import InferenceJobService
 
 
+def _is_finite_number(value) -> bool:
+    """Check numeric finiteness without leaking int-to-float overflow."""
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 class _LeaseLost(RuntimeError):
     """The worker can no longer prove ownership of its inference claim."""
 
@@ -97,7 +105,7 @@ class LocalInferenceWorker:
             heartbeat_interval = min(10.0, jobs.lease_seconds / 3.0)
         if (isinstance(heartbeat_interval, bool)
                 or not isinstance(heartbeat_interval, (int, float))
-                or not math.isfinite(heartbeat_interval)
+                or not _is_finite_number(heartbeat_interval)
                 or heartbeat_interval <= 0
                 or heartbeat_interval >= jobs.lease_seconds / 2.0):
             raise ValueError("heartbeat_interval_must_be_positive_and_below_half_lease")
@@ -148,7 +156,7 @@ class LocalInferenceWorker:
             ("error_backoff_max_seconds", error_backoff_max_seconds, 0.05, 300.0),
         ):
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value) or not low <= value <= high):
+                    or not _is_finite_number(value) or not low <= value <= high):
                 raise ValueError(name + "_out_of_bounds")
         if error_backoff_max_seconds < error_backoff_initial_seconds:
             raise ValueError("error_backoff_max_below_initial")
