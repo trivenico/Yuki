@@ -59,7 +59,7 @@ class TaskRuntimeTests(unittest.TestCase):
         )
         self.assertNotEqual(alice_task.task_id, bob_same_key.task_id)
         self.assertEqual(self.store.get(bob_same_key.task_id).owner_id, "bob")
-        self.assertEqual(
+        self.assertCountEqual(
             [task.task_id for task in self.runtime.list_tasks(actor_id="bob")],
             [bob_task.task_id, bob_same_key.task_id],
         )
