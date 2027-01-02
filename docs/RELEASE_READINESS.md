@@ -1002,3 +1002,12 @@ These are dependency constraint updates, not evidence that every optional voice 
 - This is input-contract hardening only. It does not establish that the Docker sandbox host probe, namespace enforcement, mandatory access controls, resource limits, network isolation, or cleanup are production-attested.
 - The Cloudflare Code Mode adapter remains a separate optional execution-backend feature; native Yuki authorization and approval remain authoritative.
 - Exact-head CI and supported-platform tests are pending. No local test execution or production-readiness claim is made.
+
+
+## Engineering checkpoint — 2 January 2027 (inference timestamp contract)
+
+- Hardened the shared inference-job timestamp formatter: it now rejects non-datetime and naive datetime values instead of allowing host-local timezone interpretation.
+- Added regression tests for naive and non-datetime rejection and UTC normalization of an offset-aware datetime.
+- All current inference-job timestamp call sites already pass through the service's timezone-aware clock validation; this is defense-in-depth at the shared formatting boundary, not a replacement for the service clock contract.
+- The pre-claim reservation coordinator remains unimplemented. Production inference admission remains fail-closed with `503 reservation_bound_admission_unavailable`; no worker lease or reservation fence was relaxed.
+- Exact-head CI for the resulting main commit is queued in the observed snapshot; no local test execution or passing CI result is claimed.
