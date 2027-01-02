@@ -226,11 +226,25 @@ class InferenceJobService:
    ).fetchone()
    if row is None:
     raise LookupError("job_not_found")
-   if row["status"]!="queued" or row["reservation_id"] is not None or row["reservation_fencing_token"] is not None:
+   if row["status"]!="queued":
     raise ValueError("job_not_bindable")
+   already_bound=(
+    row["reservation_id"] is not None
+    or row["reservation_fencing_token"] is not None
+   )
+   if already_bound and (
+    row["reservation_id"]!=reservation_id
+    or row["reservation_fencing_token"]!=fencing_token
+   ):
+    raise ValueError("job_reservation_binding_conflict")
    if not self.pairing.owns_active_device_in_transaction(db,owner_id,row["device_id"]):
     raise PermissionError("device_not_owned_or_paired")
    def bind(_reservation):
+    if already_bound:
+     return db.execute(
+      "SELECT * FROM inference_jobs WHERE owner_id=? AND job_id=?",
+      (owner_id,job_id),
+     ).fetchone()
     changed=db.execute(
      """UPDATE inference_jobs SET reservation_id=?,reservation_fencing_token=?,updated_at=?
         WHERE owner_id=? AND job_id=? AND status='queued'
