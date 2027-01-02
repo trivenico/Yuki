@@ -479,6 +479,12 @@ class DeviceAgentService:
             rows = db.execute(
                 """
                 SELECT device.device_id,device.name,device.created_at,device.revoked_at,
+                       EXISTS (
+                           SELECT 1 FROM device_revocation_operations AS revocation
+                           WHERE revocation.owner_id=device.owner_id
+                             AND revocation.device_id=device.device_id
+                             AND revocation.state='pending'
+                       ) AS revocation_pending,
                        state.status,state.sequence,state.reported_at,state.last_seen_at,
                        state.capabilities_json
                 FROM paired_devices AS device
@@ -493,6 +499,7 @@ class DeviceAgentService:
         history = []
         for row in rows:
             revoked = row["revoked_at"] is not None
+            revocation_pending = bool(row["revocation_pending"])
             last_seen = row["last_seen_at"]
             history.append({
                 "device_id": row["device_id"],
@@ -500,13 +507,17 @@ class DeviceAgentService:
                 "created_at": row["created_at"],
                 "revoked": revoked,
                 "revoked_at": row["revoked_at"],
+                "revocation_pending": revocation_pending,
                 "status": row["status"],
                 "sequence": row["sequence"],
                 "reported_at": row["reported_at"],
                 "last_seen_at": last_seen,
                 "capabilities": json.loads(row["capabilities_json"])
                     if row["capabilities_json"] is not None else {},
-                "online": bool(not revoked and last_seen is not None and last_seen >= cutoff),
+                "online": bool(
+                    not revoked and not revocation_pending
+                    and last_seen is not None and last_seen >= cutoff
+                ),
             })
         return history
 
