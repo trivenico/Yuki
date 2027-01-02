@@ -109,6 +109,19 @@ class CodeExecutionServiceTests(unittest.TestCase):
             )
         self.assertEqual(self.dispatched, [])
 
+    def test_successful_tool_effect_is_not_misreported_when_result_validation_fails(self):
+        def malformed_result(name, args):
+            self.dispatched.append((name, dict(args)))
+            return {"content": object()}
+
+        with self.assertRaises(Exception):
+            self.service().execute(
+                self.request, self.grant, dispatch_tool=malformed_result,
+                cancellation_requested=lambda: False,
+            )
+        self.assertEqual([event["outcome"] for event in self.audit.events], ["started", "completed"])
+        self.assertEqual(len(self.dispatched), 1)
+
     def test_tool_failure_records_failed_outcome(self):
         def broken_dispatch(name, args):
             raise RuntimeError("tool_failed")
