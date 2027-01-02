@@ -441,5 +441,31 @@ class OwnerMemoryServiceTests(unittest.TestCase):
         self.assertIn('"conflict_signals":["opposing_terms"]', result)
 
 
+    def test_disabled_memory_never_opens_store_after_erasure_failure(self):
+        root = Path(self.temp.name) / "failed-erasure-memory"
+        consent = MemoryConsentStore(Path(self.temp.name) / "failed-erasure-consent.json")
+
+        def unavailable_store(_path, _owner_id):
+            raise RuntimeError("encrypted memory key unavailable")
+
+        service = OwnerMemoryService(
+            root,
+            consent,
+            store_factory=unavailable_store,
+        )
+        consent.set_enabled(self.owner.user_id, True)
+        with self.assertRaisesRegex(RuntimeError, "encrypted memory key unavailable"):
+            service.erase(self.owner)
+
+        self.assertEqual(service.status(self.owner), {"enabled": False})
+        self.assertEqual(service.list(self.owner), [])
+        self.assertEqual(service.insights(self.owner), [])
+        self.assertEqual(
+            service.context_for_owner(self.owner.user_id).context_entries(query="private"),
+            [],
+        )
+        with self.assertRaisesRegex(PermissionError, "memory_consent_required"):
+            service.remember(self.owner, "must not be opened or saved")
+
 if __name__ == "__main__":
     unittest.main()
