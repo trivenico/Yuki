@@ -110,6 +110,13 @@ class LocalWorkerTests(unittest.TestCase):
   with self.assertRaises(ValueError):
    LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider},heartbeat_interval=float("nan"), provider_executor=InlineProviderExecutor())
 
+ def test_worker_rejects_overflowing_numeric_configuration(self):
+  huge = 1 << 10000
+  with self.assertRaisesRegex(ValueError, "heartbeat_interval_must_be_positive_and_below_half_lease"):
+   LocalInferenceWorker(self.jobs,self.device.token,{"local/model":self.provider},heartbeat_interval=huge, provider_executor=InlineProviderExecutor())
+  with self.assertRaisesRegex(ValueError, "idle_interval_seconds_out_of_bounds"):
+   self.worker.run_forever(idle_interval_seconds=huge)
+
  def test_provider_mapping_validated(self):
   with self.assertRaises(ValueError): LocalInferenceWorker(self.jobs,self.device.token,{}, provider_executor=InlineProviderExecutor())
   with self.assertRaises(TypeError): LocalInferenceWorker(self.jobs,self.device.token,{"m":object()}, provider_executor=InlineProviderExecutor())
