@@ -47,6 +47,23 @@ class EffectiveContainerResourceTests(unittest.TestCase):
         self.assertEqual(total, 2 * 1024**3)
         self.assertEqual(available, 0)
 
+    def test_non_ascii_cgroup_usage_fails_closed(self):
+        for filename in ("memory.current", "memory.usage_in_bytes"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if filename == "memory.current":
+                    (root / "memory.max").write_text(str(2 * 1024**3))
+                    paths = {"v2": root}
+                else:
+                    (root / "memory.limit_in_bytes").write_text(str(2 * 1024**3))
+                    paths = {"memory": root}
+                (root / filename).write_bytes(b"\\xff")
+                total, available = _effective_linux_memory(
+                    16 * 1024**3, 12 * 1024**3, paths=paths
+                )
+                self.assertEqual(total, 2 * 1024**3)
+                self.assertEqual(available, 0)
+
     def test_missing_or_malformed_v2_memory_limit_fails_closed(self):
         for raw in (None, "not-a-limit", "-1"):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
