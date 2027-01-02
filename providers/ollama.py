@@ -246,6 +246,8 @@ class OllamaProvider:
                         raise RuntimeError("Ollama returned a malformed stream event.") from exc
                     if not isinstance(chunk, dict) or not isinstance(chunk.get("done"), bool):
                         raise RuntimeError("Ollama returned an invalid stream event.")
+                    if "error" in chunk:
+                        raise RuntimeError("Ollama reported a streaming generation error.")
                     message = chunk.get("message", {})
                     if not isinstance(message, dict):
                         raise RuntimeError("Ollama returned an invalid streamed message.")
