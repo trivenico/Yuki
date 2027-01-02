@@ -673,3 +673,35 @@ No runtime code or dependency changed in this checkpoint. No local tests were ex
 The branch listing has since advanced through four pages (400 branch entries); page five is available via the returned cursor. Targeted learning and manifest searches surfaced additional candidate branches, including adaptive specialist recommendations, experience insights, improvement proposals, independent review, specialist performance signals, and manifest governance/authorization. These names are inventory leads only; no claim is made that every branch's code or every repository branch has been reviewed.
 
 The follow-up documentation commit is `a3490f2ab75cb89937d6c81d5d74a21410e62e91`. Its 14 push-triggered workflows were all queued at the immediate check. No passing or failing conclusion is available yet.
+
+
+## Engineering checkpoint — skill, task isolation and legacy runtime PR review (2 January 2027)
+
+Canonical main at review start: `97718baf9d20d9981190d83334797d2ea2ee5fea`.
+
+### Exact-head CI
+
+The 17 push workflows for the prior documentation commit were still queued at recheck. This includes the aggregate quality gate, Windows/Linux authentication, specialist worker, reservation retry, workspace change, desktop packaging and workflow safety suites. No passing/failing outcome is claimed.
+
+### Additional PR comparisons against current main
+
+- **PR #96 startup sandbox recovery:** 69 ahead / 3,819 behind, 36 changed files. It is stacked on a non-main base and depends on container recovery and execution journal files absent from main. A previous mainline audit comment already records this. It is not independently portable; needs dependency-chain reconciliation and Docker daemon restart acceptance.
+- **PR #459 streaming conversation:** 30 ahead / 3,619 behind, 11 changed files. It is stacked on #458 and provides a provider-neutral iterator, not an HTTP/SSE endpoint. Transport disconnect/timeouts and provider/cloud-consent composition remain separate. A reconciliation comment was added; do not merge by base-relative mergeable status.
+- **PR #1545 POSIX worker fleet:** 488 ahead / 2,748 behind, 165 changed files. Broad API/worker/manifest/audit/workflow stack; no wholesale merge. A comment requests narrow recovery only after current lease-generation, owner-scope, result publication and isolation contracts are reconciled.
+- **PR #1088 reservation cancellation:** 289 ahead / 2,855 behind, 13 changed files. Already assessed as incompatible with the current encrypted reservation journal and claim-fencing integration; no wholesale merge.
+- **PR #1364 resource-aware profiles:** 47 ahead / 2,822 behind, 16 changed files. Useful low-resource architecture and provider profile ideas, but branch is divergent. Keep CUDA/Triton/JAX/Mojo/MAX out of the default install for CPU-only modest-RAM targets; selectively port only tested provider/config/readiness changes.
+- **PR #1498 shared application runtime:** 1,058 ahead / 2,748 behind; compare result capped at 300 files. Too broad and divergent for safe merge. Preserve main's lightweight lazy dispatcher and reconcile any required entry-point behavior at the module boundary.
+
+### Agent Skills and task execution gates
+
+Issue #368 remains open. The current importer supports bounded, data-only SKILL.md and repository installation workflows, with runtime-requirements metadata preservation. Remaining acceptance includes broader dependency convention detection and Windows/Linux tests for malformed/duplicate YAML, unsafe paths, updates, uninstall and repository pinning. Import must not execute scripts or install dependencies. An update comment was added.
+
+Issue #345 remains open. Durable idempotency, lease-owner fencing, terminal transition validation and bounded JSON result validation are documented as implemented, but skill invocation still runs in-process. Approval metadata is not an isolation boundary. General autonomous execution remains blocked until a host-owned supervisor enforces invocation-bound approval, owner/task/claim-generation binding, resource/time limits, filesystem/network policy, cancellation on lease loss, and durable audit/result publication. A status comment was added.
+
+### Continuous learning and AGI/ASI capability boundary
+
+The current `docs/CONTINUOUS_LEARNING.md` explicitly describes owner-scoped opt-in learning and best-effort task outcome recording; it notes the lack of a transactional cross-store outbox, desktop/CLI consent UI, and production-grade strategy proposal/activation workflow. Model-generated strategies remain untrusted proposals. Everyday interaction can improve retrieval, preferences and evidence-based strategy selection with consent; it does not automatically retrain foundation-model weights. AGI/ASI are not achieved or current capability claims.
+
+### Actions
+
+Comments were added to existing PRs #459 and #1545 and issues #368, #345, and #1364. No new PRs were created, no PRs were merged/closed, and no runtime code/dependencies were changed. No local tests were run. Production readiness remains unverified.
