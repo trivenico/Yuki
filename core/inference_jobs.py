@@ -11,7 +11,10 @@ from core.sqlite_file_security import prepare_private_sqlite_path
 _MODEL=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 _DEVICE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 def _now(): return datetime.now(timezone.utc)
-def _stamp(v): return v.astimezone(timezone.utc).isoformat()
+def _stamp(v):
+ if not isinstance(v, datetime) or v.tzinfo is None or v.utcoffset() is None:
+  raise ValueError("timestamp_must_be_timezone_aware_datetime")
+ return v.astimezone(timezone.utc).isoformat()
 
 def _is_utf8_bounded(value: str, maximum_bytes: int) -> bool:
  """Return false for oversized text and strings containing lone surrogates."""
