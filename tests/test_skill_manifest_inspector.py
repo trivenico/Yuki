@@ -278,6 +278,19 @@ class SkillManifestInspectorTests(unittest.TestCase):
         self.assertFalse(result["execution_performed"])
         self.assertFalse(result["dependency_installation_performed"])
 
+    def test_package_json_node_engine_is_assessable_without_npm_engine_semantics(self):
+        raw = b'{"engines":{"node":">=20 <23"}}'
+        item, sha = entry("skills/demo/package.json", raw)
+        result, calls = self.inspect([item], {sha: raw})
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["declarations"], [{
+            "ecosystem": "node-runtime", "name": "node",
+            "specifier": ">=20 <23", "group": "engines",
+            "source_path": item["path"], "blob_sha": sha,
+        }])
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["dependency_installation_performed"])
+
     def test_package_json_preserves_node_engines_and_package_manager_as_unresolved(self):
         raw = (
             b'{"engines":{"node":">=20 <23","npm":">=10"},'
