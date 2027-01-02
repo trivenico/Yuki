@@ -181,6 +181,11 @@ def build_skill_compatibility_report(
         requirements = {}
     if not isinstance(requirements, Mapping):
         report["overall"] = "unknown"
+        report["checks"].append({
+            "kind": "runtime_requirements",
+            "status": "unknown",
+            "detail": "runtime_requirements must be a mapping.",
+        })
         report["summary"] = "runtime_requirements must be a mapping."
         return report
 
