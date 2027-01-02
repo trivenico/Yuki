@@ -221,6 +221,7 @@ class AuthenticatedReservationTests(unittest.TestCase):
         self.assertEqual(recovered.reservation_id, first.reservation_id)
         self.assertEqual(recovered.fencing_token, first.fencing_token)
         self.assertEqual(recovered.token, first.token)
+        self.assertNotIn(first.token, repr(first))
         self.assertNotIn(first.token, repr(recovered))
 
     def test_wrong_secret_and_changed_request_cannot_recover(self):
