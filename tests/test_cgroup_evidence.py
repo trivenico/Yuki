@@ -14,6 +14,7 @@ def make_cgroup(root: Path, membership: str = "/yuki/task-1"):
     (leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
     (leaf / "cpu.max").write_text("50000 100000\n", encoding="ascii")
     (leaf / "memory.max").write_text("536870912\n", encoding="ascii")
+    (leaf / "memory.current").write_text("104857600\n", encoding="ascii")
     (leaf / "memory.swap.max").write_text("0\n", encoding="ascii")
     (leaf / "pids.max").write_text("64\n", encoding="ascii")
     return leaf
@@ -33,6 +34,7 @@ class CgroupV2EvidenceTests(unittest.TestCase):
         self.assertEqual(result.cpu_quota, 50000)
         self.assertEqual(result.cpu_period, 100000)
         self.assertEqual(result.memory_max_bytes, 536870912)
+        self.assertEqual(result.memory_current_bytes, 104857600)
         self.assertEqual(result.memory_swap_max_bytes, 0)
         self.assertEqual(result.pids_max, 64)
         self.assertFalse(result.attested)
@@ -47,11 +49,13 @@ class CgroupV2EvidenceTests(unittest.TestCase):
         leaf = self.root / "yuki" / "task-1"
         (leaf / "cpu.max").write_text("max 100000\n", encoding="ascii")
         (leaf / "memory.max").write_text("max\n", encoding="ascii")
+        (leaf / "memory.current").write_text("104857600\n", encoding="ascii")
         (leaf / "memory.swap.max").write_text("max\n", encoding="ascii")
         (leaf / "pids.max").write_text("max\n", encoding="ascii")
         result = inspect_cgroup_v2_limits("/yuki/task-1", cgroup_root=str(self.root))
         self.assertIsNone(result.cpu_quota)
         self.assertIsNone(result.memory_max_bytes)
+        self.assertEqual(result.memory_current_bytes, 104857600)
         self.assertIsNone(result.memory_swap_max_bytes)
         self.assertIsNone(result.pids_max)
 
@@ -114,6 +118,7 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             (leaf / "cgroup.controllers").write_text("cpu memory pids\n", encoding="ascii")
             (leaf / "cpu.max").write_text("50000 100000\n", encoding="ascii")
             (leaf / "memory.max").write_text("536870912\n", encoding="ascii")
+            (leaf / "memory.current").write_text("104857600\n", encoding="ascii")
             (leaf / "memory.swap.max").write_text("0\n", encoding="ascii")
             (leaf / "pids.max").write_text("64\n", encoding="ascii")
             (process / "mountinfo").write_text(
@@ -147,6 +152,7 @@ class CgroupV2EvidenceTests(unittest.TestCase):
             for leaf, quota in ((broad_leaf, "90000"), (narrow_leaf, "25000")):
                 (leaf / "cpu.max").write_text(f"{quota} 100000\n", encoding="ascii")
                 (leaf / "memory.max").write_text("536870912\n", encoding="ascii")
+                (leaf / "memory.current").write_text("104857600\n", encoding="ascii")
                 (leaf / "memory.swap.max").write_text("0\n", encoding="ascii")
                 (leaf / "pids.max").write_text("64\n", encoding="ascii")
             (process / "mountinfo").write_text(
