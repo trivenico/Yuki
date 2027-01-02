@@ -677,7 +677,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
             "owner", operation.operation_id,
             lease_token=claimed.lease_token,
             reservation_id="00000000000000000000000000000021",
-            fencing_token=17, reservation_secret="release-secret-value",
+            fencing_token=17, reservation_secret="release-secret-value-with-entropy-123",
         )
         jobs.transition_reservation_operation(
             "owner", operation.operation_id, state="completed",
@@ -694,7 +694,7 @@ class InferenceJobLeaseFencingTests(unittest.TestCase):
         release = pending[0]
         self.assertEqual(release.reservation_id, "00000000000000000000000000000021")
         self.assertEqual(release.fencing_token, 17)
-        self.assertEqual(release.reservation_secret, "release-secret-value")
+        self.assertEqual(release.reservation_secret, "release-secret-value-with-entropy-123")
         self.assertEqual(release.memory_bytes, 4096)
         self.assertNotIn("reservation_secret", release.public_dict())
 
