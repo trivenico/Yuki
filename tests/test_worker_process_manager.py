@@ -137,6 +137,7 @@ class WorkerProcessManagerTests(unittest.TestCase):
             service_actor_id="worker",
             handlers={"research": lambda value: value},
             activation_registry=self.registry,
+            owner_id_provider=lambda: "owner",
         )
         self.supervisor = WorkerSupervisor(
             self.runtime,
