@@ -125,6 +125,7 @@ class ResourceProfileTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             mount = Path(directory) / "cgroup"
+            mount.mkdir()
             limit = mount / "memory.max"
             limit.write_text(str(320 * 1024 ** 2), encoding="ascii")
             mapped = _cgroup_memory_limit_paths(
