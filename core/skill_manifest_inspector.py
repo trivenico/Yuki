@@ -167,7 +167,7 @@ def _parse_runtime_marker(name: str, raw: bytes) -> dict[str, Any]:
 
     def add(runtime: str, version: str) -> None:
         nonlocal unknown
-        if version.startswith("v") and runtime == "node":
+        if version.startswith("v") and runtime in {"node", "go"}:
             version = version[1:]
         if not re.fullmatch(r"\d+(?:\.\d+){0,5}", version) or len(version) > 64:
             unknown = True
@@ -179,30 +179,33 @@ def _parse_runtime_marker(name: str, raw: bytes) -> dict[str, Any]:
             "group": "runtime-marker",
         })
 
-    if name in {".nvmrc", ".node-version"}:
+    single_file_runtimes = {
+        ".nvmrc": "node", ".node-version": "node",
+        ".python-version": "python", ".ruby-version": "ruby",
+        ".java-version": "java", ".go-version": "go",
+    }
+    if name in single_file_runtimes:
         lines = [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
         if len(lines) != 1:
             unknown = True
         else:
-            add("node", lines[0])
-    elif name == ".python-version":
-        lines = [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-        if len(lines) != 1:
-            unknown = True
-        else:
-            add("python", lines[0])
+            add(single_file_runtimes[name], lines[0])
     elif name == ".tool-versions":
         lines = text.splitlines()
         if len(lines) > 64:
             unknown = True
+        runtime_names = {
+            "nodejs": "node", "python": "python", "ruby": "ruby",
+            "java": "java", "golang": "go", "go": "go",
+        }
         for line in lines[:64]:
             parts = line.split()
             if not parts or line.lstrip().startswith("#"):
                 continue
-            if len(parts) != 2 or parts[0] not in {"nodejs", "python"}:
+            if len(parts) != 2 or parts[0] not in runtime_names:
                 unknown = True
                 continue
-            add("node" if parts[0] == "nodejs" else "python", parts[1])
+            add(runtime_names[parts[0]], parts[1])
     else:
         return {"status": "unknown", "declarations": [], "detail": "unsupported runtime marker"}
     if not declarations:
@@ -210,7 +213,7 @@ def _parse_runtime_marker(name: str, raw: bytes) -> dict[str, Any]:
     return {
         "status": "unknown" if unknown else "partial",
         "declarations": declarations[:64],
-        "detail": "exact numeric runtime pins only; aliases, ranges and tool-specific version syntax are unresolved",
+        "detail": "exact numeric runtime pins only; aliases, ranges and tool-specific version syntax are unresolved; only Python and Node.js are assessed for compatibility",
     }
 
 
@@ -389,7 +392,7 @@ def inspect_dependency_manifests(entries: list[dict[str, Any]], *, skill_directo
             unresolved.append({"path": path, "reason": "aggregate_size_limit"})
             break
         total += size
-        runtime_marker = name in {".nvmrc", ".node-version", ".python-version", ".tool-versions"}
+        runtime_marker = name in {".nvmrc", ".node-version", ".python-version", ".ruby-version", ".java-version", ".go-version", ".tool-versions"}
         if not runtime_marker and name not in {"requirements.txt", "package.json", "pyproject.toml", "setup.cfg"} and not (name.startswith("requirements-") and name.endswith(".txt")):
             unresolved.append({"path": path, "blob_sha": sha, "reason": "unsupported_manifest_format"})
             continue
