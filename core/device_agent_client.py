@@ -29,7 +29,7 @@ _DEVICE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,256}$")
 
 
 class _MetadataLineLimitExceeded(ValueError):
-    """Proc metadata exceeded its structural line bound."""
+    """Proc metadata exceeded a structural byte or line bound."""
 
 
 def _positive_int(value: Any) -> int | None:
@@ -54,7 +54,7 @@ def _read_bounded_lines(path: Path, *, max_bytes: int, max_lines: int, encoding:
         with path.open("rb") as stream:
             raw = stream.read(max_bytes + 1)
         if len(raw) > max_bytes:
-            return None
+            raise _MetadataLineLimitExceeded("proc metadata byte limit exceeded")
         lines = raw.decode(encoding).splitlines()
         if len(lines) > max_lines:
             raise _MetadataLineLimitExceeded("proc metadata line limit exceeded")
