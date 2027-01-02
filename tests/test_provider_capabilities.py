@@ -64,6 +64,12 @@ class CapabilityRegistryTests(unittest.TestCase):
             CapabilityRegistry([provider("mock")]).route(required=required())
         self.assertEqual(consumed, list(range(7)))
 
+    def test_loopback_only_provider_is_treated_as_local(self):
+        registry = CapabilityRegistry([provider("llama_cpp", privacy="loopback_only")])
+        selected = registry.route(required={"text"})
+        self.assertEqual(selected.provider, "llama_cpp")
+        self.assertEqual(selected.privacy, "loopback_only")
+
     def test_unrecognized_privacy_classification_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "recognized classification"):
             provider("unsafe", privacy="anything")
