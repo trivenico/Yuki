@@ -829,3 +829,14 @@ Canonical `main` was re-read at `02772ad381b8ba7b8cf90ca874c05c2b606d1bc0`.
 - No historical PR was merged, closed, or retargeted in this checkpoint. Open-PR search and branch pagination are bounded results, not an exhaustive repository inventory. Mergeability alone is not acceptance evidence.
 - No PR was created. Yuki is not declared production-ready.
 
+
+### Engineering checkpoint — Node.js Agent Skills runtime assessment (2 January 2027)
+
+- Commits 4aaebb0f7152b65cc517868499671b0d466c8138 and e96024a6fa141486bae2f00884f3289f9c8fadee add a bounded Node.js runtime constraint assessor and focused regression tests.
+- The assessor compares only numeric dotted constraints using an explicitly supplied trusted host runtime tuple. Missing host version, malformed constraints, and npm semver operators outside the supported grammar remain unknown; unmet supported constraints are incompatible.
+- The CLI currently invokes the assessor without a trusted Node.js runtime tuple. Consequently, Node.js checks remain unknown through that CLI path until runtime discovery is added through a trusted host-owned mechanism. Do not infer a runtime version from skill metadata or execute imported skill commands to discover it.
+- The assessment is read-only: no package installation, command execution, or skill permission grant occurs.
+- Exact push-triggered CI for test commit e96024a6fa141486bae2f00884f3289f9c8fadee returned 17 workflows, all queued at inspection. No completed pass or failure is available; no local tests were run through the GitHub connector.
+- Issue #368 remains open for complete ecosystem/dependency analysis and Windows/Linux conformance tests. npm semver, transitive resolution, scripts, workspaces and native build requirements are not claimed as supported.
+- Existing inference admission (#576), worker lifecycle (#559), persistence (#339), and Windows private SQLite (#269) release gates remain open. Yuki is not declared production-ready.
+- No PR was created or merged for this checkpoint.
